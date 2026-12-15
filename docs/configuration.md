@@ -61,7 +61,8 @@ runs with **Sync NetBox** on the Hosts page.
 
 - Name and description come from NetBox and can't be changed in NetPAC. Groups, host variables and
   active/inactive are set in NetPAC, so assign NetBox hosts to groups as usual.
-- The primary IP becomes `ansible_host`, the platform becomes `ansible_network_os`. Variables set on
+- The connection address (`ansible_host`) is the OOB IP, else the primary IP; without both, Ansible
+  connects by the hostname. The platform becomes `ansible_network_os`. Variables set on
   the host in NetPAC override both.
 - A host with a name that already exists as NetPAC host is skipped and reported.
 - A device that is deleted in NetBox, or no longer matches the filters, is labelled **Not in NetBox**:

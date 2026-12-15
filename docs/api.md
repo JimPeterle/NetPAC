@@ -59,7 +59,7 @@ All requests and responses use JSON. Hosts are addressed by hostname, groups by 
   "vars": {"ansible_port": 2222, "vlans": [{"id": 10, "name": "mgmt"}]},
   "type": "netbox",
   "netbox": {"kind": "device", "status": "active", "site": "Berlin", "role": "Core switch", "platform": "Cisco IOS",
-             "platform_slug": "cisco-ios", "primary_ip": "10.0.0.7", "url": "https://netbox.example.com/dcim/devices/7/",
+             "platform_slug": "cisco-ios", "oob_ip": "10.99.0.7", "primary_ip": "10.0.0.7", "url": "https://netbox.example.com/dcim/devices/7/",
              "missing": false}
 }
 ```

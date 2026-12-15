@@ -198,13 +198,19 @@ def nested_name(value, key="name"):
     return str(value[key]) if isinstance(value, dict) and value.get(key) is not None else None
 
 
+def ip_address(value):
+    """Returns the address of a NetBox IP object ('10.0.0.1/24' → '10.0.0.1'), or None."""
+
+    if not isinstance(value, dict):
+        return None
+    return str(value.get("address") or "").split("/")[0] or None
+
+
 def to_host(item, kind, base_url):
     """Turns a NetBox device or VM into the data NetPAC keeps; None if it has no name or ID."""
 
     if not isinstance(item, dict) or not item.get("name") or not isinstance(item.get("id"), int):
         return None
-    primary_ip = item.get("primary_ip") if isinstance(item.get("primary_ip"), dict) else {}
-    address = str(primary_ip.get("address") or "").split("/")[0] or None
     role = item.get("role") or item.get("device_role")
     platform = item.get("platform")
     return {
@@ -218,7 +224,8 @@ def to_host(item, kind, base_url):
             "role": nested_name(role),
             "platform": nested_name(platform),
             "platform_slug": nested_name(platform, "slug"),
-            "primary_ip": address,
+            "oob_ip": ip_address(item.get("oob_ip")),
+            "primary_ip": ip_address(item.get("primary_ip")),
             "url": f"{base_url}/{KINDS[kind]}/{item['id']}/",
         },
     }
@@ -293,11 +300,15 @@ def is_loopback(address):
 
 
 def netbox_vars(data, platform_map):
-    """Returns the Ansible variables NetBox data gives a host (connection address and network OS)."""
+    """Returns the Ansible variables NetBox data gives a host (connection address and network OS).
+
+    The connection address is the OOB IP, else the primary IP; without both Ansible uses the hostname.
+    """
 
     variables = {}
-    if data.get("primary_ip") and not is_loopback(data["primary_ip"]):
-        variables["ansible_host"] = data["primary_ip"]
+    address = next((ip for ip in (data.get("oob_ip"), data.get("primary_ip")) if ip and not is_loopback(ip)), None)
+    if address:
+        variables["ansible_host"] = address
     network_os = platform_map.get(data.get("platform_slug") or "")
     if network_os:
         variables["ansible_network_os"] = network_os

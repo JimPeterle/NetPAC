@@ -304,7 +304,7 @@
                 <div class="form-group" style="margin: 16px 0 20px 0;">
                     <label class="form-label">Platform → ansible_network_os</label>
                     <textarea name="platform_map" class="form-input" rows="4" placeholder="cisco-ios=cisco.ios.ios&#10;cisco-nxos=cisco.nxos.nxos&#10;arista-eos=arista.eos.eos" style="font-family: inherit; resize: vertical;">{{ netbox_config.platform_map }}</textarea>
-                    <span class="form-hint">One line per NetBox platform slug. The primary IP of a host becomes <code>ansible_host</code> automatically. Variables set on a host in NetPAC override both.</span>
+                    <span class="form-hint">One line per NetBox platform slug. The OOB IP of a host (else its primary IP) becomes <code>ansible_host</code> automatically. Variables set on a host in NetPAC override both.</span>
                 </div>
 
                 <button type="submit" class="action-button action-button-primary"><span>Save</span></button>

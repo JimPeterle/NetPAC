@@ -64,6 +64,9 @@ jobs:
 
       - name: Install NetPAC dependencies (Ubuntu packages, like setup.sh)
         run: |
+          # The runner image ships extra package sources (e.g. Microsoft's) that NetPAC doesn't need;
+          # when one of them is down, apt-get update fails, so only Ubuntu's own sources are used
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             python3-flask python3-flask-login python3-flask-bcrypt python3-flask-limiter python3-flaskext.wtf \

@@ -39,6 +39,7 @@
             <dt>Site</dt><dd>{{ netbox.site or '—' }}</dd>
             <dt>Role</dt><dd>{{ netbox.role or '—' }}</dd>
             <dt>Platform</dt><dd>{{ netbox.platform or '—' }}</dd>
+            <dt>OOB IP</dt><dd>{{ netbox.oob_ip or '—' }}</dd>
             <dt>Primary IP</dt><dd>{{ netbox.primary_ip or '—' }}</dd>
             {% if netbox.url and (netbox.url.startswith('https://') or netbox.url.startswith('http://')) %}
             <dt>NetBox</dt><dd><a href="{{ netbox.url }}" target="_blank" rel="noopener noreferrer">Open in NetBox</a></dd>

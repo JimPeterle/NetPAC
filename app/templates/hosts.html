@@ -383,7 +383,7 @@
             ? 'This host is no longer in NetBox (or no longer matches the filter). Jobs skip it; you can delete it.'
             : 'This host is managed by NetBox.';
         const rows = [['Type', info.kind === 'vm' ? 'Virtual machine' : 'Device'], ['Status', info.status], ['Site', info.site],
-                      ['Role', info.role], ['Platform', info.platform], ['Primary IP', info.primary_ip]];
+                      ['Role', info.role], ['Platform', info.platform], ['OOB IP', info.oob_ip], ['Primary IP', info.primary_ip]];
         rows.forEach(([label, value]) => {
             const dt = document.createElement('dt');
             const dd = document.createElement('dd');

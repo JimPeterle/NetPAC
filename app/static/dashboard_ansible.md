@@ -32,7 +32,7 @@ vlans:
 ```
 
 They override group variables. For hosts from
-NetBox, the primary IP is passed as `ansible_host` and, if set up under Settings → NetBox, the platform as
+NetBox, the OOB IP (else the primary IP) is passed as `ansible_host` and, if set up under Settings → NetBox, the platform as
 `ansible_network_os`.
 
 Each host is also listed in its own groups, so a playbook can contain plays for single groups:

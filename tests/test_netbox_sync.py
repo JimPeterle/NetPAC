@@ -32,7 +32,7 @@ def test_to_host_keeps_what_netpac_needs():
     assert result == {
         "netbox_id": "device:7", "name": "core-sw01", "description": "Core switch Berlin",
         "data": {"kind": "device", "status": "active", "site": "Berlin", "role": "Core switch", "platform": "Cisco IOS",
-                 "platform_slug": "cisco-ios", "primary_ip": "10.0.0.7", "url": f"{BASE}/dcim/devices/7/"},
+                 "platform_slug": "cisco-ios", "oob_ip": None, "primary_ip": "10.0.0.7", "url": f"{BASE}/dcim/devices/7/"},
     }
 
 
@@ -119,6 +119,22 @@ def test_variables_from_netbox():
     data = host(4, "r4")["data"]
     assert netbox_vars(data, {"cisco-ios": "cisco.ios.ios"}) == {"ansible_host": "10.0.0.4", "ansible_network_os": "cisco.ios.ios"}
     assert netbox_vars({**data, "primary_ip": None}, {}) == {}
+
+
+@pytest.mark.parametrize("oob, primary, address", [
+    ("10.99.0.4", "10.0.0.4", "10.99.0.4"),   # OOB first
+    (None, "10.0.0.4", "10.0.0.4"),           # then the primary IP
+    ("127.0.0.1", "10.0.0.4", "10.0.0.4"),    # a loopback OOB IP is skipped
+    (None, None, None),                       # else Ansible uses the hostname
+])
+def test_connection_address_order(oob, primary, address):
+    data = {**host(4, "r4")["data"], "oob_ip": oob, "primary_ip": primary}
+    assert netbox_vars(data, {}).get("ansible_host") == address
+
+
+def test_oob_ip_is_read_from_netbox():
+    result = to_host(device(5, "r5", oob_ip={"address": "10.99.0.5/24"}), "device", BASE)
+    assert result["data"]["oob_ip"] == "10.99.0.5" and result["data"]["primary_ip"] == "10.0.0.5"
 
 
 @pytest.mark.parametrize("value, result", [
