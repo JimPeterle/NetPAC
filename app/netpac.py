@@ -3685,10 +3685,10 @@ def resolve_graph_path(filename):
     if graph_path.startswith(graph_dir + os.sep):
         if os.path.isfile(graph_path):
             return graph_dir, graph_path
-        abort(404)
+        return abort(404)
 
     logger.warning(f"Path traversal attempt detected: {sanitize_log(filename)}")
-    abort(403)
+    return abort(403)
 
 
 @app.route("/playbook_graph/view/<filename>")
@@ -4404,10 +4404,14 @@ def ansible_collections_uninstall():
     namespace, _, name = collection.partition('.')
     removed = False
 
-    for pattern in (f'/root/.ansible/collections/ansible_collections/{namespace}/{name}',
-                    f'/home/*/.ansible/collections/ansible_collections/{namespace}/{name}'):
-        for path in glob.glob(pattern):
-            if os.path.isdir(path) and not os.path.islink(path):
+    collection_roots = (glob.glob('/root/.ansible/collections/ansible_collections')
+                        + glob.glob('/home/*/.ansible/collections/ansible_collections'))
+    for root in collection_roots:
+        root = os.path.realpath(root)
+        path = os.path.realpath(os.path.join(root, namespace, name))
+        # Stay inside the collection folder; a symlink would resolve to another path and is skipped
+        if path.startswith(root + os.sep):
+            if path == os.path.join(root, namespace, name) and os.path.isdir(path):
                 shutil.rmtree(path, ignore_errors=True)
                 removed = True
 
