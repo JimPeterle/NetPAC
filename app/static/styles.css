@@ -1089,6 +1089,16 @@ a.group-chip:hover { border-color: var(--accent); }
     white-space: nowrap;
 }
 .source-netbox { background: var(--blue-dim); color: var(--blue); }
+
+/* Fields that come from NetBox and can't be edited */
+.form-input.input-locked,
+.form-input.input-locked:focus {
+    background: var(--bg-table-head);
+    color: var(--text-muted);
+    border-color: var(--border);
+    box-shadow: none;
+    cursor: not-allowed;
+}
 .source-netpac { background: var(--accent-dim); color: var(--text-secondary); }
 .source-missing { background: var(--danger-dim); color: var(--danger); }
 

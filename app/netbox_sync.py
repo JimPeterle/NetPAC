@@ -106,13 +106,23 @@ KIND_LABELS = {"device": "devices", "vm": "virtual machines"}
 
 
 def error_detail(error):
-    """Returns NetBox's reason from an error response ({"detail": "..."}), shortened to one line."""
+    """Returns NetBox's reason from an error response, shortened to one line.
+
+    NetBox answers {"detail": "..."} for login problems and {"field": ["..."]} for invalid filters.
+    """
 
     try:
-        detail = json.loads(error.read(2000) or b"{}").get("detail")
+        body = json.loads(error.read(4000) or b"{}")
     except (ValueError, AttributeError, OSError):
         return ""
-    return " ".join(str(detail).split())[:200] if detail else ""
+    if not isinstance(body, dict):
+        return ""
+    if body.get("detail"):
+        text = str(body["detail"])
+    else:
+        text = "; ".join(f"{field}: {' '.join(map(str, messages)) if isinstance(messages, list) else messages}"
+                         for field, messages in body.items())
+    return " ".join(text.split())[:300]
 
 
 def fetch_page(opener, url, token, verify, kind="device"):
@@ -127,6 +137,9 @@ def fetch_page(opener, url, token, verify, kind="device"):
         reason = f": {detail}" if detail else ""
         if e.code in (401, 403):
             raise NetBoxError(f"NetBox rejected the API token when reading {KIND_LABELS[kind]} (HTTP {e.code}){reason}") from e
+        if e.code == 400:
+            raise NetBoxError(f"NetBox rejected the filters when reading {KIND_LABELS[kind]}{reason} — "
+                              "use the slugs from NetBox (Settings → NetBox)") from e
         raise NetBoxError(f"NetBox answered with HTTP {e.code} when reading {KIND_LABELS[kind]}{reason} — check the URL") from e
     except urllib.error.URLError as e:
         raise NetBoxError(f"NetBox is not reachable: {e.reason}") from e

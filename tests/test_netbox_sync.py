@@ -182,6 +182,13 @@ def test_fetch_error_shows_the_reason_from_netbox():
         fetch_objects(BASE, "t", "vm", {}, opener=FakeNetBox([], error))
 
 
+def test_invalid_filter_names_the_field():
+    body = io.BytesIO(b'{"site": ["Select a valid choice. berlin is not one of the available choices."]}')
+    error = urllib.error.HTTPError(BASE, 400, "Bad Request", {}, body)
+    with pytest.raises(NetBoxError, match="rejected the filters .*site: Select a valid choice. berlin"):
+        fetch_objects(BASE, "t", "device", {"site": ["berlin"]}, opener=FakeNetBox([], error))
+
+
 def test_fetch_rejects_answers_that_are_no_netbox_list():
     class NotNetBox(FakeNetBox):
         def __call__(self, request, timeout, context):

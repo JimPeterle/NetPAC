@@ -55,7 +55,7 @@ be edited at once. A label shows where a host comes from: **NetPAC** (created he
 NetPAC can import devices and virtual machines from NetBox as hosts. Operators and admins set it up
 under **Settings → NetBox**: URL, API token (stored encrypted, read access is enough), filters by
 status, site, role and tag, and which NetBox platform becomes which `ansible_network_os`. The import
-runs with **Sync now** on the Hosts page.
+runs with **Sync NetBox** on the Hosts page.
 
 - Name and description come from NetBox and can't be changed in NetPAC. Groups, host variables and
   active/inactive are set in NetPAC, so assign NetBox hosts to groups as usual.

@@ -299,7 +299,7 @@ def test_netbox_sync(client, netbox_url):
     assert host_row("r1")[0] == "netpac"  # a NetPAC host with the same name is not taken over
 
     page = client.get("/hosts").data
-    assert b"source-netbox" in page and b"source-netpac" in page and b"Sync now" in page
+    assert b"source-netbox" in page and b"source-netpac" in page and b"Sync NetBox" in page
 
     # Name and description stay as NetBox has them, variables can be set
     post(client, "/update_host", {"OriginalHostname": "nb-sw01", "Hostname": "renamed", "Description": "changed",

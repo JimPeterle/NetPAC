@@ -21,7 +21,7 @@
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="action-button action-button-secondary" onclick="this.disabled = true; this.form.submit();">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-                <span>Sync now</span>
+                <span>Sync NetBox</span>
             </button>
         </form>
         {% endif %}
@@ -358,7 +358,11 @@
         document.getElementById('editDescriptionInput').value = description;
         document.getElementById('editHostVarsInput').value = data.getAttribute('data-vars') || '';
         ['editHostnameInput', 'editDescriptionInput'].forEach(id => {
-            document.getElementById(id).readOnly = fromNetbox;
+            const input = document.getElementById(id);
+            input.readOnly = fromNetbox;
+            input.tabIndex = fromNetbox ? -1 : 0;
+            input.classList.toggle('input-locked', fromNetbox);
+            input.title = fromNetbox ? 'Comes from NetBox — change it there' : '';
         });
         document.getElementById('editLockedHint').style.display = fromNetbox ? '' : 'none';
         showNetboxDetails(fromNetbox ? JSON.parse(data.getAttribute('data-netbox') || '{}') : null,
