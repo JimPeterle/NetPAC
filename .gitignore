@@ -36,3 +36,5 @@ backups/
 
 # Test runs
 .pytest_cache/
+.coverage
+htmlcov/

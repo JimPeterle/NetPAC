@@ -5,7 +5,7 @@ import urllib.parse
 
 import pytest
 
-from netbox_sync import (NetBoxError, auth_header, clean_token, clean_url, fetch_objects, netbox_vars, parse_filter,
+from netbox_sync import (NetBoxError, NoRedirects, auth_header, clean_token, clean_url, fetch_objects, netbox_vars, parse_filter,
                          parse_platform_map, plan_sync, to_host)
 
 BASE = "https://netbox.example.com"
@@ -95,6 +95,24 @@ def test_rename_onto_an_existing_host_is_a_conflict():
     plan = plan_sync(hosts, [host(1, "b")])
     assert plan["update"] == [] and plan["conflicts"] == [("b", "a NetPAC host has this name")]
     assert plan["missing"] == []  # it is still in NetBox, so jobs keep using it under its old name
+
+
+@pytest.mark.parametrize("name", ["localhost", "LOCALHOST", "localhost.localdomain", "127.0.0.1", "::1"])
+def test_names_of_the_netpac_server_are_never_imported(name):
+    plan = plan_sync([], [host(1, name)])
+    assert plan["create"] == [] and "reserved name" in plan["conflicts"][0][1]
+
+
+def test_loopback_address_is_not_used_as_ansible_host():
+    data = {**host(4, "r4")["data"], "primary_ip": "127.0.0.1"}
+    assert "ansible_host" not in netbox_vars(data, {})
+
+
+def test_redirects_are_not_followed():
+    assert NoRedirects().redirect_request(None, None, 302, "Found", {}, "https://elsewhere.example/") is None
+    error = urllib.error.HTTPError(BASE, 302, "Found", {}, None)
+    with pytest.raises(NetBoxError, match="redirected"):
+        fetch_objects(BASE, "t", "device", {}, opener=FakeNetBox([], error))
 
 
 def test_variables_from_netbox():

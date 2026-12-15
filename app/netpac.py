@@ -88,7 +88,7 @@ def config_path(name, folder=CONFIG_DIR):
     return legacy if not os.path.exists(path) and os.path.exists(legacy) else path
 
 
-APP_VERSION = "9.5.0"
+APP_VERSION = "9.6.0"
 DEFAULT_PASSWORD = "admin"
 db_database = "netpac_db"
 SSL_CERT_DIR = "/etc/netpac/certs"
@@ -2845,6 +2845,28 @@ def netbox_sync():
         flash("The NetBox API token can't be decrypted — enter it again under Settings → NetBox", "danger")
         return redirect(url_for("hosts"))
 
+    lock_conn = get_db()
+    lock_cur = lock_conn.cursor()
+    try:
+        lock_cur.execute("SELECT GET_LOCK(%s, 0)", (NETBOX_SYNC_LOCK,))
+        if lock_cur.fetchone()[0] != 1:
+            flash("A NetBox sync is already running — try again in a moment", "warning")
+            return redirect(url_for("hosts"))
+        try:
+            return run_netbox_sync(config)
+        finally:
+            lock_cur.execute("SELECT RELEASE_LOCK(%s)", (NETBOX_SYNC_LOCK,))
+    finally:
+        lock_cur.close()
+        lock_conn.close()
+
+
+NETBOX_SYNC_LOCK = "netpac_netbox_sync"
+
+
+def run_netbox_sync(config):
+    """Reads NetBox, applies the changes and returns the redirect to the host page."""
+
     try:
         fetched, unnamed = fetch_netbox_hosts(config)
     except NetBoxError as e:
@@ -3881,7 +3903,7 @@ def playbook_graph(subpath):
         return redirect(url_for("browse_playbooks", subpath=subpath))
 
     os.makedirs(GRAPH_DIR, exist_ok=True)
-    graph_name = subpath.replace("/", "_").replace(".yml", "").replace(".yaml", "")
+    graph_name = graph_file_name(subpath)
     output_path = os.path.join(GRAPH_DIR, f"{graph_name}.svg")
 
     try:
@@ -3905,6 +3927,14 @@ def playbook_graph(subpath):
 
 
 GRAPH_DIR = "/var/lib/netpac/graphs"
+
+
+def graph_file_name(subpath):
+    """Returns the file name of a playbook's graph: readable, plus a short hash of the path so that
+    playbooks like 'a/b.yml' and 'a_b.yml' get different files."""
+
+    readable = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.splitext(subpath)[0].replace("/", "_"))[:80]
+    return f"{readable}-{hashlib.sha256(subpath.encode()).hexdigest()[:10]}"
 GRAPH_TIMEOUT_SECONDS = 30
 
 def resolve_graph_path(filename):
@@ -6015,6 +6045,10 @@ def save_netbox_settings():
         flash(error, "danger")
         return redirect(url_for("settings", tab="netbox"))
 
+    # A saved token is only for the address it was entered for
+    previous = load_netbox_settings()
+    drop_token = previous["token_set"] and not token and url != previous["url"]
+
     conn = get_db()
     cur = conn.cursor()
     try:
@@ -6031,14 +6065,18 @@ def save_netbox_settings():
         """, (url or None, encryption.encrypt(token) if token else None, form.get("verify_tls") == "on",
               include_devices, include_vms, filters["status"], filters["site"] or None, filters["role"] or None,
               filters["tag"] or None, format_platform_map(platform_map) or None))
+        if drop_token:
+            cur.execute("UPDATE netbox_settings SET encrypted_token = NULL WHERE id = 1")
         conn.commit()
     finally:
         cur.close()
         conn.close()
 
     logger.info(f"NetBox settings saved by {current_user.id}")
-    audit("netbox.settings", url or "disabled", "token changed" if token else None)
+    audit("netbox.settings", url or "disabled", "token changed" if token else ("token removed" if drop_token else None))
     flash("NetBox settings saved", "success")
+    if drop_token:
+        flash("The NetBox URL changed, so the saved API token was removed — enter the token again", "warning")
     return redirect(url_for("settings", tab="netbox"))
 
 

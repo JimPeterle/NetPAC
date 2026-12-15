@@ -3,6 +3,7 @@
 Network access goes through an opener that tests can replace; the database stays in netpac.py.
 """
 
+import ipaddress
 import json
 import re
 import ssl
@@ -104,6 +105,25 @@ def tls_context(verify):
 
 KIND_LABELS = {"device": "devices", "vm": "virtual machines"}
 
+# A host with one of these names runs playbooks on the NetPAC server itself (ansible_connection=local)
+RESERVED_NAMES = {"localhost", "localhost.localdomain", "localhost6", "127.0.0.1", "::1", "0.0.0.0"}
+
+
+class NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Refuses redirects: urllib would send the API token along to the new address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        """Returns None, so the redirect ends as an HTTP error."""
+
+        return None
+
+
+def open_url(request, timeout, context):
+    """Opens a URL without following redirects."""
+
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), NoRedirects())
+    return opener.open(request, timeout=timeout)
+
 
 def error_detail(error):
     """Returns NetBox's reason from an error response, shortened to one line.
@@ -137,6 +157,9 @@ def fetch_page(opener, url, token, verify, kind="device"):
         reason = f": {detail}" if detail else ""
         if e.code in (401, 403):
             raise NetBoxError(f"NetBox rejected the API token when reading {KIND_LABELS[kind]} (HTTP {e.code}){reason}") from e
+        if 300 <= e.code < 400:
+            raise NetBoxError(f"NetBox redirected the request (HTTP {e.code}) — enter the address NetBox really uses, "
+                              "e.g. https:// instead of http://") from e
         if e.code == 400:
             raise NetBoxError(f"NetBox rejected the filters when reading {KIND_LABELS[kind]}{reason} — "
                               "use the slugs from NetBox (Settings → NetBox)") from e
@@ -149,7 +172,7 @@ def fetch_page(opener, url, token, verify, kind="device"):
         raise NetBoxError("NetBox did not answer with JSON — check the URL") from e
 
 
-def fetch_objects(base_url, token, kind, filters, verify=True, opener=urllib.request.urlopen):
+def fetch_objects(base_url, token, kind, filters, verify=True, opener=open_url):
     """Returns all devices ('device') or virtual machines ('vm') that match the filters."""
 
     results, offset = [], 0
@@ -220,6 +243,9 @@ def plan_sync(existing, fetched):
         if host["netbox_id"] in seen:
             continue
         seen.add(host["netbox_id"])
+        if host["name"].lower() in RESERVED_NAMES:
+            plan["conflicts"].append((host["name"], "reserved name, it would run playbooks on the NetPAC server"))
+            continue
         error = validate_hostname(host["name"])
         if error:
             plan["conflicts"].append((host["name"], f"invalid hostname: {error}"))
@@ -256,11 +282,21 @@ def plan_sync(existing, fetched):
     return plan
 
 
+def is_loopback(address):
+    """True for 127.0.0.1, ::1 and other addresses of the NetPAC server itself."""
+
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_unspecified
+
+
 def netbox_vars(data, platform_map):
     """Returns the Ansible variables NetBox data gives a host (connection address and network OS)."""
 
     variables = {}
-    if data.get("primary_ip"):
+    if data.get("primary_ip") and not is_loopback(data["primary_ip"]):
         variables["ansible_host"] = data["primary_ip"]
     network_os = platform_map.get(data.get("platform_slug") or "")
     if network_os:

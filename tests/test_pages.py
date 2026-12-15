@@ -194,15 +194,22 @@ def test_template_passes_forks_to_the_job(data):
     assert '"forks": 20' in job["variables"]
 
 
+def test_graph_names_differ_for_similar_paths():
+    names = {netpac.graph_file_name(path) for path in ("a/b.yml", "a_b.yml", "a/b.yaml", "git/a/b.yml")}
+    assert len(names) == 4
+    assert all(name.startswith(("a_b-", "git_a_b-")) for name in names)
+
+
 def test_playbook_graph_is_drawn(client):
     netpac.app.config["WTF_CSRF_ENABLED"] = False
     try:
         response = log_in(client, "admin").post("/playbook_graph/site.yml")
     finally:
         netpac.app.config["WTF_CSRF_ENABLED"] = True
-    assert response.status_code == 302 and location_path(response) == "/playbook_graph/view/site"
-    assert client.get("/playbook_graph/view/site").status_code == 200
-    svg = client.get("/playbook_graph/raw/site.svg")
+    name = netpac.graph_file_name("site.yml")
+    assert response.status_code == 302 and location_path(response) == f"/playbook_graph/view/{name}"
+    assert client.get(f"/playbook_graph/view/{name}").status_code == 200
+    svg = client.get(f"/playbook_graph/raw/{name}.svg")
     assert svg.status_code == 200 and b"<svg" in svg.data and b"Ping" in svg.data
 
 
@@ -270,6 +277,18 @@ def netbox_device(device_id, name):
     return {"id": device_id, "name": name, "description": f"{name} from NetBox", "status": {"value": "active"},
             "site": {"name": "Berlin"}, "role": {"name": "Core"}, "platform": {"name": "IOS", "slug": "cisco-ios"},
             "primary_ip": {"address": f"10.9.0.{device_id}/24"}}
+
+
+def execute_rows(sql, params=None):
+    """Runs a query in the NetPAC database and returns all rows."""
+
+    conn = netpac.get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchall()
+    finally:
+        conn.close()
 
 
 def post(client, path, form=None):
@@ -350,3 +369,11 @@ def test_netbox_settings_are_open_to_operators(client, netbox_url):
     response = log_in(client, "olaf").get("/settings?tab=netbox")
     assert response.status_code == 200 and b'id="tabNetbox"' in response.data
     assert b'id="tabRadius"' not in response.data
+
+
+def test_changed_netbox_url_removes_the_saved_token(client, netbox_url):
+    response = post(client, "/settings/netbox", {"url": "https://other.example", "include_devices": "on",
+                                                 "filter_status": "active"})
+    assert response.status_code == 302
+    rows = execute_rows("SELECT url, encrypted_token FROM netbox_settings WHERE id = 1")
+    assert rows == (("https://other.example", None),)

@@ -105,6 +105,11 @@ def test_inventory_for_ansible():
     assert yaml.safe_load(stream.getvalue()) == inventory
 
 
+def test_group_named_targets_keeps_hosts_and_variables():
+    inventory = build_inventory(["r1"], {"targets": {"r1"}}, {"r1": {"a": 1}}, {"targets": {"ntp": "1.1.1.1"}})
+    assert inventory["all"]["children"]["targets"] == {"hosts": {"r1": {"a": 1}}, "vars": {"ntp": "1.1.1.1"}}
+
+
 def test_dump_vars():
     assert dump_vars({}) == ""
     assert yaml.safe_load(dump_vars({"vlans": [10, 20], "name": "core"})) == {"vlans": [10, 20], "name": "core"}

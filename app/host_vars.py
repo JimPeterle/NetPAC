@@ -142,7 +142,13 @@ def build_inventory(hostnames, group_hosts, host_variables, group_variables):
         entry = {"hosts": {name: None for name in sorted(members)}}
         if group_variables.get(group):
             entry["vars"] = group_variables[group]
-        children.setdefault(group, entry)
+        if group in children:
+            for name in entry["hosts"]:
+                children[group]["hosts"].setdefault(name, None)
+            if entry.get("vars"):
+                children[group].setdefault("vars", {}).update(entry["vars"])
+        else:
+            children[group] = entry
     return {"all": {"children": children}}
 
 

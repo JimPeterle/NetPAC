@@ -258,7 +258,10 @@
                 <div class="form-group" style="margin-bottom: 16px;">
                     <label class="form-label">NetBox URL</label>
                     <input type="text" name="url" class="form-input" placeholder="https://netbox.example.com" value="{{ netbox_config.url }}">
-                    <span class="form-hint">Leave empty to switch the NetBox sync off.</span>
+                    <span class="form-hint">Leave empty to switch the NetBox sync off. If you change the URL, enter the API token again.</span>
+                    {% if netbox_config.url.startswith('http://') %}
+                    <span class="form-hint" style="color: var(--warning);">This address uses http:// — the API token is sent unencrypted. Use https:// if NetBox offers it.</span>
+                    {% endif %}
                 </div>
 
                 <div class="form-group" style="margin-bottom: 16px;">
