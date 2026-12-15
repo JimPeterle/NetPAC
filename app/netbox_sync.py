@@ -92,7 +92,20 @@ def tls_context(verify):
     return context
 
 
-def fetch_page(opener, url, token, verify):
+KIND_LABELS = {"device": "devices", "vm": "virtual machines"}
+
+
+def error_detail(error):
+    """Returns NetBox's reason from an error response ({"detail": "..."}), shortened to one line."""
+
+    try:
+        detail = json.loads(error.read(2000) or b"{}").get("detail")
+    except (ValueError, AttributeError, OSError):
+        return ""
+    return " ".join(str(detail).split())[:200] if detail else ""
+
+
+def fetch_page(opener, url, token, verify, kind="device"):
     """Reads one page of a NetBox list as JSON."""
 
     request = urllib.request.Request(url, headers={"Authorization": auth_header(token), "Accept": "application/json"})
@@ -100,9 +113,11 @@ def fetch_page(opener, url, token, verify):
         with opener(request, timeout=TIMEOUT_SECONDS, context=tls_context(verify)) as response:
             return json.load(response)
     except urllib.error.HTTPError as e:
+        detail = error_detail(e)
+        reason = f": {detail}" if detail else ""
         if e.code in (401, 403):
-            raise NetBoxError(f"NetBox rejected the API token (HTTP {e.code})") from e
-        raise NetBoxError(f"NetBox answered with HTTP {e.code} — check the URL") from e
+            raise NetBoxError(f"NetBox rejected the API token when reading {KIND_LABELS[kind]} (HTTP {e.code}){reason}") from e
+        raise NetBoxError(f"NetBox answered with HTTP {e.code} when reading {KIND_LABELS[kind]}{reason} — check the URL") from e
     except urllib.error.URLError as e:
         raise NetBoxError(f"NetBox is not reachable: {e.reason}") from e
     except (TimeoutError, OSError) as e:
@@ -119,7 +134,7 @@ def fetch_objects(base_url, token, kind, filters, verify=True, opener=urllib.req
         params = [("limit", PAGE_SIZE), ("offset", offset)]
         params += [(key, value) for key in FILTER_KEYS for value in filters.get(key, [])]
         url = f"{base_url}/api/{KINDS[kind]}/?{urllib.parse.urlencode(params)}"
-        data = fetch_page(opener, url, token, verify)
+        data = fetch_page(opener, url, token, verify, kind)
         page = data.get("results") if isinstance(data, dict) else None
         if not isinstance(page, list):
             raise NetBoxError("NetBox did not answer with a list — check the URL")

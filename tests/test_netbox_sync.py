@@ -164,6 +164,13 @@ def test_fetch_errors_are_readable(error, message):
         fetch_objects(BASE, "t", "device", {}, opener=FakeNetBox([], error))
 
 
+def test_fetch_error_shows_the_reason_from_netbox():
+    body = io.BytesIO(b'{"detail": "You do not have permission to perform this action."}')
+    error = urllib.error.HTTPError(BASE, 403, "Forbidden", {}, body)
+    with pytest.raises(NetBoxError, match="reading virtual machines \\(HTTP 403\\): You do not have permission"):
+        fetch_objects(BASE, "t", "vm", {}, opener=FakeNetBox([], error))
+
+
 def test_fetch_rejects_answers_that_are_no_netbox_list():
     class NotNetBox(FakeNetBox):
         def __call__(self, request, timeout, context):
