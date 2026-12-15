@@ -35,7 +35,8 @@ encrypted credentials and user roles.
 - Job queue: a host is used by one job at a time, timeout after 4 hours, cancel at any time
 
 **Inventory and credentials**
-- Hosts and groups with Ansible group variables, search, status filter and bulk edit
+- Hosts and groups with Ansible variables, search, status filter and bulk edit
+- Import hosts from NetBox
 - REST API with tokens to manage hosts and groups from other tools
 - Secrets: username + password, SSH keys and Ansible Vault passwords, stored encrypted
 - Scripts and playbooks locally or synced from a Git repository

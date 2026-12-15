@@ -1076,6 +1076,36 @@ a.group-chip:hover { border-color: var(--accent); }
 
 .host-description { color: var(--text-secondary); }
 
+/* Where a host comes from: NetBox or created in NetPAC */
+.source-chip {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 6px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    vertical-align: middle;
+    white-space: nowrap;
+}
+.source-netbox { background: var(--blue-dim); color: var(--blue); }
+.source-netpac { background: var(--accent-dim); color: var(--text-secondary); }
+.source-missing { background: var(--danger-dim); color: var(--danger); }
+
+.netbox-details {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 4px 14px;
+    margin: 0 0 16px 0;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg-table-head);
+    font-size: 0.85rem;
+}
+.netbox-details dt { color: var(--text-muted); }
+.netbox-details dd { margin: 0; color: var(--text-primary); word-break: break-all; }
+
 .host-empty { color: var(--text-muted); }
 
 /* ============================================================

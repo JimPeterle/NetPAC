@@ -114,8 +114,9 @@ def test_group_and_host_lifecycle(client, operator):
     response = client.patch("/api/v1/hosts/api-r1", json={"hostname": "api-r1b", "is_active": False, "groups": []},
                             headers=operator)
     assert response.status_code == 200
-    assert response.get_json() | {"id": 0} == {"id": 0, "hostname": "api-r1b", "description": "Router",
-                                               "is_active": False, "groups": []}
+    updated = response.get_json()
+    assert {k: updated[k] for k in ("hostname", "description", "is_active", "groups", "type")} == {
+        "hostname": "api-r1b", "description": "Router", "is_active": False, "groups": [], "type": "netpac"}
     assert client.get("/api/v1/hosts/api-r1", headers=operator).status_code == 404
 
     response = client.patch("/api/v1/groups/api_core", json={"ansible_vars": {"a": "1"}}, headers=operator)
@@ -143,3 +144,19 @@ def test_no_other_endpoints(client, operator):
 def test_wrong_method_is_json(client, operator):
     response = client.put("/api/v1/hosts", json={}, headers=operator)
     assert response.status_code == 405 and response.is_json
+
+
+def test_netbox_hosts_are_protected(client, operator):
+    execute("""INSERT INTO hosts (hostname, type, description, netbox_id, netbox_data)
+               VALUES ('api-nb1', 'netbox', 'from NetBox', 'device:900', '{"primary_ip": "10.8.0.1"}')""")
+    host = client.get("/api/v1/hosts/api-nb1", headers=operator).get_json()
+    assert host["type"] == "netbox" and host["netbox"]["primary_ip"] == "10.8.0.1" and host["netbox"]["missing"] is False
+
+    assert client.patch("/api/v1/hosts/api-nb1", json={"hostname": "x"}, headers=operator).status_code == 409
+    assert client.patch("/api/v1/hosts/api-nb1", json={"description": "x"}, headers=operator).status_code == 409
+    response = client.patch("/api/v1/hosts/api-nb1", json={"vars": {"ansible_port": 2222}, "is_active": False}, headers=operator)
+    assert response.status_code == 200 and response.get_json()["vars"] == {"ansible_port": "2222"}
+
+    assert client.delete("/api/v1/hosts/api-nb1", headers=operator).status_code == 409
+    execute("UPDATE hosts SET netbox_missing = 1 WHERE hostname = 'api-nb1'")
+    assert client.delete("/api/v1/hosts/api-nb1", headers=operator).status_code == 204

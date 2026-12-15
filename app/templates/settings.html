@@ -239,6 +239,82 @@
     {% endif %}
 </div>
 
+{% if can('operator') %}
+<div id="tabNetbox" style="{{ 'display: none;' if active_tab != 'netbox' else '' }}">
+    <div class="content-card" style="margin-top: 0;">
+        <div class="card-header">
+            <h3 class="card-title">NetBox inventory</h3>
+        </div>
+        <div class="card-body" style="padding: 30px;">
+            <p class="settings-description" style="margin: 0 0 20px 0;">
+                Import devices and virtual machines from NetBox as hosts. Start the import with <strong>Sync now</strong> on the
+                Hosts page. NetBox hosts keep their name and description from NetBox; groups, variables and active/inactive
+                are set in NetPAC. The API token is stored encrypted and only needs read access.
+            </p>
+
+            <form action="{{ url_for('save_netbox_settings') }}" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+
+                <div class="form-group" style="margin-bottom: 16px;">
+                    <label class="form-label">NetBox URL</label>
+                    <input type="text" name="url" class="form-input" placeholder="https://netbox.example.com" value="{{ netbox_config.url }}">
+                    <span class="form-hint">Leave empty to switch the NetBox sync off.</span>
+                </div>
+
+                <div class="form-group" style="margin-bottom: 16px;">
+                    <label class="form-label">API token</label>
+                    <input type="password" name="token" class="form-input" autocomplete="off"
+                        placeholder="{% if netbox_config.token_set %}Token saved – leave blank to keep{% else %}Read-only token from NetBox{% endif %}">
+                    <span class="form-hint">NetBox → Admin → API Tokens. A token with read access is enough.</span>
+                </div>
+
+                <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: normal; cursor: pointer; margin-bottom: 16px;">
+                    <input type="checkbox" name="verify_tls" {% if netbox_config.verify_tls %}checked{% endif %} style="width: 16px; height: 16px; accent-color: var(--accent);">
+                    Verify the TLS certificate of NetBox (switch off only for a self-signed certificate)
+                </label>
+
+                <div class="form-group" style="margin-bottom: 16px;">
+                    <label class="form-label">Import</label>
+                    <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: normal; cursor: pointer;">
+                        <input type="checkbox" name="include_devices" {% if netbox_config.include_devices %}checked{% endif %} style="width: 16px; height: 16px; accent-color: var(--accent);">
+                        Devices
+                    </label>
+                    <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: normal; cursor: pointer;">
+                        <input type="checkbox" name="include_vms" {% if netbox_config.include_vms %}checked{% endif %} style="width: 16px; height: 16px; accent-color: var(--accent);">
+                        Virtual machines
+                    </label>
+                </div>
+
+                <div class="form-group" style="margin-bottom: 8px;">
+                    <label class="form-label">Filters</label>
+                    <span class="form-hint" style="display: block; margin-bottom: 8px;">Slugs from NetBox, several separated by commas. Empty = no filter.</span>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+                        {% for key, label, example in [('status', 'Status', 'active'), ('site', 'Site', 'berlin, hamburg'), ('role', 'Role', 'core-switch'), ('tag', 'Tag', 'netpac')] %}
+                        <div>
+                            <label class="form-label" style="font-weight: normal;">{{ label }}</label>
+                            <input type="text" name="filter_{{ key }}" class="form-input" placeholder="{{ example }}" value="{{ netbox_config['filter_' ~ key] }}">
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+
+                <div class="form-group" style="margin: 16px 0 20px 0;">
+                    <label class="form-label">Platform → ansible_network_os</label>
+                    <textarea name="platform_map" class="form-input" rows="4" placeholder="cisco-ios=cisco.ios.ios&#10;cisco-nxos=cisco.nxos.nxos&#10;arista-eos=arista.eos.eos" style="font-family: inherit; resize: vertical;">{{ netbox_config.platform_map }}</textarea>
+                    <span class="form-hint">One line per NetBox platform slug. The primary IP of a host becomes <code>ansible_host</code> automatically. Variables set on a host in NetPAC override both.</span>
+                </div>
+
+                <button type="submit" class="action-button action-button-primary"><span>Save</span></button>
+            </form>
+
+            {% if netbox_config.last_sync_at %}
+            <p class="form-hint" style="margin-top: 16px;">Last sync: {{ netbox_config.last_sync_at.strftime('%Y-%m-%d %H:%M') }} — {{ netbox_config.last_sync_result }}</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endif %}
+
 {% if is_admin %}
 <div id="tabRadius" style="{{ 'display: none;' if active_tab != 'radius' else '' }}">
     <div class="content-card" style="margin-top: 0;">
@@ -917,7 +993,7 @@
 {% block extra_js %}
 <script>
     function switchSettingsTab(tab) {
-        const tabs = { user: 'tabUser', radius: 'tabRadius', notifications: 'tabNotifications', git: 'tabGit', logs: 'tabLogs', backup: 'tabBackup', ssl: 'tabSsl' };
+        const tabs = { user: 'tabUser', netbox: 'tabNetbox', radius: 'tabRadius', notifications: 'tabNotifications', git: 'tabGit', logs: 'tabLogs', backup: 'tabBackup', ssl: 'tabSsl' };
 
         Object.entries(tabs).forEach(([key, id]) => {
             const el = document.getElementById(id);
@@ -935,8 +1011,9 @@
             }
         });
 
-        ['User', 'Radius', 'Notifications', 'Git', 'Logs', 'Backup', 'Ssl'].forEach(name => {
+        ['User', 'Netbox', 'Radius', 'Notifications', 'Git', 'Logs', 'Backup', 'Ssl'].forEach(name => {
             const btn = document.getElementById(`tabBtn${name}`);
+            if (!btn) return;
             const isActive = name.toLowerCase() === tab;
             btn.classList.toggle('action-button-primary', isActive);
             btn.classList.toggle('action-button-secondary', !isActive);

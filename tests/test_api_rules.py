@@ -68,21 +68,22 @@ def test_token_name():
 
 def test_host_create_defaults():
     assert clean_host({"hostname": " r1 "}) == (
-        {"hostname": "r1", "description": "", "groups": [], "is_active": True}, None)
+        {"hostname": "r1", "description": "", "groups": [], "is_active": True, "vars": ""}, None)
 
 
 def test_host_create_with_all_fields():
     values, error = clean_host({"hostname": "r1", "description": "Core", "groups": ["core", "core", "edge"],
-                                "is_active": False})
+                                "is_active": False, "vars": {"ansible_host": "10.0.0.1", "ansible_port": 22}})
     assert error is None
-    assert values == {"hostname": "r1", "description": "Core", "groups": ["core", "edge"], "is_active": False}
+    assert values == {"hostname": "r1", "description": "Core", "groups": ["core", "edge"], "is_active": False,
+                      "vars": "ansible_host=10.0.0.1\nansible_port=22"}
 
 
 @pytest.mark.parametrize("data", [
     None, [], "r1", {}, {"hostname": ""}, {"hostname": "r1 r2"}, {"hostname": 5},
     {"hostname": "r1", "groups": "core"}, {"hostname": "r1", "groups": [1]},
     {"hostname": "r1", "is_active": "yes"}, {"hostname": "r1", "description": 5},
-    {"hostname": "r1", "password": "x"},
+    {"hostname": "r1", "password": "x"}, {"hostname": "r1", "vars": "a=1"}, {"hostname": "r1", "vars": {"1a": "x"}},
 ])
 def test_host_create_errors(data):
     assert clean_host(data)[1]

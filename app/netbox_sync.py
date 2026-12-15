@@ -1,0 +1,240 @@
+"""Reads devices and virtual machines from NetBox and works out what a sync changes in NetPAC.
+
+Network access goes through an opener that tests can replace; the database stays in netpac.py.
+"""
+
+import json
+import re
+import ssl
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from validation import validate_hostname
+
+
+PAGE_SIZE = 500
+
+MAX_HOSTS = 20000
+
+TIMEOUT_SECONDS = 30
+
+FILTER_KEYS = ("status", "site", "role", "tag")
+
+FILTER_VALUE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}\Z")
+
+NETWORK_OS_RE = re.compile(r"^[A-Za-z0-9_.]{1,100}\Z")
+
+KINDS = {"device": "dcim/devices", "vm": "virtualization/virtual-machines"}
+
+
+class NetBoxError(Exception):
+    """Raised when NetBox can't be read; the message is shown to the user."""
+
+
+def clean_url(value):
+    """Returns (base URL without trailing slash, error)."""
+
+    url = (value or "").strip().rstrip("/")
+    if not url:
+        return "", None
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("https", "http") or not parsed.netloc or any(c.isspace() for c in url):
+        return None, "NetBox URL must start with https:// or http://"
+    return url, None
+
+
+def parse_filter(value):
+    """Returns (list of slugs, error) from a comma-separated filter field."""
+
+    values = [v.strip() for v in re.split(r"[,\s]+", value or "") if v.strip()]
+    for item in values:
+        if not FILTER_VALUE_RE.match(item):
+            return None, f"Invalid filter value '{item}' (use the slug from NetBox, e.g. core-switch)"
+    return values, None
+
+
+def parse_platform_map(value):
+    """Returns ({platform slug: ansible_network_os}, error) from 'slug=network_os' lines."""
+
+    mapping = {}
+    for line in (value or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        slug, sep, network_os = (part.strip() for part in line.partition("="))
+        if not sep or not FILTER_VALUE_RE.match(slug) or not NETWORK_OS_RE.match(network_os):
+            return None, f"Invalid platform line '{line}' (format: cisco-ios=cisco.ios.ios)"
+        mapping[slug] = network_os
+    return mapping, None
+
+
+def format_platform_map(mapping):
+    """Returns the platform mapping as 'slug=network_os' lines."""
+
+    return "\n".join(f"{slug}={network_os}" for slug, network_os in mapping.items())
+
+
+def auth_header(token):
+    """Returns the Authorization header: NetBox v2 tokens (nbt_…) use Bearer, older tokens use Token."""
+
+    return f"Bearer {token}" if token.startswith("nbt_") else f"Token {token}"
+
+
+def tls_context(verify):
+    """Returns the TLS context; without verification only for self-signed certificates on purpose."""
+
+    if verify:
+        return ssl.create_default_context()
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+def fetch_page(opener, url, token, verify):
+    """Reads one page of a NetBox list as JSON."""
+
+    request = urllib.request.Request(url, headers={"Authorization": auth_header(token), "Accept": "application/json"})
+    try:
+        with opener(request, timeout=TIMEOUT_SECONDS, context=tls_context(verify)) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise NetBoxError(f"NetBox rejected the API token (HTTP {e.code})") from e
+        raise NetBoxError(f"NetBox answered with HTTP {e.code} — check the URL") from e
+    except urllib.error.URLError as e:
+        raise NetBoxError(f"NetBox is not reachable: {e.reason}") from e
+    except (TimeoutError, OSError) as e:
+        raise NetBoxError(f"NetBox is not reachable: {e}") from e
+    except ValueError as e:
+        raise NetBoxError("NetBox did not answer with JSON — check the URL") from e
+
+
+def fetch_objects(base_url, token, kind, filters, verify=True, opener=urllib.request.urlopen):
+    """Returns all devices ('device') or virtual machines ('vm') that match the filters."""
+
+    results, offset = [], 0
+    while True:
+        params = [("limit", PAGE_SIZE), ("offset", offset)]
+        params += [(key, value) for key in FILTER_KEYS for value in filters.get(key, [])]
+        url = f"{base_url}/api/{KINDS[kind]}/?{urllib.parse.urlencode(params)}"
+        data = fetch_page(opener, url, token, verify)
+        page = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(page, list):
+            raise NetBoxError("NetBox did not answer with a list — check the URL")
+        results.extend(page)
+        if len(results) > MAX_HOSTS:
+            raise NetBoxError(f"More than {MAX_HOSTS} objects — narrow the filters")
+        offset += len(page)
+        if not page or offset >= int(data.get("count") or 0):
+            return results
+
+
+def nested_name(value, key="name"):
+    """Returns a field of a nested NetBox object, or None."""
+
+    return str(value[key]) if isinstance(value, dict) and value.get(key) is not None else None
+
+
+def to_host(item, kind, base_url):
+    """Turns a NetBox device or VM into the data NetPAC keeps; None if it has no name or ID."""
+
+    if not isinstance(item, dict) or not item.get("name") or not isinstance(item.get("id"), int):
+        return None
+    primary_ip = item.get("primary_ip") if isinstance(item.get("primary_ip"), dict) else {}
+    address = str(primary_ip.get("address") or "").split("/")[0] or None
+    role = item.get("role") or item.get("device_role")
+    platform = item.get("platform")
+    return {
+        "netbox_id": f"{kind}:{item['id']}",
+        "name": str(item["name"]).strip(),
+        "description": str(item.get("description") or "").strip()[:1000],
+        "data": {
+            "kind": kind,
+            "status": nested_name(item.get("status"), "value"),
+            "site": nested_name(item.get("site")),
+            "role": nested_name(role),
+            "platform": nested_name(platform),
+            "platform_slug": nested_name(platform, "slug"),
+            "primary_ip": address,
+            "url": f"{base_url}/{KINDS[kind]}/{item['id']}/",
+        },
+    }
+
+
+def plan_sync(existing, fetched):
+    """Works out the changes of a sync.
+
+    existing: NetPAC hosts as dicts with host_id, hostname, type, netbox_id, netbox_missing.
+    fetched: hosts from to_host().
+    Returns a dict with create (hosts), update ((host_id, host)), missing (host_ids), restored (count) and
+    conflicts ((name, reason)).
+    """
+
+    by_netbox_id = {e["netbox_id"]: e for e in existing if e.get("netbox_id")}
+    by_name = {e["hostname"].lower(): e for e in existing}
+    fetched_ids = {h["netbox_id"] for h in fetched}
+    plan = {"create": [], "update": [], "missing": [], "restored": 0, "conflicts": []}
+    claimed, seen, updated = set(), set(), set()
+
+    for host in fetched:
+        if host["netbox_id"] in seen:
+            continue
+        seen.add(host["netbox_id"])
+        error = validate_hostname(host["name"])
+        if error:
+            plan["conflicts"].append((host["name"], f"invalid hostname: {error}"))
+            continue
+        key = host["name"].lower()
+        if key in claimed:
+            plan["conflicts"].append((host["name"], "the name exists more than once in NetBox"))
+            continue
+
+        current = by_netbox_id.get(host["netbox_id"])
+        holder = by_name.get(key)
+        if current is None and holder is not None and holder["type"] == "netbox" and holder["netbox_id"] not in fetched_ids:
+            current = holder  # recreated in NetBox with a new ID: link the existing host again
+        if current is not None and holder is not None and holder is not current:
+            reason = "a NetPAC host has this name" if holder["type"] != "netbox" else "another NetBox host has this name"
+            plan["conflicts"].append((host["name"], reason))
+            updated.add(current["host_id"])  # still in NetBox, only its new name is taken: keep it as it is
+            continue
+        if current is None and holder is not None:
+            reason = "a NetPAC host has this name" if holder["type"] != "netbox" else "another NetBox host has this name"
+            plan["conflicts"].append((host["name"], reason))
+            continue
+
+        claimed.add(key)
+        if current is None:
+            plan["create"].append(host)
+        else:
+            plan["update"].append((current["host_id"], host))
+            updated.add(current["host_id"])
+            plan["restored"] += 1 if current.get("netbox_missing") else 0
+
+    plan["missing"] = [e["host_id"] for e in existing
+                       if e["type"] == "netbox" and e["host_id"] not in updated and not e.get("netbox_missing")]
+    return plan
+
+
+def netbox_vars(data, platform_map):
+    """Returns the Ansible variables NetBox data gives a host (connection address and network OS)."""
+
+    variables = {}
+    if data.get("primary_ip"):
+        variables["ansible_host"] = data["primary_ip"]
+    network_os = platform_map.get(data.get("platform_slug") or "")
+    if network_os:
+        variables["ansible_network_os"] = network_os
+    return variables
+
+
+def load_data(raw):
+    """Returns stored NetBox data as dict (empty if missing or broken)."""
+
+    try:
+        data = json.loads(raw) if raw else {}
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}

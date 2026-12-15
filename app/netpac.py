@@ -57,8 +57,10 @@ from email.message import EmailMessage
 from db_migrations import run_migrations, MigrationError
 from queue_rules import jobs_conflict
 from validation import (MAX_SCRIPT_VARS, MAX_FORKS, validate_hostname, parse_var_count, validate_password, parse_extra_vars,
-                        parse_forks, forks_info, forks_args)
+                        parse_forks, forks_info, forks_args, parse_host_vars, ini_host_line)
 from graph_builder import GraphError, build_playbook_dot
+from netbox_sync import (FILTER_KEYS, NetBoxError, clean_url, parse_filter, parse_platform_map, format_platform_map,
+                         fetch_objects, to_host, plan_sync, netbox_vars, load_data)
 from redaction import REDACTED_VALUE, SENSITIVE_VAR_RE, history_variables, csv_safe, hide_sensitive
 from survey import parse_template_fields, collect_survey_values, survey_defaults_form, survey_env_value
 from job_output import JobOutput
@@ -1431,13 +1433,13 @@ def resolve_job_hosts(cur, target, job_type):
             SELECT DISTINCT h.hostname FROM hosts h
             JOIN host_group_membership m ON h.host_id = m.host_id
             JOIN host_groups g ON m.group_id = g.group_id
-            WHERE g.name = %s AND h.is_active = TRUE
+            WHERE g.name = %s AND h.is_active = TRUE AND h.netbox_missing = 0
         """, (item,))
         group_hosts = {row[0] for row in cur.fetchall()}
         if group_hosts:
             hosts |= group_hosts
             continue
-        cur.execute("SELECT hostname FROM hosts WHERE hostname = %s AND is_active = TRUE", (item,))
+        cur.execute("SELECT hostname FROM hosts WHERE hostname = %s AND is_active = TRUE AND netbox_missing = 0", (item,))
         row = cur.fetchone()
         if not row:
             raise ValueError(f"Target '{item}' not found in database")
@@ -2378,6 +2380,19 @@ def load_host_group_names(cur, group_id=None):
     return {row[0]: row[1] for row in cur.fetchall()}
 
 
+# Columns of the host list: 0 id, 1 hostname, 2 description, 3 active, 4 type, 5 host vars, 6 NetBox data, 7 missing in NetBox
+HOST_LIST_COLUMNS = "h.host_id, h.hostname, h.description, h.is_active, h.type, h.host_vars, h.netbox_data, h.netbox_missing"
+
+
+def host_page_netbox(hosts):
+    """Returns the NetBox details of the listed hosts and whether a sync is possible, for the host page."""
+
+    config = load_netbox_settings()
+    return {"netbox_info": {row[0]: load_data(row[6]) for row in hosts if row[4] == "netbox"},
+            "netbox_enabled": config["enabled"], "netbox_last_sync": config["last_sync_at"],
+            "netbox_last_result": config["last_sync_result"]}
+
+
 # ------------------------
 #   Hosts by Group route
 # ------------------------
@@ -2396,8 +2411,8 @@ def hosts_by_group(group_id):
             abort(404)
         group_name = group_row[0]
 
-        cur.execute("""
-            SELECT h.host_id, h.hostname, h.description, h.is_active
+        cur.execute(f"""
+            SELECT {HOST_LIST_COLUMNS}
             FROM hosts h
             JOIN host_group_membership m ON h.host_id = m.host_id
             WHERE m.group_id = %s
@@ -2422,7 +2437,8 @@ def hosts_by_group(group_id):
         cur.close()
         conn.close()
 
-    return render_template("hosts.html", hosts=all_hosts, host_groups=host_groups, filtered_group=group_name, available_groups=available_groups)
+    return render_template("hosts.html", hosts=all_hosts, host_groups=host_groups, filtered_group=group_name,
+                           available_groups=available_groups, **host_page_netbox(all_hosts))
 
 
 # --------------------
@@ -2436,7 +2452,7 @@ def hosts():
     conn = get_db()
     cur = conn.cursor()
 
-    cur.execute("SELECT host_id, hostname, description, is_active FROM hosts ORDER BY hostname")
+    cur.execute(f"SELECT {HOST_LIST_COLUMNS} FROM hosts h ORDER BY h.hostname")
     all_hosts = cur.fetchall()
 
     host_groups = load_host_group_names(cur)
@@ -2447,7 +2463,8 @@ def hosts():
     cur.close()
     conn.close()
 
-    return render_template("hosts.html", hosts=all_hosts, host_groups=host_groups, available_groups=available_groups)
+    return render_template("hosts.html", hosts=all_hosts, host_groups=host_groups, available_groups=available_groups,
+                           **host_page_netbox(all_hosts))
 
 
 @app.route("/hosts", methods=["POST"])
@@ -2459,8 +2476,9 @@ def add_host():
     hostname = request.form.get("Hostname", "").strip()
     description = request.form.get("Description", "").strip()
     group_ids = request.form.getlist("group_ids")
+    host_vars, vars_error = parse_host_vars(request.form.get("HostVars", ""))
 
-    error = validate_hostname(hostname)
+    error = validate_hostname(hostname) or vars_error
     if error:
         flash(error, "danger")
         return redirect(url_for("hosts"))
@@ -2475,7 +2493,8 @@ def add_host():
             return redirect(url_for("hosts"))
 
         conn.begin()
-        cur.execute("INSERT INTO hosts (hostname, description) VALUES (%s, %s)", (hostname, description))
+        cur.execute("INSERT INTO hosts (hostname, type, description, host_vars) VALUES (%s, 'netpac', %s, %s)",
+                    (hostname, description, host_vars or None))
         host_id = cur.lastrowid
 
         for gid in group_ids:
@@ -2506,31 +2525,37 @@ def add_host():
 @login_required
 @role_required("operator")
 def update_host():
-    """Updates name, description and groups of a host."""
+    """Updates name, description, variables and groups of a host; name and description of NetBox hosts stay as NetBox has them."""
 
     original_hostname = request.form.get("OriginalHostname", "").strip()
     hostname = request.form.get("Hostname", "").strip()
     description = request.form.get("Description", "").strip()
     group_ids = request.form.getlist("group_ids")
-
-    error = validate_hostname(hostname)
-    if error:
-        flash(error, "danger")
+    host_vars, vars_error = parse_host_vars(request.form.get("HostVars", ""))
+    if vars_error:
+        flash(vars_error, "danger")
         return redirect(url_for("hosts"))
 
     conn = get_db()
     cur = conn.cursor()
 
     try:
-        cur.execute("SELECT host_id FROM hosts WHERE hostname = %s", (original_hostname,))
+        cur.execute("SELECT host_id, hostname, type, description FROM hosts WHERE hostname = %s", (original_hostname,))
         row = cur.fetchone()
         if not row:
             flash("Host not found", "danger")
             return redirect(url_for("hosts"))
         host_id = row[0]
+        if row[2] == "netbox":
+            hostname, description = row[1], row[3] or ""
+        error = validate_hostname(hostname)
+        if error:
+            flash(error, "danger")
+            return redirect(url_for("hosts"))
 
         conn.begin()
-        cur.execute("UPDATE hosts SET hostname = %s, description = %s WHERE host_id = %s", (hostname, description, host_id))
+        cur.execute("UPDATE hosts SET hostname = %s, description = %s, host_vars = %s WHERE host_id = %s",
+                    (hostname, description, host_vars or None, host_id))
 
         cur.execute("DELETE FROM host_group_membership WHERE host_id = %s", (host_id,))
         for gid in group_ids:
@@ -2575,7 +2600,7 @@ def bulk_update_hosts():
         for host_id in host_ids:
             
             if description:
-                cur.execute("UPDATE hosts SET description = %s WHERE host_id = %s", (description, host_id))
+                cur.execute("UPDATE hosts SET description = %s WHERE host_id = %s AND type = 'netpac'", (description, host_id))
  
             for gid in group_ids:
                 if gid:
@@ -2647,9 +2672,12 @@ def delete_host():
     cur = conn.cursor()
 
     try:
-        cur.execute("SELECT host_id FROM hosts WHERE hostname = %s", (hostname,))
+        cur.execute("SELECT host_id, type, netbox_missing FROM hosts WHERE hostname = %s", (hostname,))
         row = cur.fetchone()
         if not row:
+            return redirect(url_for("hosts"))
+        if row[1] == "netbox" and not row[2]:
+            flash(f"'{hostname}' is managed by NetBox — it can be deleted once a sync marks it 'Not in NetBox'", "warning")
             return redirect(url_for("hosts"))
 
         cur.execute("DELETE FROM hosts WHERE host_id = %s", (row[0],))
@@ -2664,6 +2692,123 @@ def delete_host():
         cur.close()
         conn.close()
 
+    return redirect(url_for("hosts"))
+
+
+# ---------------------
+#   NetBox sync
+# ---------------------
+def load_inventory_vars(cur, hostnames):
+    """Returns {hostname: {variable: value}}: variables from NetBox first, a host's own variables override them."""
+
+    names = [name for name in hostnames if name != "localhost"]
+    if not names:
+        return {}
+    platform_map = parse_platform_map(load_netbox_settings()["platform_map"])[0] or {}
+    placeholders = ", ".join(["%s"] * len(names))
+    cur.execute(f"SELECT hostname, host_vars, netbox_data FROM hosts WHERE hostname IN ({placeholders})", names)
+    return {hostname: {**netbox_vars(load_data(data), platform_map), **parse_extra_vars(host_vars)}
+            for hostname, host_vars, data in cur.fetchall()}
+
+
+def record_netbox_sync(result):
+    """Stores time and result of the last NetBox sync."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("UPDATE netbox_settings SET last_sync_at = NOW(), last_sync_result = %s WHERE id = 1", (result[:255],))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+
+def fetch_netbox_hosts(config):
+    """Returns (hosts, objects without a name) from NetBox with the configured filters."""
+
+    filters = {key: parse_filter(config[f"filter_{key}"])[0] or [] for key in FILTER_KEYS}
+    kinds = [kind for kind, enabled in (("device", config["include_devices"]), ("vm", config["include_vms"])) if enabled]
+    hosts, unnamed = [], 0
+    for kind in kinds:
+        for item in fetch_objects(config["url"], config["token"], kind, filters, config["verify_tls"]):
+            host = to_host(item, kind, config["url"])
+            if host:
+                hosts.append(host)
+            else:
+                unnamed += 1
+    return hosts, unnamed
+
+
+def apply_netbox_plan(cur, plan):
+    """Writes the changes of a sync plan to the database."""
+
+    for host in plan["create"]:
+        cur.execute("""
+            INSERT INTO hosts (hostname, type, description, netbox_id, netbox_data, netbox_synced_at)
+            VALUES (%s, 'netbox', %s, %s, %s, NOW())
+        """, (host["name"], host["description"], host["netbox_id"], json.dumps(host["data"])))
+    for host_id, host in plan["update"]:
+        cur.execute("""
+            UPDATE hosts SET hostname = %s, type = 'netbox', description = %s, netbox_id = %s, netbox_data = %s,
+                             netbox_missing = 0, netbox_synced_at = NOW()
+            WHERE host_id = %s
+        """, (host["name"], host["description"], host["netbox_id"], json.dumps(host["data"]), host_id))
+    for host_id in plan["missing"]:
+        cur.execute("UPDATE hosts SET netbox_missing = 1 WHERE host_id = %s", (host_id,))
+
+
+@app.route("/hosts/netbox_sync", methods=["POST"])
+@login_required
+@role_required("operator")
+def netbox_sync():
+    """Reads the hosts from NetBox and updates the NetBox hosts in NetPAC."""
+
+    config = load_netbox_settings(with_token=True)
+    if not config["enabled"]:
+        flash("NetBox is not set up yet — enter URL and API token under Settings → NetBox", "warning")
+        return redirect(url_for("hosts"))
+    if not config.get("token"):
+        flash("The NetBox API token can't be decrypted — enter it again under Settings → NetBox", "danger")
+        return redirect(url_for("hosts"))
+
+    try:
+        fetched, unnamed = fetch_netbox_hosts(config)
+    except NetBoxError as e:
+        record_netbox_sync(f"Failed: {e}")
+        logger.warning(f"NetBox sync by {current_user.id} failed: {sanitize_log(e)}")
+        audit("netbox.sync", config["url"], f"failed: {e}")
+        flash(f"NetBox sync failed: {e}", "danger")
+        return redirect(url_for("hosts"))
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT host_id, hostname, type, netbox_id, netbox_missing FROM hosts")
+        existing = [dict(zip(("host_id", "hostname", "type", "netbox_id", "netbox_missing"), row)) for row in cur.fetchall()]
+        plan = plan_sync(existing, fetched)
+        conn.begin()
+        apply_netbox_plan(cur, plan)
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"NetBox sync by {current_user.id} could not be saved: {sanitize_log(e)}")
+        flash("NetBox sync failed: the hosts could not be saved", "danger")
+        return redirect(url_for("hosts"))
+    finally:
+        cur.close()
+        conn.close()
+
+    conflicts = plan["conflicts"] + ([("…", f"{unnamed} object(s) without a name in NetBox")] if unnamed else [])
+    summary = (f"{len(plan['create'])} new, {len(plan['update'])} updated, {len(plan['missing'])} no longer in NetBox, "
+               f"{len(conflicts)} skipped")
+    record_netbox_sync(summary)
+    logger.info(f"NetBox sync by {current_user.id}: {summary}")
+    audit("netbox.sync", config["url"], summary + ("; skipped: " + "; ".join(f"{n} ({r})" for n, r in conflicts[:20]) if conflicts else ""))
+    flash(f"NetBox sync: {summary}", "success")
+    if conflicts:
+        shown = "; ".join(f"{name} ({reason})" for name, reason in conflicts[:10])
+        flash(f"Skipped: {shown}" + (" …" if len(conflicts) > 10 else ""), "warning")
     return redirect(url_for("hosts"))
 
 
@@ -2745,16 +2890,19 @@ def api_load_hosts(cur, where="", params=()):
     cur.execute("SET SESSION group_concat_max_len = %s", (API_GROUP_CONCAT_MAX_LEN,))
     cur.execute(f"""
         SELECT h.host_id, h.hostname, h.description, h.is_active,
-               COALESCE(GROUP_CONCAT(g.name ORDER BY g.name SEPARATOR ','), '')
+               COALESCE(GROUP_CONCAT(g.name ORDER BY g.name SEPARATOR ','), ''),
+               h.type, h.host_vars, h.netbox_data, h.netbox_missing
         FROM hosts h
         LEFT JOIN host_group_membership m ON h.host_id = m.host_id
         LEFT JOIN host_groups g ON m.group_id = g.group_id
         {where}
-        GROUP BY h.host_id, h.hostname, h.description, h.is_active
+        GROUP BY h.host_id, h.hostname, h.description, h.is_active, h.type, h.host_vars, h.netbox_data, h.netbox_missing
         ORDER BY h.hostname
     """, params)
     return [{"id": r[0], "hostname": r[1], "description": r[2] or "", "is_active": bool(r[3]),
-             "groups": [name for name in r[4].split(",") if name]} for r in cur.fetchall()]
+             "groups": [name for name in r[4].split(",") if name], "type": r[5], "vars": vars_to_dict(r[6]),
+             "netbox": {**load_data(r[7]), "missing": bool(r[8])} if r[5] == "netbox" else None}
+            for r in cur.fetchall()]
 
 
 def api_load_host(cur, hostname):
@@ -2853,8 +3001,8 @@ def api_create_host():
             return api_error(400, f"Unknown group(s): {', '.join(unknown)}")
 
         conn.begin()
-        cur.execute("INSERT INTO hosts (hostname, description, is_active) VALUES (%s, %s, %s)",
-                    (values["hostname"], values["description"], values["is_active"]))
+        cur.execute("INSERT INTO hosts (hostname, type, description, host_vars, is_active) VALUES (%s, 'netpac', %s, %s, %s)",
+                    (values["hostname"], values["description"], values["vars"] or None, values["is_active"]))
         api_set_host_groups(cur, cur.lastrowid, group_ids)
         conn.commit()
         host = api_load_host(cur, values["hostname"])
@@ -2907,6 +3055,10 @@ def api_update_host(hostname):
         host = api_load_host(cur, hostname)
         if not host:
             return api_error(404, f"Host '{hostname}' not found")
+        if host["type"] == "netbox":
+            locked = [field for field in ("hostname", "description") if field in values and values[field] != host[field]]
+            if locked:
+                return api_error(409, f"{' and '.join(locked)} of '{host['hostname']}' come from NetBox and can't be changed here")
         new_name = values.get("hostname", host["hostname"])
         existing = api_load_host(cur, new_name)
         if existing and existing["id"] != host["id"]:
@@ -2921,6 +3073,8 @@ def api_update_host(hostname):
                      values.get("is_active", host["is_active"]), host["id"]))
         if "groups" in values:
             api_set_host_groups(cur, host["id"], group_ids)
+        if "vars" in values:
+            cur.execute("UPDATE hosts SET host_vars = %s WHERE host_id = %s", (values["vars"] or None, host["id"]))
         conn.commit()
         updated = api_load_host(cur, new_name)
     except pymysql.IntegrityError:
@@ -2945,6 +3099,10 @@ def api_delete_host(hostname):
     conn = get_db()
     cur = conn.cursor()
     try:
+        cur.execute("SELECT type, netbox_missing FROM hosts WHERE hostname = %s", (hostname,))
+        row = cur.fetchone()
+        if row and row[0] == "netbox" and not row[1]:
+            return api_error(409, f"'{hostname}' is managed by NetBox and can only be deleted once it is no longer in NetBox")
         cur.execute("DELETE FROM hosts WHERE hostname = %s", (hostname,))
         deleted = cur.rowcount
         conn.commit()
@@ -3258,14 +3416,14 @@ def execute_script_background(job_id, filename, target, variables, use_venv, sec
                     SELECT DISTINCT h.hostname FROM hosts h
                     JOIN host_group_membership m ON h.host_id = m.host_id
                     JOIN host_groups g ON m.group_id = g.group_id
-                    WHERE g.name = %s and h.is_active = True
+                    WHERE g.name = %s and h.is_active = True and h.netbox_missing = 0
                 """, (item,))
                 group_matches = cur.fetchall()
 
                 if group_matches:
                     resolved.update(row[0] for row in group_matches)
                 else:
-                    cur.execute("SELECT DISTINCT hostname FROM hosts WHERE hostname = %s and is_active = True", (item,))
+                    cur.execute("SELECT DISTINCT hostname FROM hosts WHERE hostname = %s and is_active = True and netbox_missing = 0", (item,))
                     host_match = cur.fetchall()
                     if host_match:
                         resolved.update(row[0] for row in host_match)
@@ -4178,7 +4336,7 @@ def execute_playbook_background(job_id, filename, target, extra_vars_str, secret
                     SELECT DISTINCT h.hostname FROM hosts h
                     JOIN host_group_membership m ON h.host_id = m.host_id
                     JOIN host_groups g ON m.group_id = g.group_id
-                    WHERE g.name = %s and h.is_active = True;
+                    WHERE g.name = %s and h.is_active = True and h.netbox_missing = 0;
                 """, (item,))
                 group_matches = cur.fetchall()
 
@@ -4187,7 +4345,7 @@ def execute_playbook_background(job_id, filename, target, extra_vars_str, secret
                     resolved.update(hostnames)
                     group_host_map.setdefault(item, set()).update(hostnames)
                 else:
-                    cur.execute("SELECT DISTINCT hostname FROM hosts WHERE hostname = %s and is_active = True", (item,))
+                    cur.execute("SELECT DISTINCT hostname FROM hosts WHERE hostname = %s and is_active = True and netbox_missing = 0", (item,))
                     host_match = cur.fetchall()
                     if host_match:
                         resolved.update(row[0] for row in host_match)
@@ -4212,6 +4370,7 @@ def execute_playbook_background(job_id, filename, target, extra_vars_str, secret
 
         secret_args = prepare_job_secrets(cur, [secret_1, secret_2, secret_3], env, temp_files)
 
+        inventory_vars = load_inventory_vars(cur, [t[0] for t in targets])
         fd, temp_inventory = tempfile.mkstemp(prefix="netpac_inventory_", suffix=".ini")
         with os.fdopen(fd, "w") as f:
             f.write("[targets]\n")
@@ -4219,7 +4378,7 @@ def execute_playbook_background(job_id, filename, target, extra_vars_str, secret
                 if t[0] == "localhost":
                     f.write("localhost ansible_connection=local\n")
                 else:
-                    f.write(t[0] + "\n")
+                    f.write(ini_host_line(t[0], inventory_vars.get(t[0], {})) + "\n")
 
             for group_name, hostnames in sorted(group_host_map.items()):
                 cur.execute("SELECT ansible_vars FROM host_groups WHERE name = %s", (group_name,))
@@ -5244,7 +5403,7 @@ def settings():
 
     active_tab = request.args.get("tab", "user")
     is_admin = current_user.has_role("admin")
-    if not is_admin:
+    if not is_admin and not (active_tab == "netbox" and current_user.has_role("operator")):
         active_tab = "user"
 
     log_dir = "/var/log/netpac"
@@ -5328,7 +5487,8 @@ def settings():
                         protected_admin=PROTECTED_ADMIN, can_use_api=can_use_api, api_tokens=api_tokens,
                         api_token_users=api_token_users, api_token_days=TOKEN_DAYS,
                         new_api_token=session.pop("new_api_token", None),
-                        api_base_url=request.url_root.rstrip("/") + "/api/v1")
+                        api_base_url=request.url_root.rstrip("/") + "/api/v1",
+                        netbox_config=load_netbox_settings() if current_user.has_role("operator") else {})
 
 
 @app.route("/settings/git", methods=["POST"])
@@ -5727,6 +5887,99 @@ def delete_user_api_tokens(cur, username):
 
     cur.execute("DELETE FROM api_tokens WHERE username = %s", (username,))
     return cur.rowcount
+
+
+# ---------------------
+#   NetBox settings
+# ---------------------
+NETBOX_DEFAULTS = (None, None, 1, 1, 0, "active", None, None, None, None, None, None)
+
+
+def load_netbox_settings(with_token=False):
+    """Loads the NetBox settings, optionally with the decrypted API token."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT url, encrypted_token, verify_tls, include_devices, include_vms, filter_status, filter_site,
+                   filter_role, filter_tag, platform_map, last_sync_at, last_sync_result
+            FROM netbox_settings WHERE id = 1
+        """)
+        row = cur.fetchone() or NETBOX_DEFAULTS
+    except Exception as e:
+        logger.error(f"Could not load NetBox settings: {sanitize_log(e)}")
+        row = NETBOX_DEFAULTS
+    finally:
+        cur.close()
+        conn.close()
+
+    config = {"url": row[0] or "", "token_set": bool(row[1]), "verify_tls": bool(row[2]),
+              "include_devices": bool(row[3]), "include_vms": bool(row[4]), "filter_status": row[5] or "",
+              "filter_site": row[6] or "", "filter_role": row[7] or "", "filter_tag": row[8] or "",
+              "platform_map": row[9] or "", "last_sync_at": row[10], "last_sync_result": row[11] or ""}
+    config["enabled"] = bool(config["url"] and config["token_set"])
+    if with_token and row[1]:
+        try:
+            config["token"] = encryption.decrypt(row[1])
+        except Exception:
+            config["token"] = None
+    return config
+
+
+@app.route("/settings/netbox", methods=["POST"])
+@login_required
+@role_required("operator", tab="netbox")
+def save_netbox_settings():
+    """Saves the NetBox connection, filters and platform mapping (operators and admins)."""
+
+    form = request.form
+    url, error = clean_url(form.get("url"))
+    filters = {}
+    for key in FILTER_KEYS:
+        if not error:
+            values, error = parse_filter(form.get(f"filter_{key}"))
+            filters[key] = ",".join(values or [])
+    platform_map = None
+    if not error:
+        platform_map, error = parse_platform_map(form.get("platform_map"))
+    include_devices, include_vms = form.get("include_devices") == "on", form.get("include_vms") == "on"
+    token = form.get("token", "").strip()
+    if not error and url and not (include_devices or include_vms):
+        error = "Choose devices, virtual machines or both"
+    if not error and len(token) > 500:
+        error = "The API token is too long"
+    if not error and token and not encryption.is_available():
+        error = "ENCRYPTION_KEY is missing — the API token cannot be stored"
+    if error:
+        flash(error, "danger")
+        return redirect(url_for("settings", tab="netbox"))
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            INSERT INTO netbox_settings (id, url, encrypted_token, verify_tls, include_devices, include_vms,
+                                         filter_status, filter_site, filter_role, filter_tag, platform_map)
+            VALUES (1, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE url = VALUES(url),
+                encrypted_token = COALESCE(VALUES(encrypted_token), encrypted_token),
+                verify_tls = VALUES(verify_tls), include_devices = VALUES(include_devices),
+                include_vms = VALUES(include_vms), filter_status = VALUES(filter_status),
+                filter_site = VALUES(filter_site), filter_role = VALUES(filter_role),
+                filter_tag = VALUES(filter_tag), platform_map = VALUES(platform_map)
+        """, (url or None, encryption.encrypt(token) if token else None, form.get("verify_tls") == "on",
+              include_devices, include_vms, filters["status"], filters["site"] or None, filters["role"] or None,
+              filters["tag"] or None, format_platform_map(platform_map) or None))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+    logger.info(f"NetBox settings saved by {current_user.id}")
+    audit("netbox.settings", url or "disabled", "token changed" if token else None)
+    flash("NetBox settings saved", "success")
+    return redirect(url_for("settings", tab="netbox"))
 
 
 @app.route("/settings/radius", methods=["POST"])

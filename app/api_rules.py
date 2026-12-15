@@ -21,7 +21,7 @@ GROUP_NAME_RE = re.compile(r"^[a-zA-Z0-9_]+\Z")
 
 VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
 
-HOST_FIELDS = {"hostname", "description", "groups", "is_active"}
+HOST_FIELDS = {"hostname", "description", "groups", "is_active", "vars"}
 
 GROUP_FIELDS = {"name", "ansible_vars"}
 
@@ -163,6 +163,14 @@ def clean_host(data, partial=False):
         values["is_active"] = data["is_active"]
     elif not partial:
         values["is_active"] = True
+
+    if "vars" in data:
+        text, error = clean_vars(data["vars"] if data["vars"] is not None else {})
+        if error:
+            return None, error.replace("ansible_vars", "vars")
+        values["vars"] = text
+    elif not partial:
+        values["vars"] = ""
 
     if partial and not values:
         return None, "Nothing to change"

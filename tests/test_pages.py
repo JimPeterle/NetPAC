@@ -4,7 +4,10 @@ Importing netpac reads config/secret.env, connects to the database and runs the 
 these tests only run with NETPAC_TEST_PAGES=1.
 """
 
+import http.server
+import json
 import os
+import threading
 import urllib.parse
 from pathlib import Path
 
@@ -226,3 +229,113 @@ def test_back_link_only_leads_to_netpac_pages(client, data, referrer, target):
     location = response.headers["Location"]
     assert urllib.parse.urlparse(location).netloc in ("", "localhost")
     assert location.split("localhost")[-1] == target.format(**data)
+
+
+class FakeNetBox(http.server.BaseHTTPRequestHandler):
+    """Answers like NetBox with the devices in DEVICES; checks the API token."""
+
+    DEVICES = []
+
+    def do_GET(self):
+        if self.headers.get("Authorization") != "Token netbox-test-token":
+            self.send_response(403)
+            self.end_headers()
+            return
+        devices = FakeNetBox.DEVICES if self.path.startswith("/api/dcim/devices/") else []
+        body = json.dumps({"count": len(devices), "results": devices}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture(scope="module")
+def netbox_url():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeNetBox)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    execute("""
+        INSERT INTO netbox_settings (id, url, encrypted_token, verify_tls, include_devices, include_vms, filter_status)
+        VALUES (1, %s, %s, 1, 1, 0, 'active')
+        ON DUPLICATE KEY UPDATE url = VALUES(url), encrypted_token = VALUES(encrypted_token)
+    """, (url, netpac.encryption.encrypt("netbox-test-token")))
+    yield url
+    server.shutdown()
+
+
+def netbox_device(device_id, name):
+    return {"id": device_id, "name": name, "description": f"{name} from NetBox", "status": {"value": "active"},
+            "site": {"name": "Berlin"}, "role": {"name": "Core"}, "platform": {"name": "IOS", "slug": "cisco-ios"},
+            "primary_ip": {"address": f"10.9.0.{device_id}/24"}}
+
+
+def post(client, path, form=None):
+    netpac.app.config["WTF_CSRF_ENABLED"] = False
+    try:
+        return log_in(client, "admin").post(path, data=form or {})
+    finally:
+        netpac.app.config["WTF_CSRF_ENABLED"] = True
+
+
+def host_row(hostname):
+    conn = netpac.get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT type, description, host_vars, netbox_missing FROM hosts WHERE hostname = %s", (hostname,))
+            return cur.fetchone()
+    finally:
+        conn.close()
+
+
+def test_netbox_sync(client, netbox_url):
+    FakeNetBox.DEVICES = [netbox_device(1, "nb-sw01"), netbox_device(2, "nb-sw02"), netbox_device(3, "r1")]
+    response = post(client, "/hosts/netbox_sync")
+    assert response.status_code == 302
+
+    assert host_row("nb-sw01") == ("netbox", "nb-sw01 from NetBox", None, 0)
+    assert host_row("r1")[0] == "netpac"  # a NetPAC host with the same name is not taken over
+
+    page = client.get("/hosts").data
+    assert b"source-netbox" in page and b"source-netpac" in page and b"Sync now" in page
+
+    # Name and description stay as NetBox has them, variables can be set
+    post(client, "/update_host", {"OriginalHostname": "nb-sw01", "Hostname": "renamed", "Description": "changed",
+                                  "HostVars": "ansible_port=2222"})
+    assert host_row("nb-sw01") == ("netbox", "nb-sw01 from NetBox", "ansible_port=2222", 0)
+
+    # NetBox hosts can't be deleted while they are in NetBox
+    post(client, "/hosts/delete", {"hostname": "nb-sw01"})
+    assert host_row("nb-sw01") is not None
+
+    # Variables from NetBox and the host's own variables reach the inventory
+    conn = netpac.get_db()
+    try:
+        with conn.cursor() as cur:
+            inventory = netpac.load_inventory_vars(cur, ["nb-sw01"])
+    finally:
+        conn.close()
+    assert inventory == {"nb-sw01": {"ansible_host": "10.9.0.1", "ansible_port": "2222"}}
+
+    # A device that disappears from NetBox is marked, skipped by jobs and can then be deleted
+    FakeNetBox.DEVICES = [netbox_device(1, "nb-sw01")]
+    post(client, "/hosts/netbox_sync")
+    assert host_row("nb-sw02")[3] == 1
+    conn = netpac.get_db()
+    try:
+        with conn.cursor() as cur:
+            with pytest.raises(ValueError):
+                netpac.resolve_job_hosts(cur, "nb-sw02", "ansible")
+    finally:
+        conn.close()
+    post(client, "/hosts/delete", {"hostname": "nb-sw02"})
+    assert host_row("nb-sw02") is None
+
+
+def test_netbox_settings_are_open_to_operators(client, netbox_url):
+    execute("INSERT IGNORE INTO user (name, password, method, role) VALUES ('olaf', NULL, 'local', 'operator')")
+    response = log_in(client, "olaf").get("/settings?tab=netbox")
+    assert response.status_code == 200 and b'id="tabNetbox"' in response.data
+    assert b'id="tabRadius"' not in response.data

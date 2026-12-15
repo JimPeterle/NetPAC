@@ -46,8 +46,25 @@ Every user has one of three roles:
 ## Hosts and groups
 
 Hosts are created, edited and deleted in the web interface and can belong to several groups.
-Groups can carry Ansible variables (one `key=value` per line). The host list can be searched and
-filtered by status; several hosts can be edited at once.
+Groups and single hosts can carry Ansible variables (one `key=value` per line); variables of a host
+override those of its groups. The host list can be searched and filtered by status; several hosts can
+be edited at once. A label shows where a host comes from: **NetPAC** (created here) or **NetBox**.
+
+## NetBox inventory
+
+NetPAC can import devices and virtual machines from NetBox as hosts. Operators and admins set it up
+under **Settings → NetBox**: URL, API token (stored encrypted, read access is enough), filters by
+status, site, role and tag, and which NetBox platform becomes which `ansible_network_os`. The import
+runs with **Sync now** on the Hosts page.
+
+- Name and description come from NetBox and can't be changed in NetPAC. Groups, host variables and
+  active/inactive are set in NetPAC, so assign NetBox hosts to groups as usual.
+- The primary IP becomes `ansible_host`, the platform becomes `ansible_network_os`. Variables set on
+  the host in NetPAC override both.
+- A host with a name that already exists as NetPAC host is skipped and reported.
+- A device that is deleted in NetBox, or no longer matches the filters, is labelled **Not in NetBox**:
+  jobs skip it and it can be deleted. If it comes back, it keeps its groups and variables.
+- Every sync is recorded in the audit log.
 
 ## REST API
 

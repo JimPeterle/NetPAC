@@ -15,6 +15,10 @@ Hosts from your inventory are automatically passed to Ansible as a dynamic inven
 The inventory contains only the hosts of your target (e.g. `r5,routers,switches`), so `hosts: targets` and
 `hosts: all` are identical in NetPAC. Prefer `targets`: run elsewhere with a full inventory, `all` would hit every device.
 
+Variables of a host (Hosts → edit) are passed with the host and override group variables. For hosts from
+NetBox, the primary IP is passed as `ansible_host` and, if set up under Settings → NetBox, the platform as
+`ansible_network_os`.
+
 Each host is also listed in its own groups, so a playbook can contain plays for single groups:
 
 ```
