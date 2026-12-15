@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+
+{% block title %}{{ host.hostname }} - NetPAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div class="page-header-content">
+        <h1 class="page-title">
+            {{ host.hostname }}
+            {% if host.type == 'netbox' %}
+                {% if host.missing %}<span class="source-chip source-missing">Not in NetBox</span>{% else %}<span class="source-chip source-netbox">NetBox</span>{% endif %}
+            {% else %}<span class="source-chip source-netpac">NetPAC</span>{% endif %}
+        </h1>
+        <p class="page-subtitle">{{ host.description or 'Host' }}</p>
+    </div>
+    <div class="page-header-actions">
+        <a href="{{ url_for('hosts') }}" class="action-button action-button-secondary">Back to hosts</a>
+    </div>
+</div>
+
+<div class="content-card">
+    <div class="card-header">
+        <h3 class="card-title">Overview</h3>
+        <span class="card-badge">{{ 'Active' if host.is_active else 'Inactive' }}</span>
+    </div>
+    <div class="card-body">
+        <dl class="netbox-details" style="margin: 0;">
+            <dt>Groups</dt>
+            <dd>
+                {% for group_id, name in groups %}
+                <a class="group-chip" href="{{ url_for('hosts_by_group', group_id=group_id) }}">{{ name }}</a>
+                {% else %}
+                <span class="host-empty">— no groups (assign them on the Hosts page)</span>
+                {% endfor %}
+            </dd>
+            {% if netbox %}
+            <dt>Type</dt><dd>{{ 'Virtual machine' if netbox.kind == 'vm' else 'Device' }}</dd>
+            <dt>Status</dt><dd>{{ netbox.status or '—' }}</dd>
+            <dt>Site</dt><dd>{{ netbox.site or '—' }}</dd>
+            <dt>Role</dt><dd>{{ netbox.role or '—' }}</dd>
+            <dt>Platform</dt><dd>{{ netbox.platform or '—' }}</dd>
+            <dt>Primary IP</dt><dd>{{ netbox.primary_ip or '—' }}</dd>
+            {% if netbox.url and (netbox.url.startswith('https://') or netbox.url.startswith('http://')) %}
+            <dt>NetBox</dt><dd><a href="{{ netbox.url }}" target="_blank" rel="noopener noreferrer">Open in NetBox</a></dd>
+            {% endif %}
+            {% endif %}
+        </dl>
+        {% if host.missing %}
+        <p class="form-hint" style="margin: 12px 0 0 0;">This host is no longer in NetBox (or no longer matches the filter). Jobs skip it.</p>
+        {% endif %}
+    </div>
+</div>
+
+<div class="content-card" style="margin-top: 1.5rem;">
+    <div class="card-header">
+        <h3 class="card-title">Variables</h3>
+    </div>
+    <div class="card-body">
+        <p class="form-hint" style="margin: 0 0 12px 0;">
+            Ansible variables of this host in YAML: <code>name: value</code>, lists and nested values are possible.
+            They override the variables of the groups{% if netbox %} and the values from NetBox{% endif %}.
+        </p>
+        {% if can('operator') %}
+        <form method="POST" action="{{ url_for('save_host_vars', hostname=host.hostname) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <textarea name="host_vars" id="hostVarsEditor" class="form-input host-vars-editor" spellcheck="false"
+                      rows="{{ [vars_text.count('\n') + 3, 14]|max }}"
+                      placeholder="ansible_port: 2222&#10;ntp_servers:&#10;  - 10.0.0.1&#10;  - 10.0.0.2&#10;vlans:&#10;  - id: 10&#10;    name: mgmt">{{ vars_text }}</textarea>
+            <div class="form-actions" style="margin-top: 12px;">
+                <button type="submit" class="action-button action-button-primary">Save variables</button>
+            </div>
+        </form>
+        {% elif vars_text %}
+        <pre class="host-vars-editor" style="margin: 0;">{{ vars_text }}</pre>
+        {% else %}
+        <p class="host-empty" style="margin: 0;">No variables.</p>
+        {% endif %}
+    </div>
+</div>
+
+<div class="content-card" style="margin-top: 1.5rem;">
+    <div class="card-header">
+        <h3 class="card-title">Effective variables</h3>
+        {% if effective %}
+        <input type="text" id="effectiveSearch" class="search-input" placeholder="Search variables..." style="max-width: 16rem;">
+        {% endif %}
+    </div>
+    <div class="card-body" style="padding: 0;">
+        {% if effective %}
+        <table class="data-table">
+            <thead>
+                <tr><th>Variable</th><th>Value</th><th>From</th></tr>
+            </thead>
+            <tbody id="effectiveList">
+                {% for item in effective %}
+                <tr>
+                    <td style="font-weight: 600; white-space: nowrap;">{{ item.name }}</td>
+                    <td><code class="var-value">{{ item.value }}</code></td>
+                    <td style="white-space: nowrap;">
+                        {{ item.source }}
+                        {% if item.overridden %}<div class="form-hint" style="margin: 0;">overrides {{ item.overridden|join(', ') }}</div>{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="host-empty" style="padding: 1rem 1.5rem; margin: 0;">No variables from groups{% if netbox %}, NetBox{% endif %} or this host.</p>
+        {% endif %}
+        <p class="form-hint" style="padding: 0.75rem 1.5rem 1rem 1.5rem; margin: 0;">
+            What Ansible gets for this host. Extra Vars and survey values of a run override these.
+        </p>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    const editor = document.getElementById('hostVarsEditor');
+    if (editor) {
+        // YAML is indented with spaces: Tab inserts two spaces instead of leaving the field
+        editor.addEventListener('keydown', event => {
+            if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+            event.preventDefault();
+            const start = editor.selectionStart;
+            editor.setRangeText('  ', start, editor.selectionEnd, 'end');
+        });
+    }
+
+    const search = document.getElementById('effectiveSearch');
+    if (search) {
+        search.addEventListener('input', () => {
+            const text = search.value.toLowerCase();
+            document.querySelectorAll('#effectiveList tr').forEach(row => {
+                row.style.display = row.innerText.toLowerCase().includes(text) ? '' : 'none';
+            });
+        });
+    }
+</script>
+{% endblock %}

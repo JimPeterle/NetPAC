@@ -56,7 +56,7 @@ All requests and responses use JSON. Hosts are addressed by hostname, groups by 
   "description": "Core switch",
   "is_active": true,
   "groups": ["core", "switches"],
-  "vars": {"ansible_port": "2222"},
+  "vars": {"ansible_port": 2222, "vlans": [{"id": 10, "name": "mgmt"}]},
   "type": "netbox",
   "netbox": {"kind": "device", "status": "active", "site": "Berlin", "role": "Core switch", "platform": "Cisco IOS",
              "platform_slug": "cisco-ios", "primary_ip": "10.0.0.7", "url": "https://netbox.example.com/dcim/devices/7/",
@@ -70,7 +70,7 @@ All requests and responses use JSON. Hosts are addressed by hostname, groups by 
 | `description` | optional, default empty | |
 | `groups` | optional, list of existing group names | replaces all groups; `[]` removes them |
 | `is_active` | optional, default `true` | `false` deactivates the host |
-| `vars` | optional object of Ansible variables | replaces all variables of the host |
+| `vars` | optional object of Ansible variables; values can be text, numbers, lists or objects | replaces all variables of the host |
 
 `type` is `netpac` for hosts created in NetPAC and `netbox` for hosts imported from NetBox; `netbox` holds
 the data from NetBox (read-only, `null` for NetPAC hosts). Hosts created through the API are NetPAC hosts.

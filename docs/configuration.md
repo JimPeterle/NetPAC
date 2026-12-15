@@ -46,8 +46,10 @@ Every user has one of three roles:
 ## Hosts and groups
 
 Hosts are created, edited and deleted in the web interface and can belong to several groups.
-Groups and single hosts can carry Ansible variables (one `key=value` per line); variables of a host
-override those of its groups. The host list can be searched and filtered by status; several hosts can
+Groups carry Ansible variables (one `key=value` per line). Each host has its own page — click the
+hostname — with its variables in YAML, so lists and nested values are possible (e.g. VLANs or interfaces
+for config templates), and a table of the **effective variables**: what Ansible finally gets for the
+host and where each value comes from. Variables of a host override those of its groups. The host list can be searched and filtered by status; several hosts can
 be edited at once. A label shows where a host comes from: **NetPAC** (created here) or **NetBox**.
 
 ## NetBox inventory

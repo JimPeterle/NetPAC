@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 import secrets
 from datetime import datetime, timedelta
@@ -112,6 +113,22 @@ def clean_vars(value):
     return "\n".join(lines), None
 
 
+MAX_HOST_VARS_BYTES = 64 * 1024
+
+
+def clean_host_vars(value):
+    """Returns (variables, error) for the variables of a host: any JSON values, including lists and objects."""
+
+    if not isinstance(value, dict):
+        return None, "vars must be an object, e.g. {\"ansible_host\": \"10.0.0.1\", \"vlans\": [10, 20]}"
+    for key in value:
+        if not VAR_NAME_RE.match(key) or len(key) > 100:
+            return None, f"Invalid variable name '{key}' (letters, digits and _, not starting with a digit)"
+    if len(json.dumps(value)) > MAX_HOST_VARS_BYTES:
+        return None, f"vars are too large (max. {MAX_HOST_VARS_BYTES // 1024} KB)"
+    return value, None
+
+
 def unknown_fields(data, allowed):
     """Returns an error message for fields the API doesn't know, else None."""
 
@@ -165,12 +182,12 @@ def clean_host(data, partial=False):
         values["is_active"] = True
 
     if "vars" in data:
-        text, error = clean_vars(data["vars"] if data["vars"] is not None else {})
+        variables, error = clean_host_vars(data["vars"] if data["vars"] is not None else {})
         if error:
-            return None, error.replace("ansible_vars", "vars")
-        values["vars"] = text
+            return None, error
+        values["vars"] = variables
     elif not partial:
-        values["vars"] = ""
+        values["vars"] = {}
 
     if partial and not values:
         return None, "Nothing to change"

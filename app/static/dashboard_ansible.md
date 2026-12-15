@@ -15,7 +15,23 @@ Hosts from your inventory are automatically passed to Ansible as a dynamic inven
 The inventory contains only the hosts of your target (e.g. `r5,routers,switches`), so `hosts: targets` and
 `hosts: all` are identical in NetPAC. Prefer `targets`: run elsewhere with a full inventory, `all` would hit every device.
 
-Variables of a host (Hosts → edit) are passed with the host and override group variables. For hosts from
+Variables of a host (click the hostname under Hosts) are written in YAML and passed with the host, so lists
+and nested values reach the Playbook as they are:
+
+```
+vlans:
+  - id: 10
+    name: mgmt
+```
+
+```
+- name: Show the VLANs
+  ansible.builtin.debug:
+    msg: "VLAN {{ item.id }}: {{ item.name }}"
+  loop: "{{ vlans }}"
+```
+
+They override group variables. For hosts from
 NetBox, the primary IP is passed as `ansible_host` and, if set up under Settings → NetBox, the platform as
 `ansible_network_os`.
 

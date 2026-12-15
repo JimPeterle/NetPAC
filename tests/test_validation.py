@@ -1,7 +1,7 @@
 import pytest
 
-from validation import (MAX_FORKS, MAX_HOSTNAME_LENGTH, MAX_SCRIPT_VARS, forks_args, forks_info, ini_host_line, parse_extra_vars,
-                        parse_forks, parse_host_vars,
+from validation import (MAX_FORKS, MAX_HOSTNAME_LENGTH, MAX_SCRIPT_VARS, forks_args, forks_info, parse_extra_vars,
+                        parse_forks,
                         parse_var_count, validate_hostname, validate_password)
 
 
@@ -51,19 +51,3 @@ def test_forks_are_only_passed_when_set():
     assert forks_args(None) == []
     assert forks_info(20) == {"forks": 20}
     assert forks_info(None) == {}
-
-
-def test_host_vars_are_normalised():
-    assert parse_host_vars(" ansible_host = 10.0.0.1 \n\nnote=a=b\n") == ("ansible_host=10.0.0.1\nnote=a=b", None)
-    assert parse_host_vars("") == ("", None)
-
-
-@pytest.mark.parametrize("raw", ["no equals sign", "1abc=x", "bad-name=x", "=x", "a b=c"])
-def test_invalid_host_vars(raw):
-    assert parse_host_vars(raw)[1]
-
-
-def test_inventory_line_quotes_values():
-    line = ini_host_line("r1", {"ansible_host": "10.0.0.1", "motd": "hello world #1", "empty": ""})
-    assert line == "r1 ansible_host=10.0.0.1 motd='hello world #1' empty=''"
-    assert ini_host_line("r2", {}) == "r2"

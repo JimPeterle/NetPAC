@@ -57,7 +57,9 @@ from email.message import EmailMessage
 from db_migrations import run_migrations, MigrationError
 from queue_rules import jobs_conflict
 from validation import (MAX_SCRIPT_VARS, MAX_FORKS, validate_hostname, parse_var_count, validate_password, parse_extra_vars,
-                        parse_forks, forks_info, forks_args, parse_host_vars, ini_host_line)
+                        parse_forks, forks_info, forks_args)
+from host_vars import (parse_host_vars, load_host_vars, host_vars_text, dump_vars, group_vars, merge_vars, show_value,
+                       build_inventory, dump_inventory)
 from graph_builder import GraphError, build_playbook_dot
 from netbox_sync import (FILTER_KEYS, NetBoxError, clean_token, clean_url, parse_filter, parse_platform_map, format_platform_map,
                          fetch_objects, to_host, plan_sync, netbox_vars, load_data)
@@ -2442,6 +2444,84 @@ def hosts_by_group(group_id):
 
 
 # --------------------
+#   Host page (details and variables)
+# --------------------
+def load_host_page(hostname):
+    """Returns the data of the host page, or None if the host doesn't exist."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute(f"SELECT {HOST_LIST_COLUMNS} FROM hosts h WHERE h.hostname = %s", (hostname,))
+        row = cur.fetchone()
+        if not row:
+            return None
+        cur.execute("""
+            SELECT g.group_id, g.name, g.ansible_vars FROM host_groups g
+            JOIN host_group_membership m ON g.group_id = m.group_id
+            WHERE m.host_id = %s ORDER BY g.name
+        """, (row[0],))
+        groups = cur.fetchall()
+    finally:
+        cur.close()
+        conn.close()
+
+    netbox = load_data(row[6]) if row[4] == "netbox" else None
+    platform_map = parse_platform_map(load_netbox_settings()["platform_map"])[0] or {}
+    layers = [(f"group {name}", group_vars(variables)) for _, name, variables in groups]
+    if netbox:
+        layers.append(("NetBox", netbox_vars(netbox, platform_map)))
+    layers.append(("host", load_host_vars(row[5])))
+    effective = [{"name": name, "value": show_value(item["value"]), "source": item["source"],
+                  "overridden": item["overridden"]} for name, item in merge_vars(layers).items()]
+    return {"host": {"id": row[0], "hostname": row[1], "description": row[2] or "", "is_active": bool(row[3]),
+                     "type": row[4], "missing": bool(row[7])},
+            "netbox": netbox, "groups": [(group_id, name) for group_id, name, _ in groups],
+            "vars_text": host_vars_text(row[5]), "effective": effective}
+
+
+@app.route("/host/<hostname>")
+@login_required
+def host_detail(hostname):
+    """Shows a host with its variables and the variables Ansible gets for it."""
+
+    data = load_host_page(hostname)
+    if data is None:
+        abort(404)
+    return render_template("host.html", **data)
+
+
+@app.route("/host/<hostname>/vars", methods=["POST"])
+@login_required
+@role_required("operator")
+def save_host_vars(hostname):
+    """Saves the variables of a host (YAML); on an error the text stays in the editor."""
+
+    data = load_host_page(hostname)
+    if data is None:
+        abort(404)
+    text = request.form.get("host_vars", "").replace("\r\n", "\n").strip()
+    _, error = parse_host_vars(text)
+    if error:
+        flash(error, "danger")
+        return render_template("host.html", **{**data, "vars_text": text})
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("UPDATE hosts SET host_vars = %s WHERE host_id = %s", (text or None, data["host"]["id"]))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+    logger.info(f"Variables of host '{sanitize_log(hostname)}' saved by {current_user.id}")
+    audit("host.vars", hostname)
+    flash("Variables saved", "success")
+    return redirect(url_for("host_detail", hostname=data["host"]["hostname"]))
+
+
+# --------------------
 #   Hosts route
 # --------------------
 @app.route("/hosts")
@@ -2476,9 +2556,8 @@ def add_host():
     hostname = request.form.get("Hostname", "").strip()
     description = request.form.get("Description", "").strip()
     group_ids = request.form.getlist("group_ids")
-    host_vars, vars_error = parse_host_vars(request.form.get("HostVars", ""))
 
-    error = validate_hostname(hostname) or vars_error
+    error = validate_hostname(hostname)
     if error:
         flash(error, "danger")
         return redirect(url_for("hosts"))
@@ -2493,8 +2572,7 @@ def add_host():
             return redirect(url_for("hosts"))
 
         conn.begin()
-        cur.execute("INSERT INTO hosts (hostname, type, description, host_vars) VALUES (%s, 'netpac', %s, %s)",
-                    (hostname, description, host_vars or None))
+        cur.execute("INSERT INTO hosts (hostname, type, description) VALUES (%s, 'netpac', %s)", (hostname, description))
         host_id = cur.lastrowid
 
         for gid in group_ids:
@@ -2525,16 +2603,12 @@ def add_host():
 @login_required
 @role_required("operator")
 def update_host():
-    """Updates name, description, variables and groups of a host; name and description of NetBox hosts stay as NetBox has them."""
+    """Updates name, description and groups of a host; name and description of NetBox hosts stay as NetBox has them."""
 
     original_hostname = request.form.get("OriginalHostname", "").strip()
     hostname = request.form.get("Hostname", "").strip()
     description = request.form.get("Description", "").strip()
     group_ids = request.form.getlist("group_ids")
-    host_vars, vars_error = parse_host_vars(request.form.get("HostVars", ""))
-    if vars_error:
-        flash(vars_error, "danger")
-        return redirect(url_for("hosts"))
 
     conn = get_db()
     cur = conn.cursor()
@@ -2554,8 +2628,7 @@ def update_host():
             return redirect(url_for("hosts"))
 
         conn.begin()
-        cur.execute("UPDATE hosts SET hostname = %s, description = %s, host_vars = %s WHERE host_id = %s",
-                    (hostname, description, host_vars or None, host_id))
+        cur.execute("UPDATE hosts SET hostname = %s, description = %s WHERE host_id = %s", (hostname, description, host_id))
 
         cur.execute("DELETE FROM host_group_membership WHERE host_id = %s", (host_id,))
         for gid in group_ids:
@@ -2707,8 +2780,8 @@ def load_inventory_vars(cur, hostnames):
     platform_map = parse_platform_map(load_netbox_settings()["platform_map"])[0] or {}
     placeholders = ", ".join(["%s"] * len(names))
     cur.execute(f"SELECT hostname, host_vars, netbox_data FROM hosts WHERE hostname IN ({placeholders})", names)
-    return {hostname: {**netbox_vars(load_data(data), platform_map), **parse_extra_vars(host_vars)}
-            for hostname, host_vars, data in cur.fetchall()}
+    return {hostname: {**netbox_vars(load_data(data), platform_map), **load_host_vars(stored)}
+            for hostname, stored, data in cur.fetchall()}
 
 
 def record_netbox_sync(result):
@@ -2900,7 +2973,7 @@ def api_load_hosts(cur, where="", params=()):
         ORDER BY h.hostname
     """, params)
     return [{"id": r[0], "hostname": r[1], "description": r[2] or "", "is_active": bool(r[3]),
-             "groups": [name for name in r[4].split(",") if name], "type": r[5], "vars": vars_to_dict(r[6]),
+             "groups": [name for name in r[4].split(",") if name], "type": r[5], "vars": load_host_vars(r[6]),
              "netbox": {**load_data(r[7]), "missing": bool(r[8])} if r[5] == "netbox" else None}
             for r in cur.fetchall()]
 
@@ -3002,7 +3075,7 @@ def api_create_host():
 
         conn.begin()
         cur.execute("INSERT INTO hosts (hostname, type, description, host_vars, is_active) VALUES (%s, 'netpac', %s, %s, %s)",
-                    (values["hostname"], values["description"], values["vars"] or None, values["is_active"]))
+                    (values["hostname"], values["description"], dump_vars(values["vars"]) or None, values["is_active"]))
         api_set_host_groups(cur, cur.lastrowid, group_ids)
         conn.commit()
         host = api_load_host(cur, values["hostname"])
@@ -3074,7 +3147,7 @@ def api_update_host(hostname):
         if "groups" in values:
             api_set_host_groups(cur, host["id"], group_ids)
         if "vars" in values:
-            cur.execute("UPDATE hosts SET host_vars = %s WHERE host_id = %s", (values["vars"] or None, host["id"]))
+            cur.execute("UPDATE hosts SET host_vars = %s WHERE host_id = %s", (dump_vars(values["vars"]) or None, host["id"]))
         conn.commit()
         updated = api_load_host(cur, new_name)
     except pymysql.IntegrityError:
@@ -4371,28 +4444,15 @@ def execute_playbook_background(job_id, filename, target, extra_vars_str, secret
         secret_args = prepare_job_secrets(cur, [secret_1, secret_2, secret_3], env, temp_files)
 
         inventory_vars = load_inventory_vars(cur, [t[0] for t in targets])
-        fd, temp_inventory = tempfile.mkstemp(prefix="netpac_inventory_", suffix=".ini")
+        inventory_group_vars = {}
+        for group_name in group_host_map:
+            cur.execute("SELECT ansible_vars FROM host_groups WHERE name = %s", (group_name,))
+            row = cur.fetchone()
+            inventory_group_vars[group_name] = group_vars(row[0] if row else "")
+        inventory = build_inventory([t[0] for t in targets], group_host_map, inventory_vars, inventory_group_vars)
+        fd, temp_inventory = tempfile.mkstemp(prefix="netpac_inventory_", suffix=".yml")
         with os.fdopen(fd, "w") as f:
-            f.write("[targets]\n")
-            for t in targets:
-                if t[0] == "localhost":
-                    f.write("localhost ansible_connection=local\n")
-                else:
-                    f.write(ini_host_line(t[0], inventory_vars.get(t[0], {})) + "\n")
-
-            for group_name, hostnames in sorted(group_host_map.items()):
-                cur.execute("SELECT ansible_vars FROM host_groups WHERE name = %s", (group_name,))
-                row = cur.fetchone()
-                group_vars = [v.strip() for v in (row[0] if row and row[0] else "").splitlines() if "=" in v]
-
-                f.write(f"\n[{group_name}]\n")
-                for h in sorted(hostnames):
-                    f.write(h + "\n")
-
-                if group_vars:
-                    f.write(f"\n[{group_name}:vars]\n")
-                    for var in group_vars:
-                        f.write(var + "\n")
+            dump_inventory(inventory, f)
 
         _, playbook_path = resolve_repo_path(filename, PLAYBOOKS_DIR)
 

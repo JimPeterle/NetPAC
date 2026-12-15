@@ -1,5 +1,4 @@
 import re
-import shlex
 
 
 MAX_SCRIPT_VARS = 10
@@ -11,10 +10,6 @@ FORKS_RE = re.compile(r"^[0-9]{1,3}\Z")
 MAX_HOSTNAME_LENGTH = 255
 
 HOSTNAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]*\Z')
-
-HOST_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,99}\Z")
-
-MAX_HOST_VARS_LENGTH = 10000
 
 
 def validate_hostname(hostname):
@@ -89,27 +84,3 @@ def parse_extra_vars(raw):
             if key:
                 extra_vars[key] = value
     return extra_vars
-
-
-def parse_host_vars(raw):
-    """Returns (normalised 'key=value' lines, error) for the Ansible variables of a host."""
-
-    lines = []
-    for line in (raw or "").splitlines():
-        if not line.strip():
-            continue
-        key, sep, value = line.partition("=")
-        key = key.strip()
-        if not sep or not HOST_VAR_RE.match(key):
-            return None, f"Invalid variable line '{line.strip()[:50]}' (format: name=value, name with letters, digits and _)"
-        lines.append(f"{key}={value.strip()}")
-    text = "\n".join(lines)
-    if len(text) > MAX_HOST_VARS_LENGTH:
-        return None, f"Host variables are too long (max. {MAX_HOST_VARS_LENGTH} characters)"
-    return text, None
-
-
-def ini_host_line(hostname, variables):
-    """Returns an inventory line 'host key=value …' with every value quoted for Ansible's INI parser."""
-
-    return " ".join([hostname] + [f"{key}={shlex.quote(str(value))}" for key, value in variables.items()])

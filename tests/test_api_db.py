@@ -154,8 +154,9 @@ def test_netbox_hosts_are_protected(client, operator):
 
     assert client.patch("/api/v1/hosts/api-nb1", json={"hostname": "x"}, headers=operator).status_code == 409
     assert client.patch("/api/v1/hosts/api-nb1", json={"description": "x"}, headers=operator).status_code == 409
-    response = client.patch("/api/v1/hosts/api-nb1", json={"vars": {"ansible_port": 2222}, "is_active": False}, headers=operator)
-    assert response.status_code == 200 and response.get_json()["vars"] == {"ansible_port": "2222"}
+    variables = {"ansible_port": 2222, "vlans": [{"id": 10, "name": "mgmt"}]}
+    response = client.patch("/api/v1/hosts/api-nb1", json={"vars": variables, "is_active": False}, headers=operator)
+    assert response.status_code == 200 and response.get_json()["vars"] == variables
 
     assert client.delete("/api/v1/hosts/api-nb1", headers=operator).status_code == 409
     execute("UPDATE hosts SET netbox_missing = 1 WHERE hostname = 'api-nb1'")

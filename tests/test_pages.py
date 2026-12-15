@@ -157,7 +157,7 @@ def test_page_opens_as_admin(client, path):
     assert_opens(log_in(client, "admin").get(path), path)
 
 
-@pytest.mark.parametrize("page", ["hosts/{group}", "history/{ansible_job}", "history/{python_job}",
+@pytest.mark.parametrize("page", ["hosts/{group}", "host/r1", "history/{ansible_job}", "history/{python_job}",
                                   "history/{ansible_job}/status", "export_history_txt/{ansible_job}",
                                   "scripts/hello.py", "playbooks/site.yml"])
 def test_detail_page_opens_as_admin(client, data, page):
@@ -301,10 +301,21 @@ def test_netbox_sync(client, netbox_url):
     page = client.get("/hosts").data
     assert b"source-netbox" in page and b"source-netpac" in page and b"Sync NetBox" in page
 
-    # Name and description stay as NetBox has them, variables can be set
-    post(client, "/update_host", {"OriginalHostname": "nb-sw01", "Hostname": "renamed", "Description": "changed",
-                                  "HostVars": "ansible_port=2222"})
-    assert host_row("nb-sw01") == ("netbox", "nb-sw01 from NetBox", "ansible_port=2222", 0)
+    # Variables are set on the host page (YAML)
+    post(client, "/host/nb-sw01/vars", {"host_vars": "ansible_port: 2222\nvlans:\n  - 10\n  - 20\n"})
+    assert host_row("nb-sw01")[2] == "ansible_port: 2222\nvlans:\n  - 10\n  - 20"
+
+    # Invalid YAML is not saved, the text stays in the editor
+    response = post(client, "/host/nb-sw01/vars", {"host_vars": "vlans: [10, 20\n"})
+    assert response.status_code == 200 and b"vlans: [10, 20" in response.data
+    assert host_row("nb-sw01")[2] == "ansible_port: 2222\nvlans:\n  - 10\n  - 20"
+
+    # Name and description stay as NetBox has them; the edit dialog doesn't touch the variables
+    post(client, "/update_host", {"OriginalHostname": "nb-sw01", "Hostname": "renamed", "Description": "changed"})
+    assert host_row("nb-sw01") == ("netbox", "nb-sw01 from NetBox", "ansible_port: 2222\nvlans:\n  - 10\n  - 20", 0)
+
+    page = client.get("/host/nb-sw01")
+    assert page.status_code == 200 and b"Effective variables" in page.data and b"10.9.0.1" in page.data
 
     # NetBox hosts can't be deleted while they are in NetBox
     post(client, "/hosts/delete", {"hostname": "nb-sw01"})
@@ -317,7 +328,7 @@ def test_netbox_sync(client, netbox_url):
             inventory = netpac.load_inventory_vars(cur, ["nb-sw01"])
     finally:
         conn.close()
-    assert inventory == {"nb-sw01": {"ansible_host": "10.9.0.1", "ansible_port": "2222"}}
+    assert inventory == {"nb-sw01": {"ansible_host": "10.9.0.1", "ansible_port": 2222, "vlans": [10, 20]}}
 
     # A device that disappears from NetBox is marked, skipped by jobs and can then be deleted
     FakeNetBox.DEVICES = [netbox_device(1, "nb-sw01")]

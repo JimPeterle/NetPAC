@@ -1074,6 +1074,9 @@ select.form-input {
 
 a.group-chip:hover { border-color: var(--accent); }
 
+.host-link { color: inherit; text-decoration: none; }
+.host-link:hover { text-decoration: underline; }
+
 .host-description { color: var(--text-secondary); }
 
 /* Where a host comes from: NetBox or created in NetPAC */
@@ -1114,6 +1117,25 @@ a.group-chip:hover { border-color: var(--accent); }
     font-size: 0.85rem;
 }
 .netbox-details dt { color: var(--text-muted); }
+
+/* Host page: YAML editor and the table of effective variables */
+.host-vars-editor {
+    width: 100%;
+    min-height: 16rem;
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+    line-height: 1.55;
+    tab-size: 2;
+    white-space: pre;
+    overflow-x: auto;
+    resize: vertical;
+}
+.var-value {
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
 .netbox-details dd { margin: 0; color: var(--text-primary); word-break: break-all; }
 
 .host-empty { color: var(--text-muted); }
