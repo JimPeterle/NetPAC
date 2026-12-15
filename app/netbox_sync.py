@@ -75,10 +75,20 @@ def format_platform_map(mapping):
     return "\n".join(f"{slug}={network_os}" for slug, network_os in mapping.items())
 
 
-def auth_header(token):
-    """Returns the Authorization header: NetBox v2 tokens (nbt_…) use Bearer, older tokens use Token."""
+def clean_token(value):
+    """Returns the token as NetBox expects it: without a copied 'Token '/'Bearer ' prefix and without whitespace."""
 
-    return f"Bearer {token}" if token.startswith("nbt_") else f"Token {token}"
+    parts = (value or "").split()
+    if len(parts) > 1 and parts[0].lower() in ("token", "bearer"):
+        parts = parts[1:]
+    return "".join(parts)
+
+
+def auth_header(token):
+    """Returns the Authorization header: v2 tokens (nbt_<key>.<token>, with a dot) use Bearer, older tokens use Token."""
+
+    token = clean_token(token)
+    return f"Bearer {token}" if token.startswith("nbt_") or "." in token else f"Token {token}"
 
 
 def tls_context(verify):

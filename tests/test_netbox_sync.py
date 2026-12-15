@@ -5,7 +5,7 @@ import urllib.parse
 
 import pytest
 
-from netbox_sync import (NetBoxError, auth_header, clean_url, fetch_objects, netbox_vars, parse_filter,
+from netbox_sync import (NetBoxError, auth_header, clean_token, clean_url, fetch_objects, netbox_vars, parse_filter,
                          parse_platform_map, plan_sync, to_host)
 
 BASE = "https://netbox.example.com"
@@ -124,6 +124,17 @@ def test_filters_and_platform_map():
 def test_auth_header_for_old_and_new_tokens():
     assert auth_header("0123abcd") == "Token 0123abcd"
     assert auth_header("nbt_abc.def") == "Bearer nbt_abc.def"
+    assert auth_header("abc.def") == "Bearer abc.def"
+
+
+@pytest.mark.parametrize("value", ["Token 0123abcd", "token  0123abcd ", " 0123 abcd", "0123abcd\n"])
+def test_copied_prefix_and_whitespace_are_removed(value):
+    assert clean_token(value) == "0123abcd"
+    assert auth_header(value) == "Token 0123abcd"
+
+
+def test_copied_bearer_prefix_is_removed():
+    assert auth_header("Bearer nbt_abc.def") == "Bearer nbt_abc.def"
 
 
 class FakeNetBox:

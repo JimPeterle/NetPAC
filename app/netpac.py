@@ -59,7 +59,7 @@ from queue_rules import jobs_conflict
 from validation import (MAX_SCRIPT_VARS, MAX_FORKS, validate_hostname, parse_var_count, validate_password, parse_extra_vars,
                         parse_forks, forks_info, forks_args, parse_host_vars, ini_host_line)
 from graph_builder import GraphError, build_playbook_dot
-from netbox_sync import (FILTER_KEYS, NetBoxError, clean_url, parse_filter, parse_platform_map, format_platform_map,
+from netbox_sync import (FILTER_KEYS, NetBoxError, clean_token, clean_url, parse_filter, parse_platform_map, format_platform_map,
                          fetch_objects, to_host, plan_sync, netbox_vars, load_data)
 from redaction import REDACTED_VALUE, SENSITIVE_VAR_RE, history_variables, csv_safe, hide_sensitive
 from survey import parse_template_fields, collect_survey_values, survey_defaults_form, survey_env_value
@@ -5944,7 +5944,7 @@ def save_netbox_settings():
     if not error:
         platform_map, error = parse_platform_map(form.get("platform_map"))
     include_devices, include_vms = form.get("include_devices") == "on", form.get("include_vms") == "on"
-    token = form.get("token", "").strip()
+    token = clean_token(form.get("token", ""))
     if not error and url and not (include_devices or include_vms):
         error = "Choose devices, virtual machines or both"
     if not error and len(token) > 500:
