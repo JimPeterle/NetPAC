@@ -98,11 +98,20 @@ VENV_DIR = os.path.join(BASE_DIR, "venv")
 # --------------------
 #   Initialize Logger 
 # --------------------
+class OneLineFormatter(logging.Formatter):
+    """Writes every log record on one line: line breaks inside are escaped, so nobody can forge extra log lines."""
+
+    def format(self, record):
+        """Formats the record and escapes CR and LF."""
+
+        return super().format(record).replace("\r", "\\r").replace("\n", "\\n")
+
+
 logger = logging.getLogger()
 file_handler = logging.FileHandler("/var/log/netpac/netpac.log", mode="a", encoding="utf-8")
 logger.addHandler(file_handler)
 logger.setLevel("INFO")
-formatter = logging.Formatter("{asctime} - {levelname} - {message}",style="{",datefmt="%Y-%m-%d %H:%M",)
+formatter = OneLineFormatter("{asctime} - {levelname} - {message}", style="{", datefmt="%Y-%m-%d %H:%M")
 file_handler.setFormatter(formatter)
 
 # --------------------
@@ -111,7 +120,7 @@ file_handler.setFormatter(formatter)
 scheduler_logger = logging.getLogger('netpac_scheduler')
 scheduler_logger.propagate = False
 scheduler_handler = logging.FileHandler('/var/log/netpac/scheduler.log')
-scheduler_handler.setFormatter(logging.Formatter('%(asctime)s - %(levelname)s - %(message)s', datefmt='%Y-%m-%d %H:%M'))
+scheduler_handler.setFormatter(OneLineFormatter('%(asctime)s - %(levelname)s - %(message)s', datefmt='%Y-%m-%d %H:%M'))
 scheduler_logger.addHandler(scheduler_handler)
 scheduler_logger.setLevel(logging.INFO)
 
@@ -121,7 +130,7 @@ scheduler_logger.setLevel(logging.INFO)
 exec_logger = logging.getLogger('netpac_execution')
 exec_logger.propagate = False
 exec_handler = logging.FileHandler('/var/log/netpac/execution.log')
-exec_handler.setFormatter(logging.Formatter('%(asctime)s - %(levelname)s - %(message)s', datefmt='%Y-%m-%d %H:%M'))
+exec_handler.setFormatter(OneLineFormatter('%(asctime)s - %(levelname)s - %(message)s', datefmt='%Y-%m-%d %H:%M'))
 exec_logger.addHandler(exec_handler)
 exec_logger.setLevel(logging.INFO)
 
@@ -133,10 +142,10 @@ logging.getLogger('werkzeug').propagate = False
 
 logging.getLogger('apscheduler').setLevel(logging.WARNING)
 
-def sanitize_log(value: str) -> str:
+def sanitize_log(value) -> str:
     """Removes line breaks from a value so it can't forge extra log lines."""
 
-    return value.replace('\n', ' ').replace('\r', ' ').strip()
+    return str(value).replace('\n', ' ').replace('\r', ' ').strip()
 
 
 # -------------------------------------------------
@@ -308,17 +317,17 @@ def consume_totp_code(cur, username, secret, code):
     return cur.rowcount == 1
 
 
-REQUIRED_SECRET_KEYS = ("FLASK_KEY", "DB_USER", "DB_PW", "DB_IP", "DB_PORT")
+REQUIRED_SETTINGS = ("FLASK_KEY", "DB_USER", "DB_PW", "DB_IP", "DB_PORT")
 
-missing_secret_keys = [key for key in REQUIRED_SECRET_KEYS if not secret_config.get(key)]
-if missing_secret_keys:
-    logger.critical(f"secret.env is missing required values: {', '.join(missing_secret_keys)} — NetPAC can't start")
-    raise SystemExit(f"NetPAC: secret.env is missing required values: {', '.join(missing_secret_keys)}")
+missing_settings = [key for key in REQUIRED_SETTINGS if not secret_config.get(key)]
+if missing_settings:
+    logger.critical(f"secret.env is missing required values: {', '.join(missing_settings)} — NetPAC can't start")
+    raise SystemExit(f"NetPAC: secret.env is missing required values: {', '.join(missing_settings)}")
 
 try:
     db_port = int(secret_config["DB_PORT"])
 except ValueError:
-    logger.critical(f"DB_PORT in secret.env is not a number: {secret_config['DB_PORT']!r} — NetPAC can't start")
+    logger.critical("DB_PORT in secret.env is not a number — NetPAC can't start")
     raise SystemExit("NetPAC: DB_PORT in secret.env must be a number")
 
 flask_key = secret_config["FLASK_KEY"]
@@ -401,10 +410,11 @@ def filesize_filter(size):
 
     if size is None:
         return ""
-    for unit in ("B", "KB", "MB"):
-        if size < 1024 or unit == "MB":
+    for unit in ("B", "KB"):
+        if size < 1024:
             return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
         size /= 1024
+    return f"{size:.1f} MB"
 
 
 @app.context_processor
@@ -433,7 +443,7 @@ app.wsgi_app = ProxyFix(
 def get_real_ip():
     """Returns the client IP (behind nginx, resolved by ProxyFix)."""
 
-    return request.remote_addr
+    return sanitize_log(request.remote_addr or "")
 
 limiter = Limiter(
     app=app,
@@ -539,7 +549,7 @@ NOTIFY_CHANNELS = ('email', 'matrix')
 NOTIFY_JOB_TYPES = ('all', 'python', 'ansible')
 NOTIFY_SMTP_SECURITY = ('starttls', 'ssl', 'none')
 NOTIFY_SEND_TIMEOUT = 10
-NOTIFY_EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+NOTIFY_EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+\Z')
 NOTIFY_MATRIX_ROOM_RE = re.compile(r'^![^:\s]+(:\S+)?$')
 
 
@@ -883,6 +893,7 @@ def pause_user_schedules(cur, username):
         try:
             scheduler.remove_job(str(schedule_id))
         except Exception:
+            # the schedule is not registered (any more), nothing to remove
             pass
     return ids
 
@@ -908,6 +919,7 @@ def trigger_schedule_job(job_id, script_name, user_id, target, variables, secret
             try:
                 scheduler.remove_job(str(job_id))
             except Exception:
+                # the schedule is not registered (any more), nothing to remove
                 pass
             return
 
@@ -918,6 +930,7 @@ def trigger_schedule_job(job_id, script_name, user_id, target, variables, secret
             try:
                 scheduler.remove_job(str(job_id))
             except Exception:
+                # the schedule is not registered (any more), nothing to remove
                 pass
             scheduler_logger.warning(f"Schedule #{job_id} ({script_name}) paused: owner '{user_id}' no longer exists or is not an operator")
             audit("schedule.paused", f"#{job_id}", f"owner {user_id} no longer exists or is not an operator", user="scheduler")
@@ -1067,7 +1080,11 @@ def resolve_repo_path(subpath, local_dir):
         rel_path = subpath
 
     target = os.path.realpath(os.path.join(base_dir, rel_path))
-    if not is_safe_path(target, base_dir) or is_in_git_metadata(target, base_dir):
+    if target == base_dir:
+        return base_dir, base_dir
+    if not target.startswith(base_dir + os.sep):
+        return base_dir, None
+    if is_in_git_metadata(target, base_dir):
         return base_dir, None
     return base_dir, target
 
@@ -1117,6 +1134,7 @@ def file_entry(full_path, name, path, extensions=None):
         else:
             entry["size"] = os.path.getsize(full_path)
     except OSError:
+        # the file vanished or can't be read, it is listed without details
         pass
     return entry
 
@@ -1185,10 +1203,12 @@ def stop_process_group(process):
     try:
         process.wait(timeout=JOB_KILL_GRACE_SECONDS)
     except subprocess.TimeoutExpired:
+        # still running after the grace period, it is killed below
         pass
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
+        # the process has already ended
         pass
 
 
@@ -1264,6 +1284,7 @@ def save_job_result(job_id, status, output, duration):
                 cur.close()
                 conn.close()
             except Exception:
+                # the connection is already broken, nothing left to close
                 pass
 
 
@@ -1686,8 +1707,14 @@ def safe_back_url(fallback="dashboard"):
     referrer = request.referrer
     if referrer:
         parsed = urllib.parse.urlparse(referrer)
-        if parsed.netloc == request.host and parsed.path.startswith("/") and parsed.path != request.path:
-            return parsed.path + (f"?{parsed.query}" if parsed.query else "")
+        path = urllib.parse.unquote(parsed.path)
+        if parsed.netloc == request.host and path != request.path:
+            try:
+                endpoint, args = app.url_map.bind(request.host).match(path, method="GET")
+            except HTTPException:
+                return url_for(fallback)
+            query = {k: v for k, v in urllib.parse.parse_qs(parsed.query).items() if not k.startswith("_")}
+            return url_for(endpoint, **{**query, **args})
     return url_for(fallback)
 
 
@@ -1867,7 +1894,7 @@ def login():
                         row = cur.fetchone()
 
                         if row is not None and row[1] != 'radius':
-                            logger.warning(f"RADIUS login rejected for '{sanitize_log(username)}': name belongs to a {row[1]} account (IP: {get_real_ip()})")
+                            logger.warning(f"RADIUS login rejected for '{sanitize_log(username)}': name belongs to a {sanitize_log(row[1])} account (IP: {get_real_ip()})")
                             audit("login.failed", username, f"RADIUS name belongs to a {row[1]} account", user=username)
                             flash("Invalid login credentials", "danger")
                             return redirect(url_for("login"))
@@ -2456,7 +2483,7 @@ def add_host():
                 cur.execute("INSERT INTO host_group_membership (host_id, group_id) VALUES (%s, %s)", (host_id, gid))
 
         conn.commit()
-        logger.info(f"Host '{sanitize_log(hostname)}' added with groups {group_ids} by {current_user.id}")
+        logger.info(f"Host '{sanitize_log(hostname)}' added with groups {sanitize_log(group_ids)} by {current_user.id}")
         audit("host.create", hostname, f"groups: {group_ids}")
         flash(f"Host '{hostname}' added", "success")
 
@@ -2511,7 +2538,7 @@ def update_host():
                 cur.execute("INSERT INTO host_group_membership (host_id, group_id) VALUES (%s, %s)", (host_id, gid))
 
         conn.commit()
-        logger.info(f"Host '{sanitize_log(original_hostname)}' updated (now '{sanitize_log(hostname)}', groups {group_ids}) by {current_user.id}")
+        logger.info(f"Host '{sanitize_log(original_hostname)}' updated (now '{sanitize_log(hostname)}', groups {sanitize_log(group_ids)}) by {current_user.id}")
         audit("host.update", original_hostname, f"now: {hostname}, groups: {group_ids}")
         flash(f"Host '{hostname}' updated", "success")
 
@@ -2555,7 +2582,7 @@ def bulk_update_hosts():
                     cur.execute("INSERT IGNORE INTO host_group_membership (host_id, group_id) VALUES (%s, %s)", (host_id, gid))
 
         conn.commit()
-        logger.info(f"Bulk updated hosts {host_ids} with description '{sanitize_log(description)}' and groups {group_ids} by {current_user.id}")
+        logger.info(f"Bulk updated hosts {sanitize_log(host_ids)} with description '{sanitize_log(description)}' and groups {sanitize_log(group_ids)} by {current_user.id}")
         audit("host.bulk_update", f"{len(host_ids)} hosts", f"description: {description!r}, groups: {group_ids}")
         flash(f"Bulk updated {len(host_ids)} hosts", "success")
 
@@ -2589,20 +2616,20 @@ def toggle_host(host_id):
         cur.execute("UPDATE hosts SET is_active = NOT is_active WHERE host_id = %s", (host_id,))
         conn.commit()
 
-        logger.info(f"Host {host_id} {'deactivated' if row[0] else 'activated'} by {current_user.id}")
+        logger.info(f"Host {sanitize_log(host_id)} {'deactivated' if row[0] else 'activated'} by {current_user.id}")
         audit("host.toggle", str(host_id), "deactivated" if row[0] else "activated")
         flash("Host updated", "success")
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error toggling host {host_id}: {e}")
+        logger.error(f"Error toggling host {sanitize_log(host_id)}: {sanitize_log(e)}")
         conn.rollback()
     finally:
         cur.close()
         conn.close()
 
-    return redirect(request.referrer or url_for("hosts"))
+    return redirect(safe_back_url("hosts"))
 
 
 @app.route("/hosts/delete", methods=["POST"])
@@ -3124,8 +3151,8 @@ def view_script(subpath):
         return render_template("view_script.html", filename=subpath, content=content, secrets=load_secret_choices())
 
     except Exception as e:
-        logger.error(f"Error reading script {subpath}: {e}")
-        abort(500)
+        logger.error(f"Error reading script {sanitize_log(subpath)}: {sanitize_log(e)}")
+        return abort(500)
 
 
 @app.route("/run_scripts/<path:subpath>", methods=["POST"])
@@ -3370,11 +3397,11 @@ def venv_install():
     )
 
     if result.returncode == 0:
-        logger.info(f"venv package '{package}' installed by {current_user.id}")
+        logger.info(f"venv package '{sanitize_log(package)}' installed by {current_user.id}")
         audit("venv.install", package)
         flash(f"Package '{package}' installed successfully", "success")
     else:
-        logger.error(f"venv package '{package}' install failed (by {current_user.id}): {sanitize_log(result.stderr)}")
+        logger.error(f"venv package '{sanitize_log(package)}' install failed (by {current_user.id}): {sanitize_log(result.stderr)}")
         flash(f"Failed to install '{package}': {result.stderr}", "danger")
 
     return redirect(url_for("venv_manager"))
@@ -3567,7 +3594,7 @@ def browse_playbooks(subpath):
         abort(403)
 
     if subpath == "" and not os.path.isdir(target):
-        logger.error(f"Playbook directory {target} does not exist")
+        logger.error(f"Playbook directory {sanitize_log(target)} does not exist")
         flash(f"Playbook directory {target} does not exist — run maintenance/setup.sh again or create it", "warning")
     elif not os.path.exists(target):
         abort(404)
@@ -3589,10 +3616,10 @@ def browse_playbooks(subpath):
             return render_template("view_playbook.html", filename=subpath, content=content, secrets=load_secret_choices())
 
         except Exception as e:
-            logger.error(f"Error reading playbook {subpath}: {e}")
-            abort(500)
+            logger.error(f"Error reading playbook {sanitize_log(subpath)}: {sanitize_log(e)}")
+            return abort(500)
 
-    abort(404)
+    return abort(404)
 
 
 @app.route("/playbook_graph/<path:subpath>", methods=["POST"])
@@ -3655,14 +3682,13 @@ def resolve_graph_path(filename):
     graph_dir = os.path.realpath(GRAPH_DIR)
     graph_path = os.path.realpath(os.path.join(graph_dir, filename + ".svg"))
 
-    if not is_safe_path(graph_path, graph_dir):
-        logger.warning(f"Path traversal attempt detected: {sanitize_log(filename)}")
-        abort(403)
-
-    if not os.path.isfile(graph_path):
+    if graph_path.startswith(graph_dir + os.sep):
+        if os.path.isfile(graph_path):
+            return graph_dir, graph_path
         abort(404)
 
-    return graph_dir, graph_path
+    logger.warning(f"Path traversal attempt detected: {sanitize_log(filename)}")
+    abort(403)
 
 
 @app.route("/playbook_graph/view/<filename>")
@@ -4002,7 +4028,7 @@ def edit_playbook_template(template_id):
               secret_1, secret_2, secret_3, template_id))
         save_template_fields(cur, template_id, fields)
         conn.commit()
-        logger.info(f"Template {template_id} ('{sanitize_log(name)}') updated by {current_user.id}")
+        logger.info(f"Template {sanitize_log(template_id)} ('{sanitize_log(name)}') updated by {current_user.id}")
         audit("template.update", name, f"playbook: {playbook_path}")
         flash(f"Template '{name}' updated", "success")
         cur.execute("SELECT COUNT(*) FROM schedule_jobs WHERE template_id = %s", (template_id,))
@@ -4013,7 +4039,7 @@ def edit_playbook_template(template_id):
                 flash(f"{linked} schedule(s) use this template and will be skipped: {problem}", "warning")
     except Exception as e:
         conn.rollback()
-        logger.error(f"Failed to update template {template_id}: {e}")
+        logger.error(f"Failed to update template {sanitize_log(template_id)}: {sanitize_log(e)}")
         flash("Failed to update template", "danger")
     finally:
         cur.close()
@@ -4040,8 +4066,9 @@ def delete_playbook_template(template_id):
             try:
                 scheduler.remove_job(str(schedule_id))
             except Exception:
+                # the schedule is not registered (any more), nothing to remove
                 pass
-        logger.info(f"Template {template_id} deleted by {current_user.id}" + (f" with schedules {schedule_ids}" if schedule_ids else ""))
+        logger.info(f"Template {sanitize_log(template_id)} deleted by {current_user.id}" + (f" with schedules {sanitize_log(schedule_ids)}" if schedule_ids else ""))
         audit("template.delete", f"#{template_id}", f"{len(schedule_ids)} schedule(s) deleted" if schedule_ids else None)
         flash("Template deleted" + (f" together with {len(schedule_ids)} schedule(s)" if schedule_ids else ""), "success")
     except Exception as e:
@@ -4348,11 +4375,11 @@ def ansible_collections_install():
     )
 
     if result.returncode == 0:
-        logger.info(f"Ansible collection '{collection}' installed by {current_user.id}")
+        logger.info(f"Ansible collection '{sanitize_log(collection)}' installed by {current_user.id}")
         audit("collection.install", collection)
         flash(f"Collection '{collection}' installed", "success")
     else:
-        logger.error(f"Ansible collection '{collection}' install failed (by {current_user.id}): {sanitize_log(result.stderr)}")
+        logger.error(f"Ansible collection '{sanitize_log(collection)}' install failed (by {current_user.id}): {sanitize_log(result.stderr)}")
         flash(f"Failed to install '{collection}': {result.stderr}", "danger")
 
     return redirect(url_for("ansible_collections"))
@@ -4385,7 +4412,7 @@ def ansible_collections_uninstall():
                 removed = True
 
     if removed:
-        logger.info(f"Ansible collection '{collection}' removed by {current_user.id}")
+        logger.info(f"Ansible collection '{sanitize_log(collection)}' removed by {current_user.id}")
         audit("collection.uninstall", collection)
         flash(f"Collection '{collection}' removed", "success")
     else:
@@ -4416,11 +4443,11 @@ def ansible_collections_update():
     )
 
     if result.returncode == 0:
-        logger.info(f"Ansible collection '{collection}' updated by {current_user.id}")
+        logger.info(f"Ansible collection '{sanitize_log(collection)}' updated by {current_user.id}")
         audit("collection.update", collection)
         flash(f"Collection '{collection}' updated", "success")
     else:
-        logger.error(f"Ansible collection '{collection}' update failed (by {current_user.id}): {sanitize_log(result.stderr)}")
+        logger.error(f"Ansible collection '{sanitize_log(collection)}' update failed (by {current_user.id}): {sanitize_log(result.stderr)}")
         flash(f"Failed to update '{collection}': {result.stderr}", "danger")
 
     return redirect(url_for("ansible_collections"))
@@ -4669,7 +4696,7 @@ def rerun_failed_hosts(job_id):
     new_job_id = enqueue_job(script_name, current_user.id, target, json.dumps({**variables, "rerun_of": job_id}),
                              credential, 'ansible', {"extra_vars": extra_vars_str, **forks_info(variables.get("forks"))}, dry_run)
 
-    exec_logger.info(f"Playbook '{sanitize_log(script_name)}' re-run for failed hosts of job #{job_id} queued as job #{new_job_id} by {current_user.id}")
+    exec_logger.info(f"Playbook '{sanitize_log(script_name)}' re-run for failed hosts of job #{sanitize_log(job_id)} queued as job #{sanitize_log(new_job_id)} by {current_user.id}")
     audit("job.rerun_failed", script_name, f"job #{new_job_id} from #{job_id}: {target}")
     flash(f"Re-run of {len(failed_hosts)} failed host(s) queued as job #{new_job_id}", "success")
     return redirect(url_for("history_detail", job_id=new_job_id))
@@ -4689,6 +4716,7 @@ def history_job_status(job_id):
         FROM history_jobs WHERE job_id = %s
     """, (job_id,))
     row = cur.fetchone()
+    new_output = ""
     if row and offset > row[1]:
         offset = 0
     if row:
@@ -4734,7 +4762,7 @@ def cancel_job(job_id):
             conn.commit()
             if cur.rowcount == 1:
                 notify_job_finished(job_id)
-                exec_logger.info(f"Queued job {job_id} cancelled by {current_user.id}")
+                exec_logger.info(f"Queued job {sanitize_log(job_id)} cancelled by {current_user.id}")
                 audit("job.cancel", f"job #{job_id}", "while queued")
                 flash(f"Job #{job_id} removed from the queue", "success")
             else:
@@ -4756,7 +4784,7 @@ def cancel_job(job_id):
         conn.commit()
         notify_job_finished(job_id)
 
-        exec_logger.info(f"Job {job_id} cancelled by {current_user.id}")
+        exec_logger.info(f"Job {sanitize_log(job_id)} cancelled by {current_user.id}")
         audit("job.cancel", f"job #{job_id}")
         flash(f"Job #{job_id} cancelled — the executor stops its process within a few seconds", "success")
     finally:
@@ -5055,7 +5083,7 @@ def add_schedule():
         register_schedule_job(cron_id, script_name, current_user.id, target, variables,
                               secrets_json, use_venv, job_type, schedule)
         conn.commit()
-        logger.info(f"Schedule #{cron_id} ({sanitize_log(script_name)}, '{schedule}') added by {current_user.id}")
+        logger.info(f"Schedule #{sanitize_log(cron_id)} ({sanitize_log(script_name)}, '{sanitize_log(schedule)}') added by {current_user.id}")
         audit("schedule.create", script_name, f"#{cron_id}, {schedule}")
         flash("Schedule added", "success")
 
@@ -5103,13 +5131,13 @@ def edit_schedule(cron_id):
             register_schedule_job(cron_id, data["script_name"], owner, data["target"], data["variables"],
                                   data["secrets_json"], data["use_venv"], data["job_type"], data["schedule"])
         conn.commit()
-        logger.info(f"Schedule #{cron_id} ({sanitize_log(data['script_name'])}, '{data['schedule']}') changed by {current_user.id}")
+        logger.info(f"Schedule #{sanitize_log(cron_id)} ({sanitize_log(data['script_name'])}, '{sanitize_log(data['schedule'])}') changed by {current_user.id}")
         audit("schedule.edit", data["script_name"], f"#{cron_id}, {data['schedule']}")
         flash("Schedule saved", "success")
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error changing schedule {cron_id}: {e}")
+        logger.error(f"Error changing schedule {sanitize_log(cron_id)}: {sanitize_log(e)}")
         conn.rollback()
         flash("Error saving schedule", "danger")
     finally:
@@ -5149,18 +5177,18 @@ def toggle_schedule(cron_id):
         else:
             try:
                 scheduler.remove_job(str(cron_id))
-                scheduler_logger.info(f"Job {cron_id} removed from scheduler")
+                scheduler_logger.info(f"Job {sanitize_log(cron_id)} removed from scheduler")
             except Exception as e:
-                scheduler_logger.error(f"Could not remove job {cron_id}: {e}")
+                scheduler_logger.error(f"Could not remove job {sanitize_log(cron_id)}: {sanitize_log(e)}")
 
-        logger.info(f"Schedule #{cron_id} {'activated' if new_status else 'deactivated'} by {current_user.id}")
+        logger.info(f"Schedule #{sanitize_log(cron_id)} {'activated' if new_status else 'deactivated'} by {current_user.id}")
         audit("schedule.toggle", f"#{cron_id}", "activated" if new_status else "deactivated")
         flash("Schedule updated", "success")
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error toggling schedule {cron_id}: {e}")
+        logger.error(f"Error toggling schedule {sanitize_log(cron_id)}: {sanitize_log(e)}")
         conn.rollback()
     finally:
         cur.close()
@@ -5185,14 +5213,15 @@ def delete_schedule(cron_id):
         try:
             scheduler.remove_job(str(cron_id))
         except Exception:
+            # the schedule is not registered (any more), nothing to remove
             pass
 
-        logger.info(f"Schedule #{cron_id} deleted by {current_user.id}")
+        logger.info(f"Schedule #{sanitize_log(cron_id)} deleted by {current_user.id}")
         audit("schedule.delete", f"#{cron_id}")
         flash("Schedule deleted", "success")
 
     except Exception as e:
-        logger.error(f"Error deleting schedule {cron_id}: {e}")
+        logger.error(f"Error deleting schedule {sanitize_log(cron_id)}: {sanitize_log(e)}")
         conn.rollback()
     finally:
         cur.close()
@@ -5344,7 +5373,7 @@ def save_git_config():
                 "branch":          branch,
                 "token_encrypted": token_encrypted
             }, f)
-        logger.info(f"Git config saved by {current_user.id}: {repo_url} @ {branch}")
+        logger.info(f"Git config saved by {current_user.id}: {sanitize_log(repo_url)} @ {sanitize_log(branch)}")
         audit("git.config_save", repo_url, f"branch: {branch}")
         flash("Git config saved!", "success")
     except Exception as e:
@@ -5369,7 +5398,7 @@ def view_log(filename):
     file_path = os.path.realpath(os.path.join(log_dir, safe_filename))
 
     if not is_safe_path(file_path, log_dir):
-        logger.warning(f"Path traversal attempt: {filename}")
+        logger.warning(f"Path traversal attempt: {sanitize_log(filename)}")
         abort(403)
     
     if not os.path.exists(file_path):
@@ -5402,8 +5431,8 @@ def view_log(filename):
                              file_info=file_info)
         
     except Exception as e:
-        logger.error(f"Error reading log {safe_filename}: {e}")
-        abort(500)
+        logger.error(f"Error reading log {safe_filename}: {sanitize_log(e)}")
+        return abort(500)
 
 
 @app.route("/settings/change_password", methods=["POST"])
@@ -5607,7 +5636,7 @@ def set_user_role():
         cur.close()
         conn.close()
 
-    logger.info(f"Role of '{sanitize_log(username)}' changed from {row[0]} to {role} by {current_user.id}")
+    logger.info(f"Role of '{sanitize_log(username)}' changed from {sanitize_log(row[0])} to {sanitize_log(role)} by {current_user.id}")
     audit("user.role", username, f"{row[0]} -> {role}" + (f", {len(paused)} schedule(s) paused" if paused else "")
           + (f", {tokens} API token(s) deleted" if tokens else ""))
     flash(f"{username} is now {ROLE_LABELS[role]}", "success")
@@ -5816,8 +5845,8 @@ def test_radius_config():
         logger.error(f"RADIUS test failed: {RADIUS_TIMEOUT_HINT}")
         return jsonify({"success": False, "message": RADIUS_TIMEOUT_HINT}), 504
     except Exception as e:
-        logger.error(f"RADIUS test failed: Error: {e!r}")
-        return jsonify({"success": False, "message": f"Error: {e!r}"}), 500
+        logger.error(f"RADIUS test failed: {sanitize_log(repr(e))}")
+        return jsonify({"success": False, "message": "RADIUS test failed — see netpac.log for details"}), 500
 
 
 # --------------------
@@ -5861,12 +5890,12 @@ def parse_notification_rule_form():
         return None, "Name is required (max. 100 characters)"
     if channel not in NOTIFY_CHANNELS:
         return None, "Invalid notification channel"
+    if len(target) > 255:
+        return None, "Target is too long (max. 255 characters)"
     if channel == 'email' and not NOTIFY_EMAIL_RE.match(target):
         return None, "Please enter a valid e-mail address"
     if channel == 'matrix' and not NOTIFY_MATRIX_ROOM_RE.match(target):
         return None, "Please enter a valid Matrix room ID starting with ! (e.g. !abc123 or !abc123:<homeserver>)"
-    if len(target) > 255:
-        return None, "Target is too long (max. 255 characters)"
     if job_type not in NOTIFY_JOB_TYPES:
         return None, "Select Python scripts, Ansible playbooks or both"
     if not any(statuses.values()):
@@ -5903,7 +5932,7 @@ def save_notification_settings():
     if smtp_security not in NOTIFY_SMTP_SECURITY:
         flash("Invalid SMTP security option", "danger")
         return redirect(url_for("settings", tab="notifications"))
-    if smtp_from and not NOTIFY_EMAIL_RE.match(smtp_from):
+    if smtp_from and (len(smtp_from) > 255 or not NOTIFY_EMAIL_RE.match(smtp_from)):
         flash("Sender address is not a valid e-mail address", "danger")
         return redirect(url_for("settings", tab="notifications"))
     for label, url in (("Matrix homeserver", matrix_homeserver), ("Base URL", base_url)):
@@ -6017,11 +6046,11 @@ def edit_notification_rule(rule_id):
         """, (data['name'], data['channel'], data['target'], data['on_completed'], data['on_failed'],
               data['on_timeout'], data['on_cancelled'], data['job_type'], data['is_active'], rule_id))
         conn.commit()
-        logger.info(f"Notification rule {rule_id} ('{sanitize_log(data['name'])}') updated by {current_user.id}")
+        logger.info(f"Notification rule {sanitize_log(rule_id)} ('{sanitize_log(data['name'])}') updated by {current_user.id}")
         audit("notification.rule_update", data["name"], f"{data['channel']}: {data['target']}")
         flash(f"Notification rule '{data['name']}' updated", "success")
     except Exception as e:
-        logger.error(f"Error updating notification rule {rule_id}: {e}")
+        logger.error(f"Error updating notification rule {sanitize_log(rule_id)}: {sanitize_log(e)}")
         conn.rollback()
         flash("Error updating notification rule", "danger")
     finally:
@@ -6045,10 +6074,10 @@ def toggle_notification_rule(rule_id):
         if cur.rowcount == 0:
             flash("Notification rule not found", "danger")
         else:
-            logger.info(f"Notification rule {rule_id} toggled by {current_user.id}")
+            logger.info(f"Notification rule {sanitize_log(rule_id)} toggled by {current_user.id}")
             audit("notification.rule_toggle", f"#{rule_id}")
     except Exception as e:
-        logger.error(f"Error toggling notification rule {rule_id}: {e}")
+        logger.error(f"Error toggling notification rule {sanitize_log(rule_id)}: {sanitize_log(e)}")
         conn.rollback()
         flash("Error toggling notification rule", "danger")
     finally:
@@ -6072,11 +6101,11 @@ def delete_notification_rule(rule_id):
         if cur.rowcount == 0:
             flash("Notification rule not found", "danger")
         else:
-            logger.info(f"Notification rule {rule_id} deleted by {current_user.id}")
+            logger.info(f"Notification rule {sanitize_log(rule_id)} deleted by {current_user.id}")
             audit("notification.rule_delete", f"#{rule_id}")
             flash("Notification rule deleted", "success")
     except Exception as e:
-        logger.error(f"Error deleting notification rule {rule_id}: {e}")
+        logger.error(f"Error deleting notification rule {sanitize_log(rule_id)}: {sanitize_log(e)}")
         conn.rollback()
         flash("Error deleting notification rule", "danger")
     finally:
@@ -6113,11 +6142,11 @@ def test_notification_rule(rule_id):
 
     try:
         send_notification(cfg, channel, target, subject, body, html_body, f"netpac-test-{uuid.uuid4().hex}")
-        logger.info(f"Test notification for rule {rule_id} ({channel}) sent by {current_user.id}")
+        logger.info(f"Test notification for rule {sanitize_log(rule_id)} ({sanitize_log(channel)}) sent by {current_user.id}")
         audit("notification.rule_test", name, f"{channel}: {target}")
         flash(f"Test notification sent to {target}", "success")
     except Exception as e:
-        logger.error(f"Test notification for rule {rule_id} ({channel}) failed: {sanitize_log(repr(e))}")
+        logger.error(f"Test notification for rule {sanitize_log(rule_id)} ({sanitize_log(channel)}) failed: {sanitize_log(repr(e))}")
         flash(f"Test notification failed: {e}", "danger")
 
     return redirect(url_for("settings", tab="notifications"))
@@ -6195,6 +6224,7 @@ def upload_ssl_cert():
     try:
         with open(cert_path, "wb") as f:
             f.write(cert_data)
+        # 0640 on purpose: nginx reads the key through the group, nobody else can
         fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
         with os.fdopen(fd, "wb") as f:
             f.write(key_data)
@@ -6232,7 +6262,7 @@ def request_log_context():
         user = current_user.id if current_user and current_user.is_authenticated else "-"
     except Exception:
         user = "?"
-    return f"{request.method} {sanitize_log(request.url)} (IP: {get_real_ip()}, user: {user})"
+    return sanitize_log(f"{request.method} {request.url} (IP: {get_real_ip()}, user: {user})")
 
 
 @app.errorhandler(Exception)
@@ -6241,7 +6271,7 @@ def handle_error(e):
 
     if isinstance(e, HTTPException):
         error_code = e.code or 500
-        logger.warning(f"HTTP {error_code}: {request_log_context()}")
+        logger.warning(f"HTTP {sanitize_log(error_code)}: {request_log_context()}")
     else:
         error_code = 500
         frame = traceback.extract_tb(e.__traceback__)[-1] if e.__traceback__ else None
@@ -6338,6 +6368,7 @@ def remove_temp_files(temp_files):
         try:
             os.remove(file_path)
         except OSError:
+            # the temporary file is already gone
             pass
 
 
@@ -6491,7 +6522,7 @@ def create_secret():
                   encryption.encrypt(data["passphrase"]) if data["passphrase"] else None, data["description"]))
             conn.commit()
 
-            logger.info(f"Secret '{sanitize_log(name)}' ({data['secret_type']}) created by {current_user.id}")
+            logger.info(f"Secret '{sanitize_log(name)}' ({sanitize_log(data['secret_type'])}) created by {current_user.id}")
             audit("secret.create", name, SECRET_TYPES[data["secret_type"]])
             flash(f"Secret '{name}' successfully created!", "success")
             return redirect(url_for("secrets"))
@@ -6565,7 +6596,7 @@ def edit_secret(secret_id):
                 cur.execute(f"UPDATE secrets SET {', '.join(fields)} WHERE id = %s", values + [secret_id])
 
                 conn.commit()
-                logger.info(f"Secret '{sanitize_log(name)}' (ID: {secret_id}) updated by {current_user.id}")
+                logger.info(f"Secret '{sanitize_log(name)}' (ID: {sanitize_log(secret_id)}) updated by {current_user.id}")
                 audit("secret.update", name, f"{SECRET_TYPES[data['secret_type']]}" + (", value changed" if new_password else ""))
                 flash(f"Secret '{name}' has been updated", "success")
 
@@ -6581,13 +6612,13 @@ def edit_secret(secret_id):
                 flash(f"A secret named '{name}' already exists", "danger")
             except Exception as e:
                 conn.rollback()
-                logger.error(f"Error updating secret {secret_id}: {e}")
+                logger.error(f"Error updating secret {sanitize_log(secret_id)}: {sanitize_log(e)}")
                 flash("Error updating secret", "danger")
         
         return render_template("edit_secret.html", secret=secret)
         
     except Exception as e:
-        logger.error(f"Error loading secret {secret_id}: {e}")
+        logger.error(f"Error loading secret {sanitize_log(secret_id)}: {sanitize_log(e)}")
         flash("Error loading secret", "danger")
         return redirect(url_for("secrets"))
     finally:
@@ -6624,7 +6655,7 @@ def delete_secret(secret_id):
         cur.execute(sql_delete, (secret_id,))
         conn.commit()
         
-        logger.info(f"Secret '{sanitize_log(secret_name)}' (ID: {secret_id}) deleted by {current_user.id}")
+        logger.info(f"Secret '{sanitize_log(secret_name)}' (ID: {sanitize_log(secret_id)}) deleted by {current_user.id}")
         audit("secret.delete", secret_name)
         flash(f"Secret '{secret_name}' was deleted", "success")
 
@@ -6635,7 +6666,7 @@ def delete_secret(secret_id):
         
     except Exception as e:
         conn.rollback()
-        logger.error(f"Error deleting secret {secret_id}: {e}")
+        logger.error(f"Error deleting secret {sanitize_log(secret_id)}: {sanitize_log(e)}")
         flash("Error deleting the secret", "danger")
     finally:
         cur.close()
@@ -6760,7 +6791,7 @@ def download_backup(filename):
     file_path = os.path.realpath(os.path.join(backup_dir, safe_filename))
 
     if not is_safe_path(file_path, backup_dir):
-        logger.warning(f"Path traversal attempt on backup download: {filename}")
+        logger.warning(f"Path traversal attempt on backup download: {sanitize_log(filename)}")
         abort(403)
 
     if not os.path.exists(file_path):
@@ -6782,7 +6813,7 @@ def delete_backup():
     file_path = os.path.realpath(os.path.join(backup_dir, safe_filename))
 
     if not is_safe_path(file_path, backup_dir):
-        logger.warning(f"Path traversal attempt on backup delete: {filename}")
+        logger.warning(f"Path traversal attempt on backup delete: {sanitize_log(filename)}")
         abort(403)
 
     try:
@@ -6815,7 +6846,7 @@ def restore_backup():
     file_path = os.path.realpath(os.path.join(backup_dir, safe_filename))
 
     if not is_safe_path(file_path, backup_dir):
-        logger.warning(f"Path traversal attempt on backup restore: {filename}")
+        logger.warning(f"Path traversal attempt on backup restore: {sanitize_log(filename)}")
         abort(403)
 
     if not os.path.exists(file_path):

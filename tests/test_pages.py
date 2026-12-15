@@ -201,3 +201,28 @@ def test_playbook_graph_is_drawn(client):
     assert client.get("/playbook_graph/view/site").status_code == 200
     svg = client.get("/playbook_graph/raw/site.svg")
     assert svg.status_code == 200 and b"<svg" in svg.data and b"Ping" in svg.data
+
+
+@pytest.mark.parametrize("referrer, target", [
+    ("http://localhost/hosts/{group}?view=all", "/hosts/{group}?view=all"),
+    ("https://evil.example/hosts", "/hosts"),
+    ("http://localhost//evil.example/", "/hosts"),
+    ("http://localhost/no/such/page", "/hosts"),
+])
+def test_back_link_only_leads_to_netpac_pages(client, data, referrer, target):
+    conn = netpac.get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT host_id FROM hosts WHERE hostname = 'r1'")
+            host_id = cur.fetchone()[0]
+    finally:
+        conn.close()
+    netpac.app.config["WTF_CSRF_ENABLED"] = False
+    try:
+        response = log_in(client, "admin").post(f"/hosts/toggle/{host_id}", headers={"Referer": referrer.format(**data)})
+        client.post(f"/hosts/toggle/{host_id}")
+    finally:
+        netpac.app.config["WTF_CSRF_ENABLED"] = True
+    location = response.headers["Location"]
+    assert urllib.parse.urlparse(location).netloc in ("", "localhost")
+    assert location.split("localhost")[-1] == target.format(**data)

@@ -150,20 +150,15 @@ class GraphBuilder:
         self.unresolved += 1
         return self.node("unresolved", label, note=note)
 
-    def is_inside_root(self, path):
-        """True if a path stays inside the root folder (symlinks resolved)."""
-
-        real = os.path.realpath(path)
-        return real == self.root or real.startswith(self.root + os.sep)
-
     def find_file(self, name, folders):
         """Returns the real path of a file in the first folder that has it, inside the root only."""
 
         for folder in folders:
             if folder:
                 candidate = os.path.realpath(os.path.join(folder, name))
-                if self.is_inside_root(candidate) and os.path.isfile(candidate):
-                    return candidate
+                if candidate.startswith(self.root + os.sep):
+                    if os.path.isfile(candidate):
+                        return candidate
         return None
 
     def load(self, path):
@@ -297,8 +292,9 @@ class GraphBuilder:
             folders.insert(0, os.path.dirname(context["role_dir"]))
         for folder in folders:
             candidate = os.path.realpath(os.path.join(folder, name))
-            if self.is_inside_root(candidate) and os.path.isdir(candidate):
-                return candidate
+            if candidate.startswith(self.root + os.sep):
+                if os.path.isdir(candidate):
+                    return candidate
         return None
 
     def role(self, name, context, stack, depth, tasks_from=None, note=""):
@@ -345,7 +341,7 @@ def build_playbook_graph(path, root):
 
     builder = GraphBuilder(root)
     real = os.path.realpath(path)
-    if not builder.is_inside_root(real):
+    if not real.startswith(builder.root + os.sep):
         raise GraphError("The playbook is outside the playbook folder")
     plays = builder.read_playbook(real, frozenset({real}), 0)
     if not plays:

@@ -323,7 +323,6 @@
         document.getElementById('editDescriptionInput').value = description;
 
         document.querySelectorAll('#editGroupCheckboxes input[type="checkbox"]').forEach(cb => {
-            const groupName = cb.getAttribute('data-group-name');
             const attrValue = data.getAttribute(`data-group-${cb.value}`);
             cb.checked = attrValue === 'checked';
         });

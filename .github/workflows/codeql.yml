@@ -34,6 +34,10 @@ jobs:
             paths-ignore:
               - app/static/vendor
               - tests
+            query-filters:
+              # The templates mix JavaScript with Jinja ({{ ... }}), which the JavaScript parser can't read
+              - exclude:
+                  id: js/syntax-error
 
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
