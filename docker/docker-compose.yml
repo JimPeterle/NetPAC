@@ -27,6 +27,8 @@ x-netpac: &netpac
     - netpac-venv:/home/netpac/bin/NetPAC/venv
     - netpac-ansible:/home/netpac/.ansible
     - netpac-ssh:/home/netpac/.ssh
+    # Bitwarden Secrets Manager as secret backend: download the bws CLI and mount it (docs/configuration.md)
+    # - /usr/local/bin/bws:/usr/local/bin/bws:ro
 
 services:
   web:

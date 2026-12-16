@@ -38,7 +38,7 @@ encrypted credentials and user roles.
 - Hosts and groups with Ansible variables, search, status filter and bulk edit
 - Import hosts from NetBox
 - REST API with tokens to manage hosts and groups from other tools
-- Secrets: username + password, SSH keys and Ansible Vault passwords, stored encrypted
+- Secrets: username + password, SSH keys and Ansible Vault passwords, stored encrypted or read from HashiCorp Vault / OpenBao and Bitwarden Secrets Manager
 - Scripts and playbooks locally or synced from a Git repository
 - Python packages and Ansible collections managed in the web interface
 

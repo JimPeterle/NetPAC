@@ -392,3 +392,62 @@ def test_history_retention_is_saved_and_used(client):
     assert netpac.get_history_retention_days() == 0
     assert netpac.cleanup_job_history() == 0
     execute("DELETE FROM app_settings WHERE name = 'history_retention_days'")
+
+
+class FakeSecretClient:
+    """Stands in for Vault: returns the reference as value and remembers it was closed."""
+
+    closed = False
+
+    def fetch(self, reference):
+        return f"value-of-{reference}"
+
+    def close(self):
+        FakeSecretClient.closed = True
+
+
+def test_external_secret_is_read_when_a_job_starts(client, monkeypatch):
+    response = post(client, "/settings/secret_backends", {
+        "name": "Vault test", "backend_type": "vault", "url": "https://vault.example:8200", "verify_tls": "on",
+        "vault_mount": "secret", "auth_method": "approle", "role_id": "role-1", "credential": "secret-1"})
+    assert response.status_code == 302
+    backend_id, encrypted = execute_rows("SELECT backend_id, encrypted_credential FROM secret_backends WHERE name = 'Vault test'")[0]
+    assert encrypted and "secret-1" not in encrypted
+
+    response = post(client, "/secrets/create", {"name": "vault-core", "secret_type": "password", "username": "admin",
+                                                "source": "vault", "backend_id": str(backend_id),
+                                                "reference": "/network/core#password"})
+    assert response.status_code == 302
+    rows = execute_rows("SELECT source, backend_id, reference, encrypted_password FROM secrets WHERE name = 'vault-core'")
+    assert rows == (("vault", backend_id, "network/core#password", None),)
+
+    secret_id = execute_rows("SELECT id FROM secrets WHERE name = 'vault-core'")[0][0]
+    assert b"Vault: Vault test" in log_in(client, "admin").get("/secrets").data
+    assert b'value="network/core#password"' in log_in(client, "admin").get(f"/secrets/edit/{secret_id}").data
+    assert b"Vault test" in log_in(client, "admin").get("/settings?tab=backends").data
+
+    monkeypatch.setattr(netpac, "make_client", lambda backend, credential: FakeSecretClient())
+    env, temp_files = {}, []
+    conn = netpac.get_db()
+    try:
+        with conn.cursor() as cur:
+            netpac.prepare_job_secrets(cur, ["vault-core"], env, temp_files, job_id=None)
+    finally:
+        conn.close()
+    assert env["SECRET_1_USERNAME"] == "admin" and env["SECRET_1_PASSWORD"] == "value-of-network/core#password"
+    assert FakeSecretClient.closed
+
+    post(client, f"/settings/secret_backends/delete/{backend_id}")
+    assert execute_rows("SELECT COUNT(*) FROM secret_backends WHERE backend_id = %s", (backend_id,))[0][0] == 1
+
+    response = post(client, f"/secrets/edit/{secret_id}", {"name": "vault-core", "secret_type": "password",
+                                                           "username": "admin", "source": "local", "password": ""})
+    assert execute_rows("SELECT source FROM secrets WHERE id = %s", (secret_id,))[0][0] == "vault"
+    post(client, f"/secrets/edit/{secret_id}", {"name": "vault-core", "secret_type": "password", "username": "admin",
+                                                "source": "local", "password": "local-pw"})
+    source, reference, encrypted_pw = execute_rows("SELECT source, reference, encrypted_password FROM secrets WHERE id = %s", (secret_id,))[0]
+    assert source == "local" and reference is None and netpac.encryption.decrypt(encrypted_pw) == "local-pw"
+
+    post(client, f"/secrets/delete/{secret_id}")
+    post(client, f"/settings/secret_backends/delete/{backend_id}")
+    assert execute_rows("SELECT COUNT(*) FROM secret_backends WHERE backend_id = %s", (backend_id,))[0][0] == 0

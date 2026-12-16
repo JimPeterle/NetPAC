@@ -89,6 +89,64 @@ The dashboard explains how to use them in Python scripts and playbooks. Put pass
 not into extra vars: values of variables like `password`, `secret` or `token` are hidden in the job
 history, but secrets are the safe place for credentials.
 
+### External secret backends
+
+A secret is either **stored in NetPAC** (encrypted in the database, the default) or read from an
+external backend **when a job starts**: HashiCorp Vault / OpenBao or Bitwarden Secrets Manager.
+NetPAC then stores only the reference (path and field, or the ID of the secret). A password changed in
+the backend is used by the next job — also by schedules — without a change in NetPAC. Scripts and
+playbooks see no difference: they get `SECRET_1_PASSWORD`, the key file or the vault file as before.
+
+1. An admin adds the backend under **Settings → Secret backends** and checks it with **Test**.
+2. Under **Secrets → Add Secret**, choose the backend under **Stored in** and enter the reference.
+   **Test** next to the reference reads it and shows only the length of the value.
+
+If a secret can't be read, the job stops before it connects to any host and shows why (e.g.
+`permission denied`). Jobs with secrets stored in NetPAC are not affected when a backend is down. Every
+read is in the audit log (`secret.fetch`, with the job number).
+
+> [!IMPORTANT]
+> Operators can use every secret NetPAC can read in their jobs. Give NetPAC read access only to the
+> paths or projects meant for NetPAC.
+
+**HashiCorp Vault / OpenBao** — KV version 2. The reference is `path#field` inside the mount, e.g.
+`netpac/core#password`. For an SSH key the field holds the private key, an optional second reference
+the passphrase. With **AppRole** NetPAC logs in for every job and revokes the token afterwards; a
+fixed **token** also works. OpenBao has the same API — use `bao` instead of `vault` below.
+
+```bash
+vault secrets enable -version=2 -path=secret kv        # if there is no KV v2 mount yet
+vault kv put secret/netpac/core username=admin password='S3cret!'
+vault kv put secret/netpac/jump key=@id_ed25519        # an SSH key
+
+cat > netpac-read.hcl <<'EOF'
+path "secret/data/netpac/*" { capabilities = ["read"] }
+EOF
+vault policy write netpac-read netpac-read.hcl
+vault auth enable approle
+vault write auth/approle/role/netpac token_policies=netpac-read token_ttl=5m token_max_ttl=15m \
+    secret_id_ttl=0 secret_id_num_uses=0
+vault read -field=role_id auth/approle/role/netpac/role-id          # → Role ID in NetPAC
+vault write -f -field=secret_id auth/approle/role/netpac/secret-id  # → Secret ID in NetPAC
+```
+
+For a Vault with an internal CA, paste the CA certificate (PEM) into the backend. With namespaces
+(Vault Enterprise, OpenBao) enter the namespace.
+
+**Bitwarden Secrets Manager** — the reference is the ID of the secret (shown in Bitwarden next to the
+secret). In Bitwarden, create a *machine account*, give it read access to the project with the secrets
+and create an access token for it; that token goes into the backend. Leave the server URL empty for
+the Bitwarden cloud in the US, use `https://vault.bitwarden.eu` for the EU cloud or the address of a
+self-hosted Bitwarden.
+
+NetPAC reads these secrets with the Bitwarden Secrets Manager CLI `bws` (end-to-end encrypted, the
+values are decrypted on the NetPAC server). Download the Linux build from the Bitwarden Secrets
+Manager SDK releases on GitHub (`bitwarden/sdk-sm`, file `bws-x86_64-unknown-linux-gnu-….zip`) and
+put the binary to `/usr/local/bin/bws` (or `~/bin/bws` of the user `netpac`). With Docker, mount it
+into the containers: see the commented line in `docker-compose.yml`.
+
+Vaultwarden doesn't offer the Secrets Manager and can't be used as a backend.
+
 ## Python scripts
 
 - All scripts under `/var/lib/netpac/scripts` are shown in the web interface and can be started

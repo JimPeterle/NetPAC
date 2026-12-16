@@ -319,6 +319,171 @@
 {% endif %}
 
 {% if is_admin %}
+<div id="tabBackends" style="{{ 'display: none;' if active_tab != 'backends' else '' }}">
+    <div class="content-card" style="margin-top: 0;">
+        <div class="card-header">
+            <h3 class="card-title">Secret backends</h3>
+            <span class="card-badge">{{ secret_backends|length }} Backends</span>
+        </div>
+        <div class="card-body" style="padding: 15px;">
+            <p class="settings-description" style="margin: 5px 5px 15px;">
+                Secrets can stay in NetPAC or be read from HashiCorp Vault / OpenBao or Bitwarden Secrets Manager when a job starts.
+                NetPAC stores only the path or ID; the login data of the backend is stored encrypted.
+                Give NetPAC read access only to what its operators may use in jobs.
+            </p>
+            {% if secret_backends %}
+            <div class="logs-list">
+                {% for backend in secret_backends %}
+                <div class="log-list-item" style="display: flex; justify-content: space-between; align-items: center; padding: 15px; background: var(--bg-table-head); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 10px;">
+                    <div style="flex: 1;">
+                        <div style="font-weight: 600; margin-bottom: 5px; color: var(--accent);">
+                            {{ backend.name }}
+                            <span style="background: var(--bg-card); color: var(--text-muted); font-size: 0.75rem; padding: 0.15rem 0.5rem; border-radius: 4px; margin-left: 0.5rem; border: 1px solid var(--border);">{{ backend_types[backend.backend_type] }}</span>
+                        </div>
+                        <div style="font-size: 13px; color: var(--text-muted);">
+                            {{ backend.url or 'Bitwarden cloud (US)' }}
+                            {% if backend.backend_type == 'vault' %} | mount {{ backend.vault_mount }}{% if backend.vault_namespace %} | namespace {{ backend.vault_namespace }}{% endif %} | {{ vault_auth_methods.get(backend.auth_method, backend.auth_method) }}{% endif %}
+                            | used by {{ backend.secret_count }} secret{{ '' if backend.secret_count == 1 else 's' }}
+                        </div>
+                        {% if backend.last_test_result %}
+                        <div style="font-size: 13px; margin-top: 4px; color: {{ 'var(--success)' if backend.last_test_result.startswith('OK') else 'var(--danger)' }};">
+                            {{ backend.last_test_result }} ({{ backend.last_test_at.strftime('%d.%m.%Y %H:%M') }})
+                        </div>
+                        {% endif %}
+                    </div>
+                    <div style="display: flex; gap: 0.5rem; margin-left: 15px;">
+                        <form method="POST" action="{{ url_for('test_secret_backend', backend_id=backend.backend_id) }}" style="margin: 0;">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                            <button type="submit" class="action-button action-button-primary">Test</button>
+                        </form>
+                        <a href="{{ url_for('settings', tab='backends', edit_backend=backend.backend_id) }}" class="action-button action-button-secondary">Edit</a>
+                        <form method="POST" action="{{ url_for('delete_secret_backend', backend_id=backend.backend_id) }}" style="margin: 0;"
+                              onsubmit="return confirm('Delete secret backend ' + {{ backend.name|tojson|forceescape }} + '?');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                            <button type="submit" class="action-button action-button-secondary" title="Delete backend"{% if backend.secret_count %} disabled{% endif %}>
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2">
+                                    <polyline points="3 6 5 6 21 6"/>
+                                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
+                                </svg>
+                            </button>
+                        </form>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p style="color: var(--text-muted); text-align: center; padding: 20px;">No secret backends yet — all secrets are stored in NetPAC</p>
+            {% endif %}
+        </div>
+    </div>
+
+    {% set eb = edit_backend or {} %}
+    <div class="content-card" style="margin-top: 1.5rem;" id="backendFormCard">
+        <div class="card-header">
+            <h3 class="card-title">{{ 'Edit ' ~ eb.name if edit_backend else 'Add secret backend' }}</h3>
+            {% if edit_backend %}<a href="{{ url_for('settings', tab='backends') }}" class="action-button action-button-secondary">Cancel</a>{% endif %}
+        </div>
+        <div class="card-body" style="padding: 30px;">
+            <form method="POST" action="{{ url_for('save_secret_backend') }}" id="backendForm">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                <input type="hidden" name="backend_id" value="{{ eb.backend_id or '' }}"/>
+
+                <div class="form-group" style="margin-bottom: 16px;">
+                    <label class="form-label">Type</label>
+                    <select name="backend_type" id="backendType" class="form-input" onchange="updateBackendFields()"{% if edit_backend %} disabled{% endif %}>
+                        {% for key, label in backend_types.items() %}
+                        <option value="{{ key }}"{% if eb.backend_type == key %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                    {% if edit_backend %}<input type="hidden" name="backend_type" value="{{ eb.backend_type }}"/>{% endif %}
+                </div>
+
+                <div class="form-group" style="margin-bottom: 16px;">
+                    <label class="form-label">Name *</label>
+                    <input type="text" name="name" class="form-input" maxlength="100" required placeholder="e.g. Vault production" value="{{ eb.name or '' }}">
+                </div>
+
+                <div class="form-group" style="margin-bottom: 16px;">
+                    <label class="form-label" id="backendUrlLabel">URL</label>
+                    <input type="text" name="url" id="backendUrl" class="form-input" value="{{ eb.url or '' }}">
+                    <span class="form-hint" id="backendUrlHint"></span>
+                </div>
+
+                <div class="vault-only">
+                    <div style="display: flex; gap: 1rem;">
+                        <div class="form-group" style="margin-bottom: 16px; flex: 1;">
+                            <label class="form-label">KV v2 mount</label>
+                            <input type="text" name="vault_mount" class="form-input" placeholder="secret" value="{{ eb.vault_mount or 'secret' }}">
+                        </div>
+                        <div class="form-group" style="margin-bottom: 16px; flex: 1;">
+                            <label class="form-label">Namespace</label>
+                            <input type="text" name="vault_namespace" class="form-input" placeholder="optional" value="{{ eb.vault_namespace or '' }}">
+                        </div>
+                    </div>
+
+                    <div class="form-group" style="margin-bottom: 16px;">
+                        <label class="form-label">Authentication</label>
+                        <select name="auth_method" id="authMethod" class="form-input" onchange="updateBackendFields()">
+                            {% for key, label in vault_auth_methods.items() %}
+                            <option value="{{ key }}"{% if eb.auth_method == key %} selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                        <span class="form-hint">AppRole is recommended: NetPAC logs in for every job and revokes the token afterwards.</span>
+                    </div>
+
+                    <div class="form-group" style="margin-bottom: 16px;" id="roleIdGroup">
+                        <label class="form-label">Role ID *</label>
+                        <input type="text" name="role_id" class="form-input" autocomplete="off" value="{{ eb.role_id or '' }}">
+                    </div>
+                </div>
+
+                <div class="form-group" style="margin-bottom: 16px;">
+                    <label class="form-label" id="credentialLabel">Secret ID</label>
+                    <input type="password" name="credential" class="form-input" autocomplete="new-password"
+                           placeholder="{{ 'Saved – leave blank to keep' if eb.credential_set else '' }}">
+                    <span class="form-hint">Stored encrypted in the database{% if eb.credential_set %}; fill this in only to change it{% endif %}.</span>
+                </div>
+
+                <div class="form-group" style="margin-bottom: 16px;">
+                    <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
+                        <input type="checkbox" name="verify_tls" {% if not edit_backend or eb.verify_tls %}checked{% endif %} style="width: 16px; height: 16px; accent-color: var(--accent);">
+                        Verify the TLS certificate
+                    </label>
+                </div>
+
+                <div class="form-group vault-only" style="margin-bottom: 20px;">
+                    <label class="form-label">CA certificate (PEM)</label>
+                    <textarea name="ca_cert" class="form-input" rows="4" spellcheck="false" style="font-family: var(--font-mono); font-size: 0.78rem;"
+                              placeholder="Optional — the CA of an internal Vault certificate">{{ eb.ca_cert or '' }}</textarea>
+                </div>
+
+                <button type="submit" class="action-button action-button-primary"><span>Save</span></button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+    function updateBackendFields() {
+        const type = document.getElementById('backendType').value;
+        const vault = type === 'vault';
+        const approle = document.getElementById('authMethod').value === 'approle';
+        document.querySelectorAll('#backendForm .vault-only').forEach(el => el.style.display = vault ? '' : 'none');
+        document.getElementById('roleIdGroup').style.display = vault && approle ? '' : 'none';
+        document.getElementById('backendUrl').required = vault;
+        document.getElementById('backendUrl').placeholder = vault ? 'https://vault.example.local:8200' : 'https://vault.bitwarden.eu';
+        document.getElementById('backendUrlLabel').textContent = vault ? 'URL *' : 'Server URL';
+        document.getElementById('backendUrlHint').textContent = vault
+            ? 'Address of Vault or OpenBao (the active node or the load balancer).'
+            : 'Leave empty for the Bitwarden cloud in the US; https://vault.bitwarden.eu for the EU cloud, or the address of a self-hosted Bitwarden.';
+        document.getElementById('credentialLabel').textContent =
+            (vault ? (approle ? 'Secret ID' : 'Token') : 'Access token of the machine account') + ({{ 'true' if eb.credential_set else 'false' }} ? '' : ' *');
+    }
+    updateBackendFields();
+</script>
+{% endif %}
+
+{% if is_admin %}
 <div id="tabRadius" style="{{ 'display: none;' if active_tab != 'radius' else '' }}">
     <div class="content-card" style="margin-top: 0;">
         <div class="card-header">
@@ -1025,7 +1190,7 @@
 {% block extra_js %}
 <script>
     function switchSettingsTab(tab) {
-        const tabs = { user: 'tabUser', netbox: 'tabNetbox', radius: 'tabRadius', notifications: 'tabNotifications', git: 'tabGit', logs: 'tabLogs', backup: 'tabBackup', ssl: 'tabSsl' };
+        const tabs = { user: 'tabUser', netbox: 'tabNetbox', backends: 'tabBackends', radius: 'tabRadius', notifications: 'tabNotifications', git: 'tabGit', logs: 'tabLogs', backup: 'tabBackup', ssl: 'tabSsl' };
 
         Object.entries(tabs).forEach(([key, id]) => {
             const el = document.getElementById(id);

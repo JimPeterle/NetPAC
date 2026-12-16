@@ -56,6 +56,8 @@ import ssl
 from email.message import EmailMessage
 from db_migrations import run_migrations, MigrationError
 from queue_rules import jobs_conflict
+from secret_backends import (BACKEND_TYPES, VAULT_AUTH_METHODS, SECRET_SOURCES, SecretBackendError,
+                            parse_backend_form, clean_reference, make_client)
 from retention import HISTORY_RETENTION_SETTING, parse_retention_days, stored_retention_days
 from validation import (MAX_SCRIPT_VARS, MAX_FORKS, validate_hostname, parse_var_count, validate_password, parse_extra_vars,
                         parse_forks, forks_info, forks_args)
@@ -3571,7 +3573,7 @@ def execute_script_background(job_id, filename, target, variables, use_venv, sec
         else:
             targets = []
 
-        prepare_job_secrets(cur, [secret_1, secret_2, secret_3], env, temp_files)
+        prepare_job_secrets(cur, [secret_1, secret_2, secret_3], env, temp_files, job_id=job_id)
 
         fd, temp_hostfile = tempfile.mkstemp(prefix="netpac_hosts_", suffix=".txt")
         with os.fdopen(fd, "w") as f:
@@ -4513,7 +4515,7 @@ def execute_playbook_background(job_id, filename, target, extra_vars_str, secret
             targets = []
             group_host_map = {}
 
-        secret_args = prepare_job_secrets(cur, [secret_1, secret_2, secret_3], env, temp_files)
+        secret_args = prepare_job_secrets(cur, [secret_1, secret_2, secret_3], env, temp_files, job_id=job_id)
 
         inventory_vars = load_inventory_vars(cur, [t[0] for t in targets])
         inventory_group_vars = {}
@@ -5611,8 +5613,25 @@ def settings():
     notification_config = load_notification_settings() if is_admin else {}
     notification_rules = load_notification_rules() if is_admin else []
     history_retention_days = get_history_retention_days() if is_admin else None
+    secret_backends, edit_backend = [], None
+    if is_admin:
+        conn = get_db()
+        cur = conn.cursor()
+        try:
+            secret_backends = load_secret_backends(cur)
+            cur.execute("SELECT backend_id, COUNT(*) FROM secrets WHERE backend_id IS NOT NULL GROUP BY backend_id")
+            usage = dict(cur.fetchall())
+        finally:
+            cur.close()
+            conn.close()
+        for backend in secret_backends:
+            backend["secret_count"] = usage.get(backend["backend_id"], 0)
+        edit_id = request.args.get("edit_backend", type=int)
+        edit_backend = next((b for b in secret_backends if b["backend_id"] == edit_id), None)
 
-    return render_template("settings.html", history_retention_days=history_retention_days, logs=log_files, git_config=git_config,
+    return render_template("settings.html", history_retention_days=history_retention_days,
+                        secret_backends=secret_backends, edit_backend=edit_backend, backend_types=BACKEND_TYPES,
+                        vault_auth_methods=VAULT_AUTH_METHODS, logs=log_files, git_config=git_config,
                         user_method=user_method, users=users, backups=backup_files,
                         active_tab=active_tab, radius_config=radius_config, ssl_info=ssl_info_data,
                         notification_config=notification_config, notification_rules=notification_rules,
@@ -6145,6 +6164,149 @@ def save_retention():
         flash("Error saving job history retention", "danger")
 
     return redirect(url_for("settings", tab="logs"))
+
+
+@app.route("/settings/secret_backends", methods=["POST"])
+@login_required
+@role_required("admin", tab="backends")
+def save_secret_backend():
+    """Creates or updates an external secret backend (admin only)."""
+
+    if not encryption.is_available():
+        flash("Secret backends need a valid ENCRYPTION_KEY to store their credential", "danger")
+        return redirect(url_for("settings", tab="backends"))
+
+    try:
+        backend_id = int(request.form.get("backend_id") or 0)
+    except ValueError:
+        backend_id = 0
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        existing = None
+        if backend_id:
+            found = load_secret_backends(cur, backend_id)
+            if not found:
+                flash("Secret backend not found", "danger")
+                return redirect(url_for("settings", tab="backends"))
+            existing = found[0]
+
+        data, error = parse_backend_form(request.form, existing)
+        back = url_for("settings", tab="backends", edit_backend=backend_id) if backend_id else url_for("settings", tab="backends")
+        if error:
+            flash(error, "danger")
+            return redirect(back)
+
+        credential = encryption.encrypt(data["credential"]) if data["credential"] else existing["encrypted_credential"]
+        values = (data["name"], data["url"] or None, int(data["verify_tls"]), data["ca_cert"], data["vault_mount"],
+                  data["vault_namespace"], data["auth_method"], data["role_id"], credential)
+        try:
+            if existing:
+                cur.execute("""
+                    UPDATE secret_backends SET name = %s, url = %s, verify_tls = %s, ca_cert = %s, vault_mount = %s,
+                           vault_namespace = %s, auth_method = %s, role_id = %s, encrypted_credential = %s,
+                           last_test_at = NULL, last_test_result = NULL
+                    WHERE backend_id = %s
+                """, values + (backend_id,))
+                action = "secret_backend.update"
+            else:
+                cur.execute("""
+                    INSERT INTO secret_backends (name, url, verify_tls, ca_cert, vault_mount, vault_namespace,
+                                                 auth_method, role_id, encrypted_credential, backend_type)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """, values + (data["backend_type"],))
+                action = "secret_backend.create"
+            conn.commit()
+        except pymysql.IntegrityError:
+            conn.rollback()
+            flash(f"A secret backend named '{data['name']}' already exists", "danger")
+            return redirect(back)
+
+        logger.info(f"Secret backend '{sanitize_log(data['name'])}' saved by {current_user.id}")
+        audit(action, data["name"], f"{BACKEND_TYPES[data['backend_type']]}, {data['url'] or 'Bitwarden cloud'}"
+              + (", credential changed" if data["credential"] else ""))
+        flash(f"Secret backend '{data['name']}' saved — use Test to check the connection", "success")
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"Error saving secret backend: {sanitize_log(e)}")
+        flash("Error saving the secret backend", "danger")
+    finally:
+        cur.close()
+        conn.close()
+
+    return redirect(url_for("settings", tab="backends"))
+
+
+@app.route("/settings/secret_backends/test/<int:backend_id>", methods=["POST"])
+@login_required
+@role_required("admin", tab="backends")
+@limiter.limit("20 per minute")
+def test_secret_backend(backend_id):
+    """Logs in to an external secret backend and stores the result (admin only)."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        found = load_secret_backends(cur, backend_id)
+        if not found:
+            flash("Secret backend not found", "danger")
+            return redirect(url_for("settings", tab="backends"))
+        backend = found[0]
+
+        client = None
+        try:
+            client = backend_client(backend)
+            result, ok = client.test(), True
+        except SecretBackendError as e:
+            result, ok = str(e), False
+        finally:
+            if client:
+                client.close()
+
+        cur.execute("UPDATE secret_backends SET last_test_at = NOW(), last_test_result = %s WHERE backend_id = %s",
+                    (("OK: " if ok else "Failed: ") + result[:240], backend_id))
+        conn.commit()
+        audit("secret_backend.test", backend["name"], result if ok else f"failed: {result}")
+        flash(f"{backend['name']}: {result}", "success" if ok else "danger")
+    finally:
+        cur.close()
+        conn.close()
+
+    return redirect(url_for("settings", tab="backends"))
+
+
+@app.route("/settings/secret_backends/delete/<int:backend_id>", methods=["POST"])
+@login_required
+@role_required("admin", tab="backends")
+def delete_secret_backend(backend_id):
+    """Deletes an external secret backend that no secret uses any more (admin only)."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        found = load_secret_backends(cur, backend_id)
+        if not found:
+            flash("Secret backend not found", "warning")
+            return redirect(url_for("settings", tab="backends"))
+        cur.execute("SELECT name FROM secrets WHERE backend_id = %s ORDER BY name", (backend_id,))
+        used_by = [row[0] for row in cur.fetchall()]
+        if used_by:
+            flash(f"Secret backend '{found[0]['name']}' is still used by the secrets: {', '.join(used_by)}", "danger")
+            return redirect(url_for("settings", tab="backends"))
+        cur.execute("DELETE FROM secret_backends WHERE backend_id = %s", (backend_id,))
+        conn.commit()
+        audit("secret_backend.delete", found[0]["name"])
+        flash(f"Secret backend '{found[0]['name']}' deleted", "success")
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"Error deleting secret backend: {sanitize_log(e)}")
+        flash("Error deleting the secret backend", "danger")
+    finally:
+        cur.close()
+        conn.close()
+
+    return redirect(url_for("settings", tab="backends"))
 
 
 @app.route("/settings/radius", methods=["POST"])
@@ -6794,44 +6956,145 @@ def remove_temp_files(temp_files):
             pass
 
 
-def prepare_job_secrets(cur, secret_names, env, temp_files):
-    """Loads the selected secrets into the job environment and returns the matching Ansible arguments."""
+BACKEND_KEYS = ("backend_id", "name", "backend_type", "url", "verify_tls", "ca_cert", "vault_mount", "vault_namespace",
+                "auth_method", "role_id", "encrypted_credential", "last_test_at", "last_test_result")
+
+
+def load_secret_backends(cur, backend_id=None):
+    """Returns the external secret backends (all, or the one with this ID) as dicts."""
+
+    sql = f"SELECT {', '.join(BACKEND_KEYS)} FROM secret_backends"
+    if backend_id is None:
+        cur.execute(sql + " ORDER BY name")
+    else:
+        cur.execute(sql + " WHERE backend_id = %s", (backend_id,))
+    backends = []
+    for row in cur.fetchall():
+        backend = dict(zip(BACKEND_KEYS, row))
+        backend["credential_set"] = bool(backend["encrypted_credential"])
+        backends.append(backend)
+    return backends
+
+
+def secret_backend_map():
+    """Returns {backend_id: backend} for the secret forms."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        return {b["backend_id"]: b for b in load_secret_backends(cur)}
+    finally:
+        cur.close()
+        conn.close()
+
+
+def backend_client(backend):
+    """Returns a client for a stored backend; raises SecretBackendError if it can't be used."""
+
+    if not backend["encrypted_credential"]:
+        raise SecretBackendError(f"Secret backend '{backend['name']}' has no credential")
+    try:
+        credential = encryption.decrypt(backend["encrypted_credential"])
+    except Exception as e:
+        raise SecretBackendError(f"The credential of secret backend '{backend['name']}' can't be decrypted") from e
+    return make_client(backend, credential)
+
+
+def fetch_external_secret(cur, clients, name, backend_id, reference):
+    """Reads one value from an external backend, reusing the client (and its login) within a job."""
+
+    if backend_id not in clients:
+        backends = load_secret_backends(cur, backend_id) if backend_id else []
+        if not backends:
+            raise ValueError(f"Secret '{name}' uses a secret backend that no longer exists")
+        try:
+            clients[backend_id] = (backends[0], backend_client(backends[0]))
+        except SecretBackendError as e:
+            raise ValueError(f"Secret '{name}' could not be loaded: {e}") from e
+    backend, client = clients[backend_id]
+    try:
+        return backend, client.fetch(reference)
+    except SecretBackendError as e:
+        raise ValueError(f"Secret '{name}' could not be loaded from {backend['name']}: {e}") from e
+
+
+def job_user(cur, job_id):
+    """Returns the user who started a job, for the audit log."""
+
+    if job_id is None:
+        return "executor"
+    cur.execute("SELECT user_id FROM history_jobs WHERE job_id = %s", (job_id,))
+    row = cur.fetchone()
+    return row[0] if row else "executor"
+
+
+def prepare_job_secrets(cur, secret_names, env, temp_files, job_id=None):
+    """Loads the selected secrets into the job environment and returns the matching Ansible arguments.
+
+    Local secrets are decrypted; external ones are read from Vault / OpenBao or Bitwarden right now,
+    so a rotated password is used by the next job without changes in NetPAC.
+    """
 
     ansible_args = []
     key_passed = False
-    for num, name in enumerate(secret_names, 1):
-        if not name:
-            continue
-        cur.execute("SELECT secret_type, username, encrypted_password, encrypted_passphrase FROM secrets WHERE name = %s", (name,))
-        row = cur.fetchone()
-        if not row:
-            raise ValueError(f"Secret '{name}' not found (deleted or renamed?)")
+    clients = {}
+    try:
+        for num, name in enumerate(secret_names, 1):
+            if not name:
+                continue
+            cur.execute("""SELECT secret_type, username, encrypted_password, encrypted_passphrase, source, backend_id,
+                                  reference, passphrase_reference
+                           FROM secrets WHERE name = %s""", (name,))
+            row = cur.fetchone()
+            if not row:
+                raise ValueError(f"Secret '{name}' not found (deleted or renamed?)")
 
-        secret_type, username, value_enc, passphrase_enc = row
-        value = encryption.decrypt(value_enc)
-        env[f"SECRET_{num}_TYPE"] = secret_type
-        env[f"SECRET_{num}_USERNAME"] = username or ""
+            secret_type, username, value_enc, passphrase_enc, source, backend_id, reference, passphrase_ref = row
+            if (source or "local") == "local":
+                if not value_enc:
+                    raise ValueError(f"Secret '{name}' has no stored value — edit it and enter the value again")
+                value = encryption.decrypt(value_enc)
+                passphrase = encryption.decrypt(passphrase_enc) if passphrase_enc else None
+            else:
+                backend, value = fetch_external_secret(cur, clients, name, backend_id, reference)
+                passphrase = None
+                if secret_type == "ssh_key" and passphrase_ref:
+                    passphrase = fetch_external_secret(cur, clients, name, backend_id, passphrase_ref)[1]
+                if secret_type == "ssh_key":
+                    value = normalize_private_key(value)
+                audit("secret.fetch", name, f"job #{job_id}, from {backend['name']}", user=job_user(cur, job_id))
 
-        if secret_type == "ssh_key":
-            passphrase = encryption.decrypt(passphrase_enc) if passphrase_enc else None
-            key_file = write_private_file(unencrypted_private_key(value, passphrase), "netpac_key_", temp_files)
-            env[f"SECRET_{num}_KEYFILE"] = key_file
-            if not key_passed:
-                ansible_args += ["--private-key", key_file] + (["--user", username] if username else [])
-                key_passed = True
-        elif secret_type == "vault_password":
-            vault_file = write_private_file(value, "netpac_vault_", temp_files)
-            env[f"SECRET_{num}_VAULTFILE"] = vault_file
-            ansible_args += ["--vault-id", f"{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}@{vault_file}"]
-        else:
-            env[f"SECRET_{num}_PASSWORD"] = value
+            env[f"SECRET_{num}_TYPE"] = secret_type
+            env[f"SECRET_{num}_USERNAME"] = username or ""
+
+            if secret_type == "ssh_key":
+                try:
+                    key_text = unencrypted_private_key(value, passphrase)
+                except ValueError as e:
+                    raise ValueError(f"Secret '{name}': {e}") from e
+                key_file = write_private_file(key_text, "netpac_key_", temp_files)
+                env[f"SECRET_{num}_KEYFILE"] = key_file
+                if not key_passed:
+                    ansible_args += ["--private-key", key_file] + (["--user", username] if username else [])
+                    key_passed = True
+            elif secret_type == "vault_password":
+                vault_file = write_private_file(value, "netpac_vault_", temp_files)
+                env[f"SECRET_{num}_VAULTFILE"] = vault_file
+                ansible_args += ["--vault-id", f"{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}@{vault_file}"]
+            else:
+                env[f"SECRET_{num}_PASSWORD"] = value
+    finally:
+        for _, client in clients.values():
+            client.close()
     return ansible_args
 
 
-def parse_secret_form(form, existing=None):
-    """Returns (data, error) for the secret form; existing holds the stored secret when editing."""
+def parse_secret_form(form, existing=None, backends=None):
+    """Returns (data, error) for the secret form; existing holds the stored secret when editing,
+    backends the external secret backends ({backend_id: backend})."""
 
     secret_type = form.get("secret_type", "password")
+    source = form.get("source") or "local"
     name = form.get("name", "").strip()
     username = form.get("username", "").strip()
     description = form.get("description", "").strip()
@@ -6849,13 +7112,36 @@ def parse_secret_form(form, existing=None):
         return None, "Username is required"
     if len(username) > 100:
         return None, "Username is too long (max. 100 characters)"
+    if source not in SECRET_SOURCES:
+        return None, "Invalid source"
+
+    if source != "local":
+        try:
+            backend_id = int(form.get("backend_id") or 0)
+        except ValueError:
+            backend_id = 0
+        backend = (backends or {}).get(backend_id)
+        if not backend or backend["backend_type"] != source:
+            return None, f"Please select a {SECRET_SOURCES[source]} backend"
+        try:
+            reference = clean_reference(source, form.get("reference"))
+            passphrase_ref = (form.get("passphrase_reference") or "").strip() if secret_type == "ssh_key" else ""
+            passphrase_ref = clean_reference(source, passphrase_ref) if passphrase_ref else None
+        except SecretBackendError as e:
+            return None, str(e)
+        return {"name": name, "secret_type": secret_type, "username": username, "description": description,
+                "source": source, "backend_id": backend_id, "reference": reference,
+                "passphrase_reference": passphrase_ref, "value": None, "passphrase": None,
+                "passphrase_changed": True}, None
 
     type_changed = existing is not None and existing["secret_type"] != secret_type
-    if not value and (existing is None or type_changed):
+    was_external = existing is not None and (existing.get("source") or "local") != "local"
+    if not value and (existing is None or type_changed or was_external):
         return None, "Please enter the private key" if secret_type == "ssh_key" else "Please enter the password"
 
     data = {"name": name, "secret_type": secret_type, "username": username, "description": description,
-            "value": value or None, "passphrase": None, "passphrase_changed": False}
+            "source": "local", "backend_id": None, "reference": None, "passphrase_reference": None,
+            "value": value or None, "passphrase": None, "passphrase_changed": was_external}
 
     if secret_type == "ssh_key":
         if value:
@@ -6890,7 +7176,9 @@ def secrets():
     cur = conn.cursor()
     
     try:
-        sql_query = "SELECT id, name, username, description, created_at, secret_type FROM secrets ORDER BY created_at DESC"
+        sql_query = """SELECT s.id, s.name, s.username, s.description, s.created_at, s.secret_type, s.source, b.name
+                       FROM secrets s LEFT JOIN secret_backends b ON b.backend_id = s.backend_id
+                       ORDER BY s.created_at DESC"""
         cur.execute(sql_query)
         all_secrets = cur.fetchall()
         
@@ -6902,7 +7190,9 @@ def secrets():
                 'username': row[2],
                 'description': row[3],
                 'created_at': row[4],
-                'secret_type': row[5]
+                'secret_type': row[5],
+                'source': row[6] or 'local',
+                'backend_name': row[7]
             })
         
         return render_template("secrets.html", secrets=secrets_list)
@@ -6916,6 +7206,52 @@ def secrets():
         conn.close()
 
 
+def secret_source_note(data, backends):
+    """Returns ', from <backend>' for the audit log of an external secret."""
+
+    if data["source"] == "local":
+        return ""
+    backend = backends.get(data["backend_id"])
+    return f", from {backend['name'] if backend else data['source']} ({data['reference']})"
+
+
+@app.route("/secrets/test_reference", methods=["POST"])
+@login_required
+@role_required("operator", json=True)
+@limiter.limit("20 per minute")
+def test_secret_reference():
+    """Reads a reference from an external backend and tells only whether it worked and how long the value is."""
+
+    try:
+        backend_id = int(request.form.get("backend_id") or 0)
+    except ValueError:
+        backend_id = 0
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        backends = load_secret_backends(cur, backend_id) if backend_id else []
+    finally:
+        cur.close()
+        conn.close()
+    if not backends:
+        return jsonify({"success": False, "message": "Please select a secret backend"})
+    backend = backends[0]
+
+    client = None
+    try:
+        reference = clean_reference(backend["backend_type"], request.form.get("reference"))
+        client = backend_client(backend)
+        value = client.fetch(reference)
+    except SecretBackendError as e:
+        audit("secret.test_reference", backend["name"], f"failed: {request.form.get('reference', '')[:200]}")
+        return jsonify({"success": False, "message": str(e)})
+    finally:
+        if client:
+            client.close()
+    audit("secret.test_reference", backend["name"], reference)
+    return jsonify({"success": True, "message": f"Read OK — the value has {len(value)} characters"})
+
+
 @app.route("/secrets/create", methods=["GET", "POST"])
 @login_required
 @role_required("operator")
@@ -6926,11 +7262,12 @@ def create_secret():
         flash("The Secrets feature is not available. ENCRYPTION_KEY is missing or invalid.", "danger")
         return redirect(url_for("secrets"))
     
+    backends = secret_backend_map()
     if request.method == "POST":
-        data, error = parse_secret_form(request.form)
+        data, error = parse_secret_form(request.form, backends=backends)
         if error:
             flash(error, "danger")
-            return redirect(url_for("create_secret"))
+            return render_template("create_secret.html", backends=list(backends.values()), form=request.form)
         name = data["name"]
 
         conn = get_db()
@@ -6938,14 +7275,17 @@ def create_secret():
 
         try:
             cur.execute("""
-                INSERT INTO secrets (name, secret_type, username, encrypted_password, encrypted_passphrase, description)
-                VALUES (%s, %s, %s, %s, %s, %s)
-            """, (name, data["secret_type"], data["username"], encryption.encrypt(data["value"]),
+                INSERT INTO secrets (name, secret_type, source, backend_id, reference, passphrase_reference, username,
+                                     encrypted_password, encrypted_passphrase, description)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (name, data["secret_type"], data["source"], data["backend_id"], data["reference"],
+                  data["passphrase_reference"], data["username"],
+                  encryption.encrypt(data["value"]) if data["value"] else None,
                   encryption.encrypt(data["passphrase"]) if data["passphrase"] else None, data["description"]))
             conn.commit()
 
             logger.info(f"Secret '{sanitize_log(name)}' ({sanitize_log(data['secret_type'])}) created by {current_user.id}")
-            audit("secret.create", name, SECRET_TYPES[data["secret_type"]])
+            audit("secret.create", name, SECRET_TYPES[data["secret_type"]] + secret_source_note(data, backends))
             flash(f"Secret '{name}' successfully created!", "success")
             return redirect(url_for("secrets"))
 
@@ -6961,7 +7301,7 @@ def create_secret():
             cur.close()
             conn.close()
 
-    return render_template("create_secret.html")
+    return render_template("create_secret.html", backends=list(backends.values()), form={})
 
 
 @app.route("/secrets/edit/<int:secret_id>", methods=["GET", "POST"])
@@ -6980,7 +7320,8 @@ def edit_secret(secret_id):
     try:
 
         cur.execute("""
-            SELECT id, name, username, description, secret_type, encrypted_password, encrypted_passphrase
+            SELECT id, name, username, description, secret_type, encrypted_password, encrypted_passphrase,
+                   source, backend_id, reference, passphrase_reference
             FROM secrets WHERE id = %s
         """, (secret_id,))
         row = cur.fetchone()
@@ -6995,21 +7336,31 @@ def edit_secret(secret_id):
             'username': row[2],
             'description': row[3],
             'secret_type': row[4],
-            'has_passphrase': bool(row[6])
+            'has_passphrase': bool(row[6]),
+            'source': row[7] or 'local',
+            'backend_id': row[8],
+            'reference': row[9] or '',
+            'passphrase_reference': row[10] or ''
         }
-        stored = {"secret_type": row[4], "encrypted_password": row[5], "encrypted_passphrase": row[6]}
-        
+        stored = {"secret_type": row[4], "encrypted_password": row[5], "encrypted_passphrase": row[6],
+                  "source": secret["source"]}
+        backends = {b["backend_id"]: b for b in load_secret_backends(cur)}
+
         if request.method == "POST":
-            data, error = parse_secret_form(request.form, stored)
+            data, error = parse_secret_form(request.form, stored, backends)
             if error:
                 flash(error, "danger")
-                return render_template("edit_secret.html", secret=secret)
+                return render_template("edit_secret.html", secret=secret, backends=list(backends.values()))
             name, new_password = data["name"], data["value"]
 
             try:
-                fields = ["name = %s", "secret_type = %s", "username = %s", "description = %s"]
-                values = [name, data["secret_type"], data["username"], data["description"]]
-                if new_password:
+                fields = ["name = %s", "secret_type = %s", "username = %s", "description = %s", "source = %s",
+                          "backend_id = %s", "reference = %s", "passphrase_reference = %s"]
+                values = [name, data["secret_type"], data["username"], data["description"], data["source"],
+                          data["backend_id"], data["reference"], data["passphrase_reference"]]
+                if data["source"] != "local":
+                    fields.append("encrypted_password = NULL")
+                elif new_password:
                     fields.append("encrypted_password = %s")
                     values.append(encryption.encrypt(new_password))
                 if data["passphrase_changed"]:
@@ -7019,7 +7370,8 @@ def edit_secret(secret_id):
 
                 conn.commit()
                 logger.info(f"Secret '{sanitize_log(name)}' (ID: {sanitize_log(secret_id)}) updated by {current_user.id}")
-                audit("secret.update", name, f"{SECRET_TYPES[data['secret_type']]}" + (", value changed" if new_password else ""))
+                audit("secret.update", name, f"{SECRET_TYPES[data['secret_type']]}" + secret_source_note(data, backends)
+                      + (", value changed" if new_password else ""))
                 flash(f"Secret '{name}' has been updated", "success")
 
                 if name != secret['name']:
@@ -7037,7 +7389,7 @@ def edit_secret(secret_id):
                 logger.error(f"Error updating secret {sanitize_log(secret_id)}: {sanitize_log(e)}")
                 flash("Error updating secret", "danger")
         
-        return render_template("edit_secret.html", secret=secret)
+        return render_template("edit_secret.html", secret=secret, backends=list(backends.values()))
         
     except Exception as e:
         logger.error(f"Error loading secret {sanitize_log(secret_id)}: {sanitize_log(e)}")
