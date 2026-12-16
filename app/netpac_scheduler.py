@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
+"""netpac-scheduler: runs the schedules and the daily cleanup. Loads only the netpacapp package, not the web interface."""
 import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 import logging
-from netpac import scheduler, load_jobs_from_db, scheduler_logger, cleanup_job_history, cleanup_audit_log, record_heartbeat
+from netpacapp.core.db import run_startup_migrations
+from netpacapp.core.logs import scheduler_logger
+from netpacapp.services.heartbeat import record_heartbeat
+from netpacapp.services.housekeeping import cleanup_audit_log, cleanup_job_history
+from netpacapp.services.scheduling import load_jobs_from_db, scheduler, start_scheduler_paused
 import time
 
 aps_logger = logging.getLogger('apscheduler')
@@ -17,10 +22,14 @@ aps_logger.setLevel(logging.WARNING)
 HISTORY_CLEANUP_INTERVAL = 24 * 3600
 
 if __name__ == "__main__":
-    scheduler.resume()
+    run_startup_migrations()
+    start_scheduler_paused()
+    # Register the schedules before resuming: this also rewrites schedules stored by older versions
+    # (which pointed to netpac.trigger_schedule_job), so this process never has to load the web interface
     load_jobs_from_db()
+    scheduler.resume()
     scheduler_logger.info("Standalone scheduler process resumed and active")
-    
+
     last_cleanup = 0.0
 
     try:

@@ -2,7 +2,6 @@ import json
 import math
 import re
 
-from werkzeug.datastructures import MultiDict
 
 
 FIELD_TYPES = ("text", "textarea", "number", "select", "multiselect", "boolean", "password")
@@ -103,10 +102,33 @@ def collect_survey_values(fields, form):
     return values, None
 
 
+class FormValues:
+    """The part of a submitted form the survey reads (get, getlist), for runs without a form."""
+
+    def __init__(self):
+        self.values = {}
+
+    def add(self, key, value):
+        """Adds a value; a key can have several (multiselect)."""
+
+        self.values.setdefault(key, []).append(value)
+
+    def get(self, key, default=None):
+        """Returns the first value of a key."""
+
+        values = self.values.get(key)
+        return values[0] if values else default
+
+    def getlist(self, key):
+        """Returns all values of a key."""
+
+        return list(self.values.get(key, []))
+
+
 def survey_defaults_form(fields):
     """Builds form values from the default values of survey fields (scheduled runs have nobody to fill them in)."""
 
-    form = MultiDict()
+    form = FormValues()
     for field in fields:
         key = f"field_{field['var_name']}"
         default = (field["default_value"] or "").strip()

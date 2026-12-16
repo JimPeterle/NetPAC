@@ -4,7 +4,7 @@
 
 | Folder | Content |
 |---|---|
-| `app/` | NetPAC itself: web interface (`netpac.py`), scheduler, executor, database migrations (`db_migrations.py`), templates, static files |
+| `app/` | NetPAC itself: web interface (`netpac.py`), entry points of scheduler and executor, the package `netpacapp/` (see below), small logic modules, database migrations (`db_migrations.py`), templates, static files |
 | `config/` | `secret_examples.env` (template), the RADIUS dictionary; locally also `secret.env`, `db_secrets.cnf`, `git_config.json` (not in Git) |
 | `maintenance/` | `setup.sh`, `update_netpac.sh`, `uninstall.sh`, `update_vendor.py` and the `netpac` command |
 | `database/migrations/` | Database changes as numbered SQL files, applied automatically on start |
@@ -13,6 +13,28 @@
 | `monitoring/` | Grafana dashboard and Prometheus alert rules for the metrics endpoint |
 | `tests/` | Automated tests (pytest) |
 | `.github/workflows/` | GitHub Actions: tests, CodeQL, Docker image |
+
+## Code layout
+
+`app/netpac.py` is the web interface: routes, login and forms. Everything the background services need
+lives in the package `app/netpacapp/`, which doesn't use Flask:
+
+| Module | Content |
+|---|---|
+| `netpacapp/core/config.py` | Paths, `APP_VERSION` and the values from `config/secret.env` |
+| `netpacapp/core/logs.py` | `netpac.log`, `scheduler.log`, `execution.log` |
+| `netpacapp/core/db.py` | Database connection, startup migrations, `app_settings` |
+| `netpacapp/core/crypto.py`, `audit.py`, `paths.py`, `environment.py` | Encryption, audit log, safe paths, environments of child processes |
+| `netpacapp/services/executor.py`, `job_runner.py`, `job_queue.py`, `job_secrets.py` | Job queue, running scripts and playbooks, secrets for jobs |
+| `netpacapp/services/scheduling.py`, `housekeeping.py`, `heartbeat.py` | Schedules, daily cleanup, service heartbeats |
+| `netpacapp/services/notifications.py`, `netbox.py`, `templates.py`, `monitoring.py`, `backup.py`, `git_sync.py` | Notifications, NetBox sync, job templates, metrics, backups, Git settings |
+
+`netpac_executor.py` and `netpac_scheduler.py` import only `netpacapp`, never `netpac.py`; the
+static test `tests/test_structure.py` checks this, and that no module in `netpacapp/` loads Flask.
+The small modules directly in `app/` (`roles.py`, `validation.py`, `survey.py`, …) hold logic without
+database and are used by both.
+
+The version is set in `app/netpacapp/core/config.py` (`APP_VERSION`).
 
 ## Tests
 
@@ -32,6 +54,10 @@ python3 -m pytest               # runs all files tests/test_*.py
 
 A new public route has to be added to `PUBLIC_ROUTES` in `tests/test_routes.py`, otherwise the test
 fails — on purpose, so no page is public by accident.
+
+`tests/test_structure.py` checks the code structure without a database: every `url_for()` in templates
+and code names an existing route, the scheduler and executor don't load the web interface, and
+modules import the submodules they use (`import urllib.parse`, not only `import urllib`).
 
 Three test files need a MariaDB and run only on GitHub Actions (locally they are skipped):
 

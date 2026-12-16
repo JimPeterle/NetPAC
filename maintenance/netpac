@@ -36,7 +36,7 @@ EOF
 }
 
 app_version() {
-    sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' "$APP_DIR/app/netpac.py"
+    sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' "$APP_DIR/app/netpacapp/core/config.py" "$APP_DIR/app/netpac.py" 2>/dev/null | head -n 1
 }
 
 fail() {

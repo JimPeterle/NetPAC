@@ -10,17 +10,14 @@ import pyrad.packet
 import pymysql
 import os
 import subprocess
-from dotenv import dotenv_values
 import markdown
 from markupsafe import Markup
 from flask_bcrypt import Bcrypt
-import logging
 from werkzeug.utils import secure_filename
 from werkzeug.exceptions import HTTPException
 from flask_limiter import Limiter
 from flask import abort
 from flask_wtf.csrf import CSRFProtect
-import tempfile
 import uuid
 from werkzeug.middleware.proxy_fix import ProxyFix
 import re
@@ -31,239 +28,71 @@ import csv
 import hashlib
 import hmac
 import traceback
-from cryptography.fernet import Fernet
 import base64
 import inspect
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 import pyotp
 import qrcode
 import io
 import shutil
-from apscheduler.schedulers.background import BackgroundScheduler
-from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
 from apscheduler.triggers.cron import CronTrigger
 import glob
 import pwd
-import signal
 import time
 from flask import jsonify
 import urllib
 import urllib.parse
 import urllib.request
 import urllib.error
-import smtplib
-import ssl
-from email.message import EmailMessage
-from db_migrations import run_migrations, MigrationError
-from queue_rules import jobs_conflict
 from secret_backends import (BACKEND_TYPES, VAULT_AUTH_METHODS, SECRET_SOURCES, SecretBackendError,
-                            parse_backend_form, clean_reference, make_client)
-from metrics import (METRICS_CACHE_SECONDS, METRICS_ENABLED_SETTING, METRICS_TOKEN_SETTING, JOB_TYPES, FINAL_STATUSES,
-                     new_metrics_token, metrics_token_valid, labels_key, render as render_metrics)
-from retention import HISTORY_RETENTION_SETTING, parse_retention_days, stored_retention_days
+                            parse_backend_form, clean_reference)
+from metrics import (METRICS_CACHE_SECONDS, METRICS_ENABLED_SETTING, METRICS_TOKEN_SETTING, new_metrics_token,
+                     metrics_token_valid, render as render_metrics)
+from retention import HISTORY_RETENTION_SETTING, parse_retention_days
 from validation import (MAX_SCRIPT_VARS, MAX_FORKS, validate_hostname, parse_var_count, validate_password, parse_extra_vars,
-                        parse_forks, forks_info, forks_args)
-from host_vars import (parse_host_vars, load_host_vars, host_vars_text, dump_vars, group_vars, merge_vars, show_value,
-                       build_inventory, dump_inventory)
+                        parse_forks, forks_info)
+from host_vars import (parse_host_vars, load_host_vars, host_vars_text, dump_vars, group_vars, merge_vars, show_value)
 from graph_builder import GraphError, build_playbook_dot
 from netbox_sync import (FILTER_KEYS, NetBoxError, clean_token, clean_url, parse_filter, parse_platform_map, format_platform_map,
-                         fetch_objects, to_host, plan_sync, netbox_vars, load_data)
-from redaction import REDACTED_VALUE, SENSITIVE_VAR_RE, history_variables, csv_safe, hide_sensitive
-from survey import parse_template_fields, collect_survey_values, survey_defaults_form, survey_env_value
-from job_output import JobOutput
+                         netbox_vars, load_data)
+from redaction import history_variables, csv_safe, hide_sensitive
+from survey import parse_template_fields
 from roles import ROLE_LEVELS, ROLE_LABELS, PROTECTED_ADMIN, ROLE_DENIED_MESSAGES, effective_role, role_at_least
 from api_rules import (TOKEN_DAYS, new_token, hash_token, bearer_token, token_expiry, may_use_api, may_create_token,
                        validate_token_name, vars_to_dict, clean_host, clean_group)
+from netpacapp.core.audit import AUDIT_RETENTION_DAYS, write_audit
+from netpacapp.core.config import (APP_VERSION, BACKUP_DIR, BASE_DIR, CONFIG_DIR, DATA_DIR, DB_CNF_FILE,
+                                   DEFAULT_PASSWORD, GIT_DIR, IN_DOCKER, PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS,
+                                   SCRIPTS_DIR, SSL_CERT_DIR, VENV_DIR, db_database, flask_key)
+from netpacapp.core.crypto import encryption
+from netpacapp.core.db import get_app_setting, get_db, run_startup_migrations, set_app_setting
+from netpacapp.core.environment import tool_env
+from netpacapp.core.logs import exec_logger, logger, sanitize_log, scheduler_logger
+from netpacapp.core.paths import is_in_git_metadata, is_safe_path, resolve_repo_path
+from netpacapp.services.backup import ensure_backup_dir, open_private, run_backup_background
+from netpacapp.services.executor import MAX_PARALLEL_JOBS
+from netpacapp.services.git_sync import GIT_CONFIG_FILE, build_git_env, load_git_config
+from netpacapp.services.heartbeat import HEARTBEAT_MAX_AGE, heartbeat_age
+from netpacapp.services.housekeeping import get_history_retention_days
+from netpacapp.services.job_queue import decode_payload, enqueue_job
+from netpacapp.services.job_runner import JOB_CANCELLED_NOTE, JOB_TIMEOUT_SECONDS
+from netpacapp.services.job_secrets import (SECRET_TYPES, backend_client, load_private_key, load_secret_backends,
+                                            normalize_private_key, secret_backend_map)
+from netpacapp.services.monitoring import collect_metrics, get_ssl_info
+from netpacapp.services.netbox import NETBOX_SYNC_LOCK, NetBoxSaveError, load_netbox_settings, sync_netbox
+from netpacapp.services.notifications import (NOTIFY_CHANNELS, NOTIFY_EMAIL_RE, NOTIFY_JOB_TYPES,
+                                              NOTIFY_MATRIX_ROOM_RE, NOTIFY_SMTP_SECURITY, NOTIFY_STATUSES,
+                                              load_notification_settings, notify_job_finished, send_notification)
+from netpacapp.services.scheduling import (SCHEDULE_JOB_COLUMNS, parse_schedule, pause_user_schedules,
+                                           register_schedule_job, schedule_owner_allowed, scheduler,
+                                           start_scheduler_paused)
+from netpacapp.services.templates import build_template_job, load_template_fields, save_template_fields
 
 
 # --------------------
 #   Configuration variables
 # --------------------
 dir_path = os.path.dirname(os.path.realpath(__file__))
-BASE_DIR = os.path.dirname(dir_path)
-CONFIG_DIR = os.path.join(BASE_DIR, "config")
-STATE_DIR = os.environ.get("NETPAC_STATE_DIR") or CONFIG_DIR
-
-
-def config_path(name, folder=CONFIG_DIR):
-    """Returns the path of a local config file; falls back to its old place in the main folder (before 7.0.0)."""
-
-    path = os.path.join(folder, name)
-    legacy = os.path.join(BASE_DIR, name)
-    return legacy if not os.path.exists(path) and os.path.exists(legacy) else path
-
-
-APP_VERSION = "9.6.1"
-DEFAULT_PASSWORD = "admin"
-db_database = "netpac_db"
-SSL_CERT_DIR = "/etc/netpac/certs"
-IN_DOCKER = os.environ.get("NETPAC_DOCKER") == "1"
-BACKUP_DIR = os.path.join(os.path.dirname(BASE_DIR), "netpac_backups")
-SECRET_FILE = config_path("secret.env")
-DB_CNF_FILE = config_path("db_secrets.cnf")
-VENV_DIR = os.path.join(BASE_DIR, "venv")
-
-
-# --------------------
-#   Initialize Logger 
-# --------------------
-class OneLineFormatter(logging.Formatter):
-    """Writes every log record on one line: line breaks inside are escaped, so nobody can forge extra log lines."""
-
-    def format(self, record):
-        """Formats the record and escapes CR and LF."""
-
-        return super().format(record).replace("\r", "\\r").replace("\n", "\\n")
-
-
-logger = logging.getLogger()
-file_handler = logging.FileHandler("/var/log/netpac/netpac.log", mode="a", encoding="utf-8")
-logger.addHandler(file_handler)
-logger.setLevel("INFO")
-formatter = OneLineFormatter("{asctime} - {levelname} - {message}", style="{", datefmt="%Y-%m-%d %H:%M")
-file_handler.setFormatter(formatter)
-
-# --------------------
-#   Initialize schedule logger 
-# --------------------
-scheduler_logger = logging.getLogger('netpac_scheduler')
-scheduler_logger.propagate = False
-scheduler_handler = logging.FileHandler('/var/log/netpac/scheduler.log')
-scheduler_handler.setFormatter(OneLineFormatter('%(asctime)s - %(levelname)s - %(message)s', datefmt='%Y-%m-%d %H:%M'))
-scheduler_logger.addHandler(scheduler_handler)
-scheduler_logger.setLevel(logging.INFO)
-
-# --------------------
-#   Initialize execution logger 
-# --------------------
-exec_logger = logging.getLogger('netpac_execution')
-exec_logger.propagate = False
-exec_handler = logging.FileHandler('/var/log/netpac/execution.log')
-exec_handler.setFormatter(OneLineFormatter('%(asctime)s - %(levelname)s - %(message)s', datefmt='%Y-%m-%d %H:%M'))
-exec_logger.addHandler(exec_handler)
-exec_logger.setLevel(logging.INFO)
-
-
-# ---------------------------------------
-#   Log level adjustment 
-# ---------------------------------------
-logging.getLogger('werkzeug').propagate = False
-
-logging.getLogger('apscheduler').setLevel(logging.WARNING)
-
-def sanitize_log(value) -> str:
-    """Removes line breaks from a value so it can't forge extra log lines."""
-
-    return str(value).replace('\n', ' ').replace('\r', ' ').strip()
-
-
-# -------------------------------------------------
-#   Filter for removce traceback logs from logfile
-# -------------------------------------------------
-class TracebackInfoFilter(logging.Filter):
-    """Logging filter that keeps tracebacks out of the log file."""
-
-    def __init__(self, clear=True):
-        """Sets whether tracebacks are hidden (True) or restored (False)."""
-
-        self.clear = clear
-    def filter(self, record):
-        """Hides or restores the traceback of a log record."""
-
-        if self.clear:
-            record._exc_info_hidden, record.exc_info = record.exc_info, None
-            record.exc_text = None
-        elif hasattr(record, "_exc_info_hidden"):
-            record.exc_info = record._exc_info_hidden
-            del record._exc_info_hidden
-        return True
-
-file_handler.addFilter(TracebackInfoFilter())
-
-
-# -----------------------------------------
-#   Load .env file and map them to variable
-# -----------------------------------------
-secret_config = dotenv_values(SECRET_FILE)
-
-
-# -----------------------------------------
-#   Encryption Key Management (Used to encrypt passwords in the database)
-# -----------------------------------------
-def ensure_encryption_key():
-    """Returns the ENCRYPTION_KEY from secret.env if it is a valid Fernet key, else None."""
-
-    existing_key = secret_config.get("ENCRYPTION_KEY")
-    if not existing_key:
-        logger.error("ENCRYPTION_KEY not found in secret.env")
-        logger.error("The Secrets feature will be disabled.")
-        logger.error("To use Secrets, generate a key and add to secret.env.")
-        return None
-    
-    try:
-        Fernet(existing_key.encode())
-        return existing_key
-    except Exception as e:
-        logger.error(f"ENCRYPTION_KEY has an invalid format: {e}")
-        logger.error("The Secrets feature will be disabled.")
-        logger.error("To use Secrets, generate a key and add to secret.env.")
-        return None
-
-encryption_key = ensure_encryption_key()
-
-
-# --------------------
-#   Secret Encryption
-# --------------------
-class SecretEncryption:
-    """Encrypts and decrypts stored secrets with the Fernet key."""
-
-    def __init__(self, key):
-        """Initialises the cipher; encryption is disabled if the key is missing or invalid."""
-
-        if key is None:
-            self.cipher = None
-            logger.warning("Encryption NOT initialized - Secrets feature disabled")
-            return
-            
-        try:
-            self.cipher = Fernet(key.encode())
-        except Exception as e:
-            self.cipher = None
-            logger.error(f"Error initializing encryption: {e}")
-    
-    def is_available(self):
-        """Returns True if encryption can be used."""
-
-        return self.cipher is not None
-    
-    def encrypt(self, password: str) -> str:
-        """Encrypts a plain text value."""
-
-        if not self.is_available():
-            raise ValueError("Encryption not available - ENCRYPTION_KEY is missing or invalid")
-        try:
-            return self.cipher.encrypt(password.encode()).decode()
-        except Exception as e:
-            logger.error(f"Encryption error: {e}")
-            raise
-    
-    def decrypt(self, encrypted_password: str) -> str:
-        """Decrypts a value encrypted with encrypt()."""
-
-        if not self.is_available():
-            raise ValueError("Decryption not available - ENCRYPTION_KEY is missing or invalid")
-        try:
-            return self.cipher.decrypt(encrypted_password.encode()).decode()
-        except Exception as e:
-            logger.error(f"Decryption error: {e}")
-            raise
-
-
-# --------------------
-#   secret.env parameter
-# --------------------
-encryption = SecretEncryption(encryption_key)
 
 
 # --------------------
@@ -324,25 +153,6 @@ def consume_totp_code(cur, username, secret, code):
         WHERE name = %s AND (totp_last_counter IS NULL OR totp_last_counter < %s)
     """, (counter, username, counter))
     return cur.rowcount == 1
-
-
-REQUIRED_SETTINGS = ("FLASK_KEY", "DB_USER", "DB_PW", "DB_IP", "DB_PORT")
-
-missing_settings = [key for key in REQUIRED_SETTINGS if not secret_config.get(key)]
-if missing_settings:
-    logger.critical(f"secret.env is missing required values: {', '.join(missing_settings)} — NetPAC can't start")
-    raise SystemExit(f"NetPAC: secret.env is missing required values: {', '.join(missing_settings)}")
-
-try:
-    db_port = int(secret_config["DB_PORT"])
-except ValueError:
-    logger.critical("DB_PORT in secret.env is not a number — NetPAC can't start")
-    raise SystemExit("NetPAC: DB_PORT in secret.env must be a number")
-
-flask_key = secret_config["FLASK_KEY"]
-db_user = secret_config["DB_USER"]
-db_pw = secret_config["DB_PW"]
-db_ip = secret_config["DB_IP"]
 
 
 # --------------------
@@ -550,571 +360,34 @@ def get_radius_secret():
 
 
 # --------------------
-#   Notifications
-# --------------------
-NOTIFY_STATUSES = ('completed', 'failed', 'timeout', 'cancelled')
-NOTIFY_STATUS_ICONS = {'completed': '✅', 'failed': '❌', 'timeout': '⏱️', 'cancelled': '⛔'}
-NOTIFY_CHANNELS = ('email', 'matrix')
-NOTIFY_JOB_TYPES = ('all', 'python', 'ansible')
-NOTIFY_SMTP_SECURITY = ('starttls', 'ssl', 'none')
-NOTIFY_SEND_TIMEOUT = 10
-NOTIFY_EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+\Z')
-NOTIFY_MATRIX_ROOM_RE = re.compile(r'^![^:\s]+(:\S+)?$')
-
-
-def load_notification_settings(with_secrets=False):
-    """Loads SMTP/Matrix settings, optionally with decrypted password and token."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute("""
-            SELECT smtp_host, smtp_port, smtp_security, smtp_user, smtp_encrypted_password, smtp_from,
-                   matrix_homeserver, matrix_encrypted_token, base_url
-            FROM notification_settings WHERE id = 1
-        """)
-        row = cur.fetchone()
-    except Exception as e:
-        logger.error(f"Could not load notification settings: {e}")
-        row = None
-    finally:
-        cur.close()
-        conn.close()
-
-    if not row:
-        row = (None,) * 9
-
-    smtp_host, smtp_port, smtp_security, smtp_user, smtp_pw_enc, smtp_from, matrix_hs, matrix_token_enc, base_url = row
-    cfg = {
-        'smtp_host': smtp_host or '',
-        'smtp_port': smtp_port or 587,
-        'smtp_security': smtp_security or 'starttls',
-        'smtp_user': smtp_user or '',
-        'smtp_password_set': bool(smtp_pw_enc),
-        'smtp_from': smtp_from or '',
-        'matrix_homeserver': matrix_hs or '',
-        'matrix_token_set': bool(matrix_token_enc),
-        'base_url': base_url or '',
-    }
-
-    if with_secrets:
-        for key, enc in (('smtp_password', smtp_pw_enc), ('matrix_token', matrix_token_enc)):
-            cfg[key] = None
-            if enc:
-                try:
-                    cfg[key] = encryption.decrypt(enc)
-                except Exception as e:
-                    logger.error(f"Failed to decrypt notification {key}: {e}")
-    return cfg
-
-
-def send_notification_mail(cfg, to_addr, subject, body):
-    """Sends a notification e-mail via SMTP."""
-
-    if not cfg['smtp_host'] or not cfg['smtp_from']:
-        raise ValueError("SMTP host and sender address are not configured")
-
-    msg = EmailMessage()
-    msg['Subject'] = subject
-    msg['From'] = cfg['smtp_from']
-    msg['To'] = to_addr
-    msg.set_content(body)
-
-    context = ssl.create_default_context()
-    if cfg['smtp_security'] == 'ssl':
-        server = smtplib.SMTP_SSL(cfg['smtp_host'], cfg['smtp_port'], timeout=NOTIFY_SEND_TIMEOUT, context=context)
-    else:
-        server = smtplib.SMTP(cfg['smtp_host'], cfg['smtp_port'], timeout=NOTIFY_SEND_TIMEOUT)
-
-    with server:
-        if cfg['smtp_security'] == 'starttls':
-            server.starttls(context=context)
-        if cfg['smtp_user']:
-            if not cfg.get('smtp_password'):
-                raise ValueError("SMTP user is set but no password is saved")
-            server.login(cfg['smtp_user'], cfg['smtp_password'])
-        server.send_message(msg)
-
-
-def send_notification_matrix(cfg, room_id, body, html_body, txn_id):
-    """Sends a notification message to a Matrix room."""
-
-    if not cfg['matrix_homeserver'] or not cfg.get('matrix_token'):
-        raise ValueError("Matrix homeserver and access token are not configured")
-
-    url = (f"{cfg['matrix_homeserver'].rstrip('/')}/_matrix/client/v3/rooms/"
-           f"{urllib.parse.quote(room_id, safe='')}/send/m.room.message/{urllib.parse.quote(txn_id, safe='')}")
-    payload = {
-        "msgtype": "m.text",
-        "body": body,
-        "format": "org.matrix.custom.html",
-        "formatted_body": html_body,
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode(),
-        method="PUT",
-        headers={"Authorization": f"Bearer {cfg['matrix_token']}", "Content-Type": "application/json"}
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=NOTIFY_SEND_TIMEOUT) as resp:  # nosec B310 # URL checked for http(s) in settings
-            resp.read()
-    except urllib.error.HTTPError as e:
-        try:
-            details = json.loads(e.read().decode(errors="replace"))
-            reason = f"{details.get('errcode', 'unknown')}: {details.get('error', '')}".strip(": ")
-        except Exception:
-            reason = e.reason
-        raise RuntimeError(f"Matrix server returned HTTP {e.code} ({reason})") from None
-
-
-def send_notification(cfg, channel, target, subject, body, html_body, txn_id):
-    """Sends a notification via the given channel (email or matrix)."""
-
-    if channel == 'email':
-        send_notification_mail(cfg, target, subject, body)
-    elif channel == 'matrix':
-        send_notification_matrix(cfg, target, body, html_body, txn_id)
-    else:
-        raise ValueError(f"Unknown notification channel: {channel}")
-
-
-def format_duration(seconds):
-    """Formats seconds as a short duration like '1m 23s'."""
-
-    if seconds is None:
-        return "-"
-    minutes, sec = divmod(int(seconds), 60)
-    hours, minutes = divmod(minutes, 60)
-    if hours:
-        return f"{hours}h {minutes}m {sec}s"
-    if minutes:
-        return f"{minutes}m {sec}s"
-    return f"{sec}s"
-
-
-def build_job_notification(cfg, job_id, job):
-    """Builds subject, plain text and HTML of a job notification."""
-
-    status = job['status']
-    dry_run = " (dry run)" if job['ansible_dry_run'] else ""
-    is_ansible = job['job_type'] == 'ansible'
-    mode = "Ansible" if is_ansible else "Python"
-    subject = f"[NetPAC] {NOTIFY_STATUS_ICONS.get(status, '')} {status} – {job['script_name']}{dry_run} (#{job_id})"
-
-    fields = [
-        ("Playbook" if is_ansible else "Script", f"{job['script_name']}{dry_run}"),
-        ("Target", job['target'] or "-"),
-        ("Started by", job['user_id']),
-        ("Started", str(job['started_at'] or "-")),
-        ("Finished", str(job['finished_at'] or "-")),
-        ("Duration", format_duration(job['duration'])),
-    ]
-    link = f"{cfg['base_url'].rstrip('/')}/history/{job_id}" if cfg['base_url'] else None
-
-    lines = [f"NetPAC {mode} job #{job_id} {status}", ""]
-    lines += [f"{label + ':':<12} {value}" for label, value in fields]
-    if link:
-        lines += ["", f"Details: {link}"]
-    body = "\n".join(lines)
-
-    html = [f"<b>{NOTIFY_STATUS_ICONS.get(status, '')} NetPAC {mode} job #{job_id} {Markup.escape(status)}</b><br>"]
-    html += [f"<b>{label}:</b> {Markup.escape(value)}<br>" for label, value in fields]
-    if link:
-        html.append(f'<a href="{Markup.escape(link)}">Open job details</a>')
-    return subject, body, "".join(html)
-
-
-def _notify_job_finished_worker(job_id):
-    """Sends the notifications for a finished job (once per job)."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute("""
-            UPDATE history_jobs SET notified_at = NOW()
-            WHERE job_id = %s AND notified_at IS NULL AND status IN %s
-        """, (job_id, NOTIFY_STATUSES))
-        conn.commit()
-        if cur.rowcount != 1:
-            return
-
-        cur.execute("""
-            SELECT script_name, user_id, target, status, started_at, finished_at, duration, job_type, ansible_dry_run
-            FROM history_jobs WHERE job_id = %s
-        """, (job_id,))
-        row = cur.fetchone()
-        if not row:
-            return
-        job = dict(zip(['script_name', 'user_id', 'target', 'status', 'started_at', 'finished_at',
-                        'duration', 'job_type', 'ansible_dry_run'], row))
-
-        if job['status'] not in NOTIFY_STATUSES:
-            return
-        status_column = f"on_{job['status']}"
-        cur.execute(f"""
-            SELECT rule_id, name, channel, target FROM notification_rules
-            WHERE is_active = 1 AND {status_column} = 1
-            AND (job_type IS NULL OR job_type IN ('all', %s))
-        """, (job['job_type'],))
-        rules = cur.fetchall()
-    except Exception as e:
-        exec_logger.error(f"Notification lookup for job {job_id} failed: {e}")
-        return
-    finally:
-        cur.close()
-        conn.close()
-
-    if not rules:
-        return
-
-    cfg = load_notification_settings(with_secrets=True)
-    subject, body, html_body = build_job_notification(cfg, job_id, job)
-
-    for rule_id, rule_name, channel, target in rules:
-        try:
-            send_notification(cfg, channel, target, subject, body, html_body, f"netpac-{job_id}-{rule_id}")
-            exec_logger.info(f"Notification for job {job_id} ({job['status']}) sent via rule '{sanitize_log(rule_name)}' ({channel})")
-        except Exception as e:
-            exec_logger.error(f"Notification for job {job_id} via rule '{sanitize_log(rule_name)}' ({channel}) failed: {sanitize_log(repr(e))}")
-
-
-def notify_job_finished(job_id):
-    """Starts sending the notifications for a finished job in the background."""
-
-    thread = threading.Thread(target=_notify_job_finished_worker, args=(job_id,), daemon=True)
-    thread.start()
-
-
-# --------------------
-#   SQL Config
-# --------------------
-def get_db():
-    """Opens a new database connection."""
-
-    return pymysql.connect(
-        user=db_user,
-        password=db_pw,
-        host=db_ip,
-        database=db_database,
-        port=db_port,
-        autocommit=True
-)
-
-
-# --------------------
 #   Database migrations
 # --------------------
-try:
-    run_migrations(get_db, logger, DB_CNF_FILE, BACKUP_DIR, db_database)
-except MigrationError as e:
-    logger.critical(f"Database migration failed — NetPAC can't start: {e}")
-    raise SystemExit(f"NetPAC: database migration failed: {e}")
+run_startup_migrations()
+start_scheduler_paused()
 
 
 # --------------------
 #   Audit log
 # --------------------
-AUDIT_RETENTION_DAYS = 365
 
 
 def audit(action, target=None, details=None, user=None):
-    """Writes an entry to the audit log; never raises, so it can't break the action itself."""
+    """Writes an entry to the audit log with user and IP of the request; never raises."""
 
+    ip = None
     try:
-        ip = None
         if has_request_context():
             ip = get_real_ip()
             if user is None and current_user and current_user.is_authenticated:
                 user = current_user.id
-        conn = get_db()
-        cur = conn.cursor()
-        try:
-            cur.execute(
-                "INSERT INTO audit_log (username, ip, action, target, details) VALUES (%s, %s, %s, %s, %s)",
-                (str(user or "-")[:100], ip, action, str(target)[:255] if target else None,
-                 str(details) if details else None)
-            )
-        finally:
-            cur.close()
-            conn.close()
     except Exception as e:
-        logger.error(f"Audit log entry '{action}' failed: {e}")
-
-
-def add_archived_counts(cur, counts):
-    """Adds {(metric, labels key): value} to the archived counts, so metric counters survive the cleanup."""
-
-    rows = [(metric, labels, value) for (metric, labels), value in counts.items() if value]
-    if rows:
-        cur.executemany("INSERT INTO metric_counters (metric, labels, value) VALUES (%s, %s, %s) "
-                        "ON DUPLICATE KEY UPDATE value = value + VALUES(value)", rows)
-
-
-def cleanup_audit_log():
-    """Deletes audit log entries older than AUDIT_RETENTION_DAYS."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'login.failed' "
-                    "AND created_at < DATE_SUB(NOW(), INTERVAL %s DAY)", (AUDIT_RETENTION_DAYS,))
-        add_archived_counts(cur, {("login_failures", labels_key({})): cur.fetchone()[0]})
-        cur.execute("DELETE FROM audit_log WHERE created_at < DATE_SUB(NOW(), INTERVAL %s DAY)", (AUDIT_RETENTION_DAYS,))
-        conn.commit()
-        if cur.rowcount:
-            scheduler_logger.info(f"Audit log cleanup: {cur.rowcount} entries older than {AUDIT_RETENTION_DAYS} days deleted")
-    except Exception as e:
-        conn.rollback()
-        scheduler_logger.error(f"Audit log cleanup failed: {e}")
-    finally:
-        cur.close()
-        conn.close()
-
-
-# --------------------
-#   Schedule Config
-# --------------------
-jobstore_url = (f"mysql+pymysql://{urllib.parse.quote_plus(db_user or '')}:{urllib.parse.quote_plus(db_pw or '')}"
-                f"@{db_ip}:{db_port}/{db_database}")
-jobstores = {'default': SQLAlchemyJobStore(url=jobstore_url)}
-
-scheduler = BackgroundScheduler(jobstores=jobstores)
-scheduler.start(paused=True)
-scheduler_logger.info("Scheduler initialized in paused mode (web worker) — job execution handled by netpac-scheduler.service")
-
-def parse_schedule(expression):
-    """Splits a cron expression into the fields APScheduler expects."""
-
-    parts = expression.split()
-    return {
-        'minute': parts[0],
-        'hour': parts[1],
-        'day': parts[2],
-        'month': parts[3],
-        'day_of_week': parts[4]
-    }
-
-def schedule_owner_allowed(cur, username):
-    """True if the owner of a schedule still exists and has at least the operator role."""
-
-    if username == PROTECTED_ADMIN:
-        return True
-    cur.execute("SELECT role FROM user WHERE name = %s", (username,))
-    row = cur.fetchone()
-    return bool(row) and role_at_least(row[0], "operator")
-
-
-def pause_user_schedules(cur, username):
-    """Deactivates all schedules of a user (deleted or downgraded to viewer); returns their ids."""
-
-    cur.execute("SELECT job_id FROM schedule_jobs WHERE user_id = %s AND is_active = TRUE", (username,))
-    ids = [row[0] for row in cur.fetchall()]
-    for schedule_id in ids:
-        cur.execute("UPDATE schedule_jobs SET is_active = FALSE WHERE job_id = %s", (schedule_id,))
-        try:
-            scheduler.remove_job(str(schedule_id))
-        except Exception:
-            # the schedule is not registered (any more), nothing to remove
-            pass
-    return ids
-
-
-def trigger_schedule_job(job_id, script_name, user_id, target, variables, secrets_json, use_venv=False, job_type='python'):
-    """Queues a scheduled script or playbook (called by the scheduler); the executor runs it."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    vars_dict = json.loads(variables) if variables else {}
-    
-    try:
-        cur.execute("SELECT GET_LOCK(%s, 0)", (f"job_{script_name}",))
-        lock = cur.fetchone()[0]
-        
-        if lock != 1:
-            return
-
-        cur.execute("SELECT is_active, user_id, template_id FROM schedule_jobs WHERE job_id = %s", (job_id,))
-        active_row = cur.fetchone()
-        if not active_row or not active_row[0]:
-            scheduler_logger.info(f"Job {job_id} ({script_name}) is inactive in DB — removing from scheduler and skipping")
-            try:
-                scheduler.remove_job(str(job_id))
-            except Exception:
-                # the schedule is not registered (any more), nothing to remove
-                pass
-            return
-
-        user_id = active_row[1]
-        if not schedule_owner_allowed(cur, user_id):
-            cur.execute("UPDATE schedule_jobs SET is_active = FALSE WHERE job_id = %s", (job_id,))
-            conn.commit()
-            try:
-                scheduler.remove_job(str(job_id))
-            except Exception:
-                # the schedule is not registered (any more), nothing to remove
-                pass
-            scheduler_logger.warning(f"Schedule #{job_id} ({script_name}) paused: owner '{user_id}' no longer exists or is not an operator")
-            audit("schedule.paused", f"#{job_id}", f"owner {user_id} no longer exists or is not an operator", user="scheduler")
-            return
-
-        template = None
-        if active_row[2]:
-            template, error = build_template_job(cur, active_row[2])
-            if error:
-                scheduler_logger.warning(f"Schedule #{job_id} skipped: {error}")
-                audit("schedule.skipped", f"#{job_id}", error, user="scheduler")
-                return
-            script_name, target, secrets_json = template["script_name"], template["target"], template["secrets_json"]
-            job_type = template["job_type"]
-
-        cur.execute("""
-            SELECT COUNT(*) FROM history_jobs
-            WHERE script_name = %s AND COALESCE(target, '') = %s AND job_type = %s AND status = 'planned'
-        """, (script_name, target or "", job_type))
-        if cur.fetchone()[0] > 0:
-            exec_logger.info(f"Schedule #{job_id} ({sanitize_log(script_name)}) is still queued from its last run, skipping")
-            return
-
-        history_vars = variables
-        if template:
-            payload = template["payload"]
-            history_vars = template["variables"]
-        elif job_type == 'ansible':
-            extra_vars = vars_dict.get('extra_vars') or {}
-            payload = {"extra_vars": json.dumps(extra_vars) if extra_vars else "", **forks_info(vars_dict.get('forks'))}
-            history_vars = history_variables(extra_vars, **{k: v for k, v in vars_dict.items() if k != 'extra_vars'})
-        else:
-            payload = {"variables": variables, "use_venv": bool(use_venv)}
-        queued_id = enqueue_job(script_name, user_id, target, history_vars, secrets_json, job_type, payload)
-        exec_logger.info(f"Schedule #{job_id} ({sanitize_log(script_name)}) queued as job #{queued_id}")
-    finally:
-        cur.execute("SELECT RELEASE_LOCK(%s)", (f"job_{script_name}",))
-        cur.close()
-        conn.close()
-
-
-SCHEDULE_JOB_COLUMNS = "job_id, script_name, user_id, target, variables, credential, use_venv, job_type, schedule_expression"
-
-def register_schedule_job(job_id, script_name, user_id, target, variables, secrets_json, use_venv, job_type, schedule_expression):
-    """Adds or replaces a schedule in APScheduler."""
-
-    scheduler.add_job(
-        trigger_schedule_job,
-        trigger='cron',
-        id=str(job_id),
-        max_instances=1,
-        replace_existing=True,
-        kwargs={
-            'job_id': job_id,
-            'script_name': script_name,
-            'user_id': user_id,
-            'target': target,
-            'variables': variables,
-            'secrets_json': secrets_json,
-            'use_venv': bool(use_venv),
-            'job_type': job_type or 'python'
-        },
-        **parse_schedule(schedule_expression)
-    )
-
-
-def load_jobs_from_db():
-    """Registers all active schedules from the database (scheduler start)."""
-
-    scheduler_logger.info("Loading jobs from DB...")
-    try:
-        conn = get_db()
-        cur = conn.cursor()
-        cur.execute(f"SELECT {SCHEDULE_JOB_COLUMNS} FROM schedule_jobs WHERE is_active = TRUE")
-        jobs = cur.fetchall()
-        scheduler_logger.info(f"Found {len(jobs)} active jobs")
-        cur.close()
-        conn.close()
-
-        for job in jobs:
-            try:
-                register_schedule_job(*job)
-                scheduler_logger.info(f"Job-ID {job[0]} loaded: {job[1]} with schedule plan {job[8]}")
-            except Exception as e:
-                scheduler_logger.error(f"Error loading job {job[0]}: {e}")
-
-    except Exception as e:
-        scheduler_logger.error(f"Error in load_jobs_from_db: {e}")
-
-
-# --------------------
-#   Environment for child processes
-# --------------------
-TOOL_PATH_PREFIX = '/usr/bin:/usr/local/bin:'
-
-JOB_ENV_WHITELIST = (
-    'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TMPDIR',
-    'http_proxy', 'https_proxy', 'no_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY',
-    'REQUESTS_CA_BUNDLE', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
-    'ANSIBLE_CONFIG', 'ANSIBLE_COLLECTIONS_PATH', 'ANSIBLE_COLLECTIONS_PATHS',
-)
-
-def tool_env(**extra):
-    """Environment for NetPAC's own tools (pip, git, ansible-galaxy, mysqldump)."""
-
-    env = os.environ.copy()
-    env['PATH'] = TOOL_PATH_PREFIX + env.get('PATH', '')
-    env.update(extra)
-    return env
-
-
-def job_env(**extra):
-    """Minimal environment for user scripts and playbooks (whitelist only)."""
-
-    env = {key: value for key, value in os.environ.items() if key in JOB_ENV_WHITELIST}
-    env['PATH'] = TOOL_PATH_PREFIX + env.get('PATH', '')
-    env['NETPAC_DATA_DIR'] = DATA_DIR
-    env.update(extra)
-    return env
+        logger.error(f"Audit log entry '{action}': request details unavailable: {e}")
+    write_audit(action, target, details, user, ip)
 
 
 # --------------------
 #   Validate path
 # --------------------
-SCRIPTS_DIR = "/var/lib/netpac/scripts"
-PLAYBOOKS_DIR = "/var/lib/netpac/playbooks"
-GIT_DIR = "/var/lib/netpac/git"
-DATA_DIR = "/var/lib/netpac/data"
-PLAYBOOK_EXTENSIONS = ('.yml', '.yaml')
-
-def is_safe_path(target: str, base_dir: str) -> bool:
-    """Returns True if a path stays inside base_dir (symlinks resolved)."""
-
-    base_dir = os.path.realpath(base_dir)
-    target = os.path.realpath(target)
-    return target == base_dir or target.startswith(base_dir + os.sep)
-
-
-def resolve_repo_path(subpath, local_dir):
-    """Maps a UI path (local or git/...) to (base_dir, real path); real path is None if unsafe."""
-
-    if subpath == "git" or subpath.startswith("git/"):
-        base_dir = os.path.realpath(GIT_DIR)
-        rel_path = subpath[len("git"):].lstrip("/")
-    else:
-        base_dir = os.path.realpath(local_dir)
-        rel_path = subpath
-
-    target = os.path.realpath(os.path.join(base_dir, rel_path))
-    if target == base_dir:
-        return base_dir, base_dir
-    if not target.startswith(base_dir + os.sep):
-        return base_dir, None
-    if is_in_git_metadata(target, base_dir):
-        return base_dir, None
-    return base_dir, target
-
-
-def is_in_git_metadata(path, base_dir):
-    """Returns True if a path lies inside a .git folder."""
-
-    return ".git" in os.path.relpath(path, base_dir).split(os.sep)
 
 
 def is_listable(path, base_dir):
@@ -1208,399 +481,8 @@ def load_secret_choices():
 
 
 # --------------------
-#   Job output limit and timeout
-# --------------------
-JOB_TIMEOUT_SECONDS = 4 * 3600
-JOB_OUTPUT_READ_CHUNK = 64 * 1024
-JOB_KILL_GRACE_SECONDS = 10
-
-
-def stop_process_group(process):
-    """Stops a job's process group: SIGTERM first, SIGKILL for whatever is left after a grace period."""
-
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    try:
-        process.wait(timeout=JOB_KILL_GRACE_SECONDS)
-    except subprocess.TimeoutExpired:
-        # still running after the grace period, it is killed below
-        pass
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        # the process has already ended
-        pass
-
-
-def stream_job_output(process, job_id, append_live_output):
-    """Reads a job's output with size limit and timeout; returns (output, timed_out)."""
-
-    output = JobOutput()
-    expired = threading.Event()
-    with EXECUTOR_JOBS_LOCK:
-        EXECUTOR_JOBS[job_id] = process
-
-    def on_timeout():
-        """Stops the job when JOB_TIMEOUT_SECONDS is exceeded."""
-
-        expired.set()
-        exec_logger.warning(f"Job {job_id} (PID {process.pid}) exceeded {JOB_TIMEOUT_SECONDS // 3600} h and is stopped")
-        stop_process_group(process)
-
-    timer = threading.Timer(JOB_TIMEOUT_SECONDS, on_timeout)
-    timer.daemon = True
-    timer.start()
-    try:
-        last_update = time.time()
-        for chunk in iter(lambda: process.stdout.readline(JOB_OUTPUT_READ_CHUNK), ""):
-            output.add(chunk)
-            if time.time() - last_update >= 1:
-                live = output.take_live()
-                if live:
-                    append_live_output(live)
-                last_update = time.time()
-        process.wait()
-    finally:
-        timer.cancel()
-
-    text = output.text()
-    if expired.is_set():
-        text += f"\n[NetPAC] Job was stopped after {JOB_TIMEOUT_SECONDS // 3600} hours (timeout).\n"
-    return text, expired.is_set()
-
-
-JOB_OUTPUT_FALLBACK_BYTES = 1024 * 1024
-
-
-def save_job_result(job_id, status, output, duration):
-    """Stores the final status and output of a job; stores only the end of the output if the full text is rejected."""
-
-    attempts = (
-        output,
-        "[NetPAC] The output could not be stored completely, only the end is shown.\n\n" + output[-JOB_OUTPUT_FALLBACK_BYTES:],
-        "[NetPAC] The output could not be stored.\n",
-    )
-    for text in attempts:
-        try:
-            conn = get_db()
-        except Exception as e:
-            exec_logger.error(f"Failed to store the result of job {job_id}: {e}")
-            return
-        cur = conn.cursor()
-        try:
-            cur.execute("""
-                UPDATE history_jobs
-                SET status = IF(status = 'cancelled', 'cancelled', %s),
-                    output = CONCAT(%s, IF(status = 'cancelled', %s, '')),
-                    finished_at = NOW(), duration = %s
-                WHERE job_id = %s
-            """, (status, text, JOB_CANCELLED_NOTE, duration, job_id))
-            conn.commit()
-            return
-        except Exception as e:
-            exec_logger.error(f"Failed to store the result of job {job_id} ({len(text)} characters): {e}")
-        finally:
-            try:
-                cur.close()
-                conn.close()
-            except Exception:
-                # the connection is already broken, nothing left to close
-                pass
-
-
-# --------------------
-#   Stale job cleanup
-# --------------------
-JOB_CANCELLED_NOTE = "\n[NetPAC] Job was cancelled.\n"
-JOB_INTERRUPTED_NOTE = "\n[NetPAC] Job was interrupted (process no longer running, e.g. after a NetPAC restart).\n"
-EXECUTOR_JOBS = {}
-EXECUTOR_JOBS_LOCK = threading.Lock()
-EXECUTOR_STOPPING = set()
-
-
-def reap_stale_jobs(startup=False):
-    """Marks running jobs the executor does not own (anymore) as failed; at startup all running jobs are stale."""
-
-    with EXECUTOR_JOBS_LOCK:
-        owned = set(EXECUTOR_JOBS)
-    conn = get_db()
-    cur = conn.cursor()
-    reaped = []
-    try:
-        cur.execute("SELECT job_id FROM history_jobs WHERE status = 'running'")
-        for (job_id,) in cur.fetchall():
-            if not startup and job_id in owned:
-                continue
-            cur.execute("""
-                UPDATE history_jobs
-                SET status = 'failed',
-                    finished_at = NOW(),
-                    duration = TIMESTAMPDIFF(SECOND, started_at, NOW()),
-                    output = CONCAT(COALESCE(output, ''), %s)
-                WHERE job_id = %s AND status = 'running'
-            """, (JOB_INTERRUPTED_NOTE, job_id))
-            if cur.rowcount == 1:
-                exec_logger.warning(f"Job {job_id} marked as failed: its process is no longer running")
-                reaped.append(job_id)
-        conn.commit()
-    except Exception as e:
-        exec_logger.error(f"Error while cleaning up stale jobs: {e}")
-        reaped = []
-    finally:
-        cur.close()
-        conn.close()
-
-    for job_id in reaped:
-        notify_job_finished(job_id)
-
-
-def stop_cancelled_jobs():
-    """Stops the processes of jobs that were cancelled in the web interface."""
-
-    with EXECUTOR_JOBS_LOCK:
-        candidates = [job_id for job_id, process in EXECUTOR_JOBS.items()
-                      if process is not None and job_id not in EXECUTOR_STOPPING]
-    if not candidates:
-        return
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        placeholders = ", ".join(["%s"] * len(candidates))
-        cur.execute(f"SELECT job_id FROM history_jobs WHERE status = 'cancelled' AND job_id IN ({placeholders})", candidates)
-        cancelled = [row[0] for row in cur.fetchall()]
-    finally:
-        cur.close()
-        conn.close()
-
-    for job_id in cancelled:
-        with EXECUTOR_JOBS_LOCK:
-            process = EXECUTOR_JOBS.get(job_id)
-            if process is None or job_id in EXECUTOR_STOPPING:
-                continue
-            EXECUTOR_STOPPING.add(job_id)
-        exec_logger.info(f"Stopping cancelled job {job_id} (PID {process.pid})")
-        threading.Thread(target=stop_process_group, args=(process,), daemon=True).start()
-
-
-def run_owned_job(job_id, target_fn, args):
-    """Runs a job in the executor and releases it afterwards."""
-
-    try:
-        target_fn(*args)
-    finally:
-        with EXECUTOR_JOBS_LOCK:
-            EXECUTOR_JOBS.pop(job_id, None)
-            EXECUTOR_STOPPING.discard(job_id)
-
-
-# --------------------
 #   Job queue and executor
 # --------------------
-
-MAX_PARALLEL_JOBS = 5
-EXECUTOR_POLL_SECONDS = 1
-EXECUTOR_LOCK = "netpac_executor_claim"
-
-
-def encode_payload(data):
-    """Serializes the run parameters of a queued job (encrypted when a key is configured)."""
-
-    text = json.dumps(data)
-    return encryption.encrypt(text) if encryption.is_available() else text
-
-
-def decode_payload(raw):
-    """Reads the run parameters stored by encode_payload()."""
-
-    if not raw:
-        return {}
-    return json.loads(raw if raw.startswith("{") else encryption.decrypt(raw))
-
-
-def enqueue_job(script_name, user_id, target, variables, credential, job_type, payload, dry_run=False):
-    """Adds a job to the queue (status 'planned'); the executor service starts it. Returns the job id."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute("""
-            INSERT INTO history_jobs
-            (script_name, user_id, target, variables, status, started_at, credential, job_type, ansible_dry_run, run_payload)
-            VALUES (%s, %s, %s, %s, 'planned', NOW(), %s, %s, %s, %s)
-        """, (script_name, user_id, target, variables, credential, job_type, bool(dry_run), encode_payload(payload)))
-        conn.commit()
-        return cur.lastrowid
-    finally:
-        cur.close()
-        conn.close()
-
-
-def resolve_job_hosts(cur, target, job_type):
-    """Returns the hostnames a job targets, using the same rules as the job execution."""
-
-    if job_type == "ansible" and target == "localhost":
-        return {"localhost"}
-
-    hosts = set()
-    for item in (target or "").split(","):
-        item = item.strip()
-        if not item:
-            continue
-        cur.execute("""
-            SELECT DISTINCT h.hostname FROM hosts h
-            JOIN host_group_membership m ON h.host_id = m.host_id
-            JOIN host_groups g ON m.group_id = g.group_id
-            WHERE g.name = %s AND h.is_active = TRUE AND h.netbox_missing = 0
-        """, (item,))
-        group_hosts = {row[0] for row in cur.fetchall()}
-        if group_hosts:
-            hosts |= group_hosts
-            continue
-        cur.execute("SELECT hostname FROM hosts WHERE hostname = %s AND is_active = TRUE AND netbox_missing = 0", (item,))
-        row = cur.fetchone()
-        if not row:
-            raise ValueError(f"Target '{item}' not found in database")
-        hosts.add(row[0])
-    return hosts
-
-
-def fail_queued_job(cur, job_id, message):
-    """Marks a queued job as failed before it started (e.g. its target no longer exists)."""
-
-    cur.execute("""
-        UPDATE history_jobs
-        SET status = 'failed', finished_at = NOW(), duration = 0, run_payload = NULL,
-            output = CONCAT(COALESCE(output, ''), %s)
-        WHERE job_id = %s AND status IN ('planned', 'running')
-    """, (f"ERROR: {message}\n", job_id))
-
-
-def claim_next_jobs():
-    """Starts queued jobs in order, up to MAX_PARALLEL_JOBS; a job waits while one of its hosts is busy or reserved."""
-
-    started, failed = [], []
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute("SELECT GET_LOCK(%s, 5)", (EXECUTOR_LOCK,))
-        if cur.fetchone()[0] != 1:
-            return
-        try:
-            cur.execute("SELECT script_name, resolved_hosts FROM history_jobs WHERE status = 'running'")
-            running = list(cur.fetchall())
-            free_slots = MAX_PARALLEL_JOBS - len(running)
-            if free_slots <= 0:
-                return
-
-            cur.execute("""
-                SELECT job_id, script_name, target, job_type FROM history_jobs
-                WHERE status = 'planned' ORDER BY job_id
-            """)
-            waiting = []
-            for job_id, script_name, target, job_type in cur.fetchall():
-                if free_slots <= 0:
-                    break
-                try:
-                    hosts = resolve_job_hosts(cur, target, job_type)
-                except ValueError as e:
-                    fail_queued_job(cur, job_id, str(e))
-                    failed.append(job_id)
-                    continue
-
-                host_key = "\n".join(sorted(hosts))
-                if any(jobs_conflict(name, other, script_name, host_key) for name, other in running + waiting):
-                    waiting.append((script_name, host_key))
-                    continue
-
-                cur.execute("""
-                    UPDATE history_jobs SET status = 'running', started_at = NOW(), resolved_hosts = %s
-                    WHERE job_id = %s AND status = 'planned'
-                """, (host_key, job_id))
-                if cur.rowcount == 1:
-                    with EXECUTOR_JOBS_LOCK:
-                        EXECUTOR_JOBS[job_id] = None
-                    running.append((script_name, host_key))
-                    started.append(job_id)
-                    free_slots -= 1
-            conn.commit()
-        finally:
-            cur.execute("SELECT RELEASE_LOCK(%s)", (EXECUTOR_LOCK,))
-    finally:
-        cur.close()
-        conn.close()
-
-    for job_id in failed:
-        notify_job_finished(job_id)
-    for job_id in started:
-        start_claimed_job(job_id)
-
-
-def start_claimed_job(job_id):
-    """Loads a claimed job and runs it in a background thread of the executor."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute("""
-            SELECT script_name, target, credential, job_type, ansible_dry_run, run_payload, variables
-            FROM history_jobs WHERE job_id = %s
-        """, (job_id,))
-        script_name, target, credential, job_type, dry_run, payload_raw, history_vars = cur.fetchone()
-        try:
-            payload = decode_payload(payload_raw)
-        except Exception as e:
-            fail_queued_job(cur, job_id, f"Run parameters could not be read ({type(e).__name__})")
-            conn.commit()
-            with EXECUTOR_JOBS_LOCK:
-                EXECUTOR_JOBS.pop(job_id, None)
-            notify_job_finished(job_id)
-            return
-        if '"redacted_fields"' not in (history_vars or ""):
-            cur.execute("UPDATE history_jobs SET run_payload = NULL WHERE job_id = %s", (job_id,))
-            conn.commit()
-    finally:
-        cur.close()
-        conn.close()
-
-    secrets = json.loads(credential) if credential else {}
-    secret_args = (secrets.get("secret_1", ""), secrets.get("secret_2", ""), secrets.get("secret_3", ""))
-    if job_type == "ansible":
-        target_fn = execute_playbook_background
-        args = (job_id, script_name, target, payload.get("extra_vars", ""), *secret_args, bool(dry_run), payload.get("forks"))
-    else:
-        target_fn = execute_script_background
-        args = (job_id, script_name, target, payload.get("variables", "{}"), payload.get("use_venv", False), *secret_args,
-                payload.get("env"))
-
-    threading.Thread(target=run_owned_job, args=(job_id, target_fn, args), daemon=True).start()
-    exec_logger.info(f"Job #{job_id} ({sanitize_log(script_name)}) started by the executor")
-
-
-EXECUTOR_REAP_SECONDS = 10
-HEARTBEAT_SECONDS = 10
-HEARTBEAT_MAX_AGE = 90
-
-
-def record_heartbeat(service, info=None):
-    """Stores that a background service is alive (shown on the health page)."""
-
-    try:
-        conn = get_db()
-        cur = conn.cursor()
-        try:
-            cur.execute("""
-                INSERT INTO service_heartbeat (service, last_seen, info) VALUES (%s, NOW(), %s)
-                ON DUPLICATE KEY UPDATE last_seen = NOW(), info = VALUES(info)
-            """, (service, info))
-            conn.commit()
-        finally:
-            cur.close()
-            conn.close()
-    except Exception as e:
-        logger.error(f"Could not store heartbeat of {service}: {e}")
 
 
 def service_hint(service):
@@ -1616,127 +498,6 @@ def service_down_message(service, age):
 
     state = "has never reported" if age is None else f"last reported {age} s ago"
     return f"The {service} {state} — check it: {service_hint(service)}"
-
-
-def heartbeat_age(cur, service):
-    """Returns the seconds since the last heartbeat of a service, or None if it never reported."""
-
-    cur.execute("SELECT TIMESTAMPDIFF(SECOND, last_seen, NOW()) FROM service_heartbeat WHERE service = %s", (service,))
-    row = cur.fetchone()
-    return row[0] if row else None
-
-
-def run_executor():
-    """Main loop of the netpac-executor service."""
-
-    exec_logger.info(f"Executor started (max. {MAX_PARALLEL_JOBS} parallel jobs)")
-    reap_stale_jobs(startup=True)
-    last_reap = last_heartbeat = 0.0
-    while True:
-        try:
-            now = time.time()
-            if now - last_heartbeat >= HEARTBEAT_SECONDS:
-                with EXECUTOR_JOBS_LOCK:
-                    running = len(EXECUTOR_JOBS)
-                record_heartbeat("executor", f"{running} running")
-                last_heartbeat = now
-            if now - last_reap >= EXECUTOR_REAP_SECONDS:
-                reap_stale_jobs()
-                last_reap = now
-            stop_cancelled_jobs()
-            claim_next_jobs()
-        except Exception as e:
-            exec_logger.error(f"Executor loop error: {e}")
-        time.sleep(EXECUTOR_POLL_SECONDS)
-
-
-HISTORY_CLEANUP_BATCH = 1000
-
-
-def get_app_setting(name):
-    """Returns a value from the app_settings table, or None if it isn't set."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute("SELECT value FROM app_settings WHERE name = %s", (name,))
-        row = cur.fetchone()
-        return row[0] if row else None
-    finally:
-        cur.close()
-        conn.close()
-
-
-def set_app_setting(name, value):
-    """Stores a value in the app_settings table."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute("INSERT INTO app_settings (name, value) VALUES (%s, %s) "
-                    "ON DUPLICATE KEY UPDATE value = VALUES(value)", (name, str(value)))
-        conn.commit()
-    finally:
-        cur.close()
-        conn.close()
-
-
-def get_history_retention_days():
-    """Returns how many days finished jobs are kept; 0 means forever."""
-
-    return stored_retention_days(get_app_setting(HISTORY_RETENTION_SETTING))
-
-
-def cleanup_job_history():
-    """Deletes finished jobs older than the configured retention from the job history."""
-
-    try:
-        retention_days = get_history_retention_days()
-    except Exception as e:
-        scheduler_logger.error(f"Job history cleanup skipped, retention could not be read: {e}")
-        return 0
-    if retention_days == 0:
-        return 0
-
-    deleted = 0
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        while True:
-            cur.execute("""
-                SELECT job_id, job_type, status, COALESCE(duration, 0) FROM history_jobs
-                WHERE status NOT IN ('running', 'planned')
-                AND COALESCE(finished_at, started_at) < DATE_SUB(NOW(), INTERVAL %s DAY)
-                ORDER BY job_id
-                LIMIT %s
-            """, (retention_days, HISTORY_CLEANUP_BATCH))
-            rows = cur.fetchall()
-            if not rows:
-                break
-            counts = {}
-            for _, job_type, status, duration in rows:
-                job_type = job_type or "python"
-                jobs_key = ("jobs", labels_key({"status": status, "type": job_type}))
-                duration_key = ("job_duration_seconds", labels_key({"type": job_type}))
-                counts[jobs_key] = counts.get(jobs_key, 0) + 1
-                counts[duration_key] = counts.get(duration_key, 0) + duration
-            add_archived_counts(cur, counts)
-            cur.execute(f"DELETE FROM history_jobs WHERE job_id IN ({', '.join(['%s'] * len(rows))})",
-                        [row[0] for row in rows])
-            conn.commit()
-            deleted += len(rows)
-            if len(rows) < HISTORY_CLEANUP_BATCH:
-                break
-    except Exception as e:
-        conn.rollback()
-        scheduler_logger.error(f"Job history cleanup failed: {e}")
-    finally:
-        cur.close()
-        conn.close()
-
-    if deleted:
-        scheduler_logger.info(f"Job history cleanup: {deleted} jobs older than {retention_days} days deleted")
-    return deleted
 
 
 # --------------------
@@ -2845,64 +1606,6 @@ def delete_host():
 # ---------------------
 #   NetBox sync
 # ---------------------
-def load_inventory_vars(cur, hostnames):
-    """Returns {hostname: {variable: value}}: variables from NetBox first, a host's own variables override them."""
-
-    names = [name for name in hostnames if name != "localhost"]
-    if not names:
-        return {}
-    platform_map = parse_platform_map(load_netbox_settings()["platform_map"])[0] or {}
-    placeholders = ", ".join(["%s"] * len(names))
-    cur.execute(f"SELECT hostname, host_vars, netbox_data FROM hosts WHERE hostname IN ({placeholders})", names)
-    return {hostname: {**netbox_vars(load_data(data), platform_map), **load_host_vars(stored)}
-            for hostname, stored, data in cur.fetchall()}
-
-
-def record_netbox_sync(result):
-    """Stores time and result of the last NetBox sync."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute("UPDATE netbox_settings SET last_sync_at = NOW(), last_sync_result = %s WHERE id = 1", (result[:255],))
-        conn.commit()
-    finally:
-        cur.close()
-        conn.close()
-
-
-def fetch_netbox_hosts(config):
-    """Returns (hosts, objects without a name) from NetBox with the configured filters."""
-
-    filters = {key: parse_filter(config[f"filter_{key}"])[0] or [] for key in FILTER_KEYS}
-    kinds = [kind for kind, enabled in (("device", config["include_devices"]), ("vm", config["include_vms"])) if enabled]
-    hosts, unnamed = [], 0
-    for kind in kinds:
-        for item in fetch_objects(config["url"], config["token"], kind, filters, config["verify_tls"]):
-            host = to_host(item, kind, config["url"])
-            if host:
-                hosts.append(host)
-            else:
-                unnamed += 1
-    return hosts, unnamed
-
-
-def apply_netbox_plan(cur, plan):
-    """Writes the changes of a sync plan to the database."""
-
-    for host in plan["create"]:
-        cur.execute("""
-            INSERT INTO hosts (hostname, type, description, netbox_id, netbox_data, netbox_synced_at)
-            VALUES (%s, 'netbox', %s, %s, %s, NOW())
-        """, (host["name"], host["description"], host["netbox_id"], json.dumps(host["data"])))
-    for host_id, host in plan["update"]:
-        cur.execute("""
-            UPDATE hosts SET hostname = %s, type = 'netbox', description = %s, netbox_id = %s, netbox_data = %s,
-                             netbox_missing = 0, netbox_synced_at = NOW()
-            WHERE host_id = %s
-        """, (host["name"], host["description"], host["netbox_id"], json.dumps(host["data"]), host_id))
-    for host_id in plan["missing"]:
-        cur.execute("UPDATE hosts SET netbox_missing = 1 WHERE host_id = %s", (host_id,))
 
 
 @app.route("/hosts/netbox_sync", methods=["POST"])
@@ -2935,43 +1638,21 @@ def netbox_sync():
         lock_conn.close()
 
 
-NETBOX_SYNC_LOCK = "netpac_netbox_sync"
-
-
 def run_netbox_sync(config):
-    """Reads NetBox, applies the changes and returns the redirect to the host page."""
+    """Runs the NetBox sync and returns the redirect to the host page with the result as message."""
 
     try:
-        fetched, unnamed = fetch_netbox_hosts(config)
+        summary, conflicts = sync_netbox(config)
     except NetBoxError as e:
-        record_netbox_sync(f"Failed: {e}")
         logger.warning(f"NetBox sync by {current_user.id} failed: {sanitize_log(e)}")
         audit("netbox.sync", config["url"], f"failed: {e}")
         flash(f"NetBox sync failed: {e}", "danger")
         return redirect(url_for("hosts"))
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute("SELECT host_id, hostname, type, netbox_id, netbox_missing FROM hosts")
-        existing = [dict(zip(("host_id", "hostname", "type", "netbox_id", "netbox_missing"), row)) for row in cur.fetchall()]
-        plan = plan_sync(existing, fetched)
-        conn.begin()
-        apply_netbox_plan(cur, plan)
-        conn.commit()
-    except Exception as e:
-        conn.rollback()
+    except NetBoxSaveError as e:
         logger.error(f"NetBox sync by {current_user.id} could not be saved: {sanitize_log(e)}")
         flash("NetBox sync failed: the hosts could not be saved", "danger")
         return redirect(url_for("hosts"))
-    finally:
-        cur.close()
-        conn.close()
 
-    conflicts = plan["conflicts"] + ([("…", f"{unnamed} object(s) without a name in NetBox")] if unnamed else [])
-    summary = (f"{len(plan['create'])} new, {len(plan['update'])} updated, {len(plan['missing'])} no longer in NetBox, "
-               f"{len(conflicts)} skipped")
-    record_netbox_sync(summary)
     logger.info(f"NetBox sync by {current_user.id}: {summary}")
     audit("netbox.sync", config["url"], summary + ("; skipped: " + "; ".join(f"{n} ({r})" for n, r in conflicts[:20]) if conflicts else ""))
     flash(f"NetBox sync: {summary}", "success")
@@ -3403,35 +2084,6 @@ def api_delete_group(name):
     return "", 204
 
 
-# ---------------------
-#   Git Config
-# ---------------------
-GIT_CONFIG_FILE = config_path("git_config.json", STATE_DIR)
-
-def load_git_config():
-    """Loads the Git repository settings from git_config.json."""
-
-    if os.path.exists(GIT_CONFIG_FILE):
-        try:
-            with open(GIT_CONFIG_FILE, "r") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {"repo_url": "", "branch": "main", "token_encrypted": ""}
-
-
-def build_git_env(token: str) -> dict:
-    """Environment for git with the access token as auth header."""
-
-    env = tool_env(GIT_TERMINAL_PROMPT='0')
-    if token:
-        basic = base64.b64encode(f"oauth2:{token}".encode()).decode()
-        env['GIT_CONFIG_COUNT'] = '1'
-        env['GIT_CONFIG_KEY_0'] = 'http.extraHeader'
-        env['GIT_CONFIG_VALUE_0'] = f"Authorization: Basic {basic}"
-    return env
-
-
 # --------------------
 #   Scripts
 # --------------------
@@ -3528,148 +2180,6 @@ def run_script(subpath):
     audit("job.start", safe_filename, f"job #{job_id}")
     flash(f"Script '{safe_filename}' queued (Job #{job_id})", "success")
     return redirect(url_for("history", mode="python"))
-
-
-# --------------------
-#   Background Script execution
-# --------------------
-def execute_script_background(job_id, filename, target, variables, use_venv, secret_1, secret_2, secret_3, extra_env=None):
-    """Runs a Python script and stores output and result in the job history."""
-
-    exec_logger.info(f"Background executing: {filename}")
-
-    venv_python = os.path.join(VENV_DIR, 'bin', 'python3')
-    system_python = shutil.which("python3") or "/usr/bin/python3"
-    python = venv_python if use_venv and os.path.exists(venv_python) else system_python
-    
-    vars_dict = json.loads(variables) if isinstance(variables, str) else variables
-    var_count = int(vars_dict.get("varCount", 0))
-    
-    start_time = datetime.now()
-    output_script = ""
-    status = "completed"
-    temp_hostfile = None
-    temp_files = []
-    env = job_env(PYTHONUNBUFFERED='1', **(extra_env or {}))
-
-    process = None 
-
-    conn = get_db()
-    cur = conn.cursor()
-
-    def append_live_output(text):
-        """Appends new output to the job while it is running."""
-
-        try:
-            live_conn = get_db()
-            live_cur = live_conn.cursor()
-            live_cur.execute(
-                "UPDATE history_jobs SET output = CONCAT(COALESCE(output, ''), %s) WHERE job_id = %s",
-                (text, job_id)
-            )
-            live_conn.commit()
-            live_cur.close()
-            live_conn.close()
-        except Exception as e:
-            exec_logger.error(f"Failed to update live output for job {job_id}: {e}")
-
-    try:
-        if target:
-            resolved = set()
-            for item in target.split(","):
-                item = item.strip()
-                if not item:
-                    continue
-
-                cur.execute("""
-                    SELECT DISTINCT h.hostname FROM hosts h
-                    JOIN host_group_membership m ON h.host_id = m.host_id
-                    JOIN host_groups g ON m.group_id = g.group_id
-                    WHERE g.name = %s and h.is_active = True and h.netbox_missing = 0
-                """, (item,))
-                group_matches = cur.fetchall()
-
-                if group_matches:
-                    resolved.update(row[0] for row in group_matches)
-                else:
-                    cur.execute("SELECT DISTINCT hostname FROM hosts WHERE hostname = %s and is_active = True and netbox_missing = 0", (item,))
-                    host_match = cur.fetchall()
-                    if host_match:
-                        resolved.update(row[0] for row in host_match)
-                    else:
-                        raise ValueError(f"Target '{item}' not found in database")
-
-            targets = [(h,) for h in sorted(resolved)]
-        else:
-            targets = []
-
-        prepare_job_secrets(cur, [secret_1, secret_2, secret_3], env, temp_files, job_id=job_id)
-
-        fd, temp_hostfile = tempfile.mkstemp(prefix="netpac_hosts_", suffix=".txt")
-        with os.fdopen(fd, "w") as f:
-            for t in targets:
-                f.write(t[0] + "\n")
-
-        _, script_path = resolve_repo_path(filename, SCRIPTS_DIR)
-
-        if script_path is None:
-            raise ValueError("Invalid script path")
-
-        if not os.path.isfile(script_path):
-            raise FileNotFoundError(f"Script not found: {filename}")
-
-        env['NETPAC_HOSTFILE'] = temp_hostfile
-        script_dir = os.path.dirname(script_path)
-
-        args = [python, '-u', script_path]
-        for i in range(1, var_count + 1):
-            args.append(vars_dict.get(f'variable{i}', ''))
-
-        process = subprocess.Popen(
-            args,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            env=env, cwd=script_dir,
-            start_new_session=True
-        )
-
-        try:
-            pid_conn = get_db()
-            pid_cur = pid_conn.cursor()
-            pid_cur.execute("UPDATE history_jobs SET pid = %s WHERE job_id = %s", (process.pid, job_id))
-            pid_conn.commit()
-            pid_cur.close()
-            pid_conn.close()
-        except Exception as e:
-            exec_logger.error(f"Failed to store PID for job {job_id}: {e}")
-
-        output_script, timed_out = stream_job_output(process, job_id, append_live_output)
-
-        if timed_out:
-            status = "timeout"
-        elif process.returncode != 0:
-            status = "failed"
-
-    except Exception as e:
-        status = "failed"
-        output_script = f"ERROR: {str(e)}"
-        exec_logger.error(f"Unexpected error in background script: {e}")
-
-    finally:
-        if temp_hostfile and os.path.exists(temp_hostfile):
-            os.remove(temp_hostfile)
-        remove_temp_files(temp_files)
-
-        end_time = datetime.now()
-        duration = int((end_time - start_time).total_seconds())
-
-        cur.close()
-        conn.close()
-        save_job_result(job_id, status, output_script, duration)
-
-        notify_job_finished(job_id)
 
 
 # --------------------
@@ -4171,46 +2681,6 @@ def playbook_templates():
                            playbooks=files, secrets=load_secret_choices())
 
 
-def build_template_job(cur, template_id, form=None):
-    """Builds a job from a template with the given survey form (default values if None); returns (job, error)."""
-
-    cur.execute("""
-        SELECT name, playbook_path, job_type, target, extra_vars, script_args, use_venv, secret_1, secret_2, secret_3, forks
-        FROM playbook_templates WHERE template_id = %s
-    """, (template_id,))
-    row = cur.fetchone()
-    if not row:
-        return None, "Template not found"
-    name, path, job_type, target, extra_vars_raw, script_args, use_venv, secret_1, secret_2, secret_3, forks = row
-    job_type = job_type or "ansible"
-    if job_type == "ansible" and not target:
-        return None, f"Template '{name}' has no target"
-
-    fields = load_template_fields(cur, template_id)
-    survey, error = collect_survey_values(fields, form if form is not None else survey_defaults_form(fields))
-    if error:
-        if form is not None:
-            return None, error
-        return None, (f"Template '{name}' can't run unattended: {error}. Scheduled runs use the default values "
-                      "of the survey fields; password fields are never stored.")
-    hidden = [f["var_name"] for f in fields if f["field_type"] == "password" and f["var_name"] in survey]
-
-    job = {"name": name, "job_type": job_type, "script_name": path, "target": target or "", "use_venv": bool(use_venv),
-           "secrets_json": json.dumps({"secret_1": secret_1 or "", "secret_2": secret_2 or "", "secret_3": secret_3 or ""})}
-    if job_type == "ansible":
-        extra_vars = {**parse_extra_vars(extra_vars_raw), **survey}
-        job["payload"] = {"extra_vars": json.dumps(extra_vars) if extra_vars else "", **forks_info(forks)}
-        job["variables"] = history_variables(extra_vars, hidden, template=name, **forks_info(forks))
-    else:
-        args = [line.strip() for line in (script_args or "").splitlines() if line.strip()]
-        script_vars = {"varCount": len(args), **{f"variable{i}": arg for i, arg in enumerate(args, 1)}}
-        env = {f"NETPAC_VAR_{key.upper()}": survey_env_value(value) for key, value in survey.items()}
-        shown = {k: (REDACTED_VALUE if k in hidden or SENSITIVE_VAR_RE.search(k) else v) for k, v in survey.items()}
-        job["payload"] = {"variables": json.dumps(script_vars), "use_venv": bool(use_venv), "env": env}
-        job["variables"] = json.dumps({**script_vars, "template": name, **({"survey": shown} if shown else {})})
-    return job, None
-
-
 def parse_template_form(form):
     """Reads type, target, fixed values and venv of the template form; returns (data, error)."""
 
@@ -4242,31 +2712,6 @@ def parse_playbook_target(form):
     if not target:
         return None, "Please enter a target or choose 'Run on the NetPAC server (localhost)'"
     return target, None
-
-
-def load_template_fields(cur, template_id):
-    """Returns the survey fields of a template in display order."""
-
-    cur.execute("""
-        SELECT var_name, label, field_type, required, default_value, options
-        FROM template_fields WHERE template_id = %s ORDER BY sort_order, field_id
-    """, (template_id,))
-    return [{"var_name": r[0], "label": r[1], "field_type": r[2], "required": bool(r[3]),
-             "default_value": r[4] or "", "options": [o for o in (r[5] or "").splitlines() if o]}
-            for r in cur.fetchall()]
-
-
-def save_template_fields(cur, template_id, fields):
-    """Replaces the survey fields of a template."""
-
-    cur.execute("DELETE FROM template_fields WHERE template_id = %s", (template_id,))
-    for order, field in enumerate(fields):
-        cur.execute("""
-            INSERT INTO template_fields
-            (template_id, var_name, label, field_type, required, default_value, options, sort_order)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-        """, (template_id, field["var_name"], field["label"], field["field_type"], field["required"],
-              field["default_value"] or None, "\n".join(field["options"]) or None, order))
 
 
 @app.route("/playbook_templates/create", methods=["POST"])
@@ -4454,178 +2899,6 @@ def launch_playbook_template(template_id):
     audit("template.launch", name, f"job #{job_id}" + (" (dry run)" if dry_run else ""))
     flash(f"Template '{name}' queued {'(Dry Run) ' if dry_run else ''}(Job #{job_id})", "success")
     return redirect(url_for("history", mode=job["job_type"]))
-
-
-# --------------------
-#   Background Playbook execution
-# --------------------
-def execute_playbook_background(job_id, filename, target, extra_vars_str, secret_1, secret_2, secret_3, dry_run=False, forks=None):
-    """Runs a playbook and stores output and result in the job history."""
-
-    exec_logger.info(f"Background executing playbook: {filename}" + (" (DRY RUN)" if dry_run else ""))
-
-
-    start_time = datetime.now()
-    output_script = ""
-    status = "completed"
-    temp_inventory = None
-    temp_extra_vars = None
-    temp_files = []
-    env = job_env(PYTHONUNBUFFERED='1', ANSIBLE_FORCE_COLOR='1', ANSIBLE_STDOUT_CALLBACK='default')
-
-    ansible = shutil.which("ansible-playbook") or "/usr/bin/ansible-playbook"
-
-    conn = get_db()
-    cur = conn.cursor()
-
-    def append_live_output(text):
-        """Appends new output to the job while it is running."""
-
-        try:
-            live_conn = get_db()
-            live_cur = live_conn.cursor()
-            live_cur.execute(
-                "UPDATE history_jobs SET output = CONCAT(COALESCE(output, ''), %s) WHERE job_id = %s",
-                (text, job_id)
-            )
-            live_conn.commit()
-            live_cur.close()
-            live_conn.close()
-        except Exception as e:
-            exec_logger.error(f"Failed to update live output for job {job_id}: {e}")
-
-    process = None
-
-    try:
-        if target == "localhost":
-            targets = [("localhost",)]
-            group_host_map = {}
-        elif target:
-            resolved = set()
-            group_host_map = {}
-
-            for item in target.split(","):
-                item = item.strip()
-                if not item:
-                    continue
-
-                cur.execute("""
-                    SELECT DISTINCT h.hostname FROM hosts h
-                    JOIN host_group_membership m ON h.host_id = m.host_id
-                    JOIN host_groups g ON m.group_id = g.group_id
-                    WHERE g.name = %s and h.is_active = True and h.netbox_missing = 0;
-                """, (item,))
-                group_matches = cur.fetchall()
-
-                if group_matches:
-                    hostnames = {row[0] for row in group_matches}
-                    resolved.update(hostnames)
-                    group_host_map.setdefault(item, set()).update(hostnames)
-                else:
-                    cur.execute("SELECT DISTINCT hostname FROM hosts WHERE hostname = %s and is_active = True and netbox_missing = 0", (item,))
-                    host_match = cur.fetchall()
-                    if host_match:
-                        resolved.update(row[0] for row in host_match)
-                    else:
-                        raise ValueError(f"Target '{item}' not found in database")
-
-            targets = [(h,) for h in sorted(resolved)]
-
-            if resolved:
-                placeholders = ", ".join(["%s"] * len(resolved))
-                cur.execute(f"""
-                    SELECT g.name, h.hostname FROM host_groups g
-                    JOIN host_group_membership m ON g.group_id = m.group_id
-                    JOIN hosts h ON h.host_id = m.host_id
-                    WHERE h.hostname IN ({placeholders})
-                """, sorted(resolved))
-                for group_name, hostname in cur.fetchall():
-                    group_host_map.setdefault(group_name, set()).add(hostname)
-        else:
-            targets = []
-            group_host_map = {}
-
-        secret_args = prepare_job_secrets(cur, [secret_1, secret_2, secret_3], env, temp_files, job_id=job_id)
-
-        inventory_vars = load_inventory_vars(cur, [t[0] for t in targets])
-        inventory_group_vars = {}
-        for group_name in group_host_map:
-            cur.execute("SELECT ansible_vars FROM host_groups WHERE name = %s", (group_name,))
-            row = cur.fetchone()
-            inventory_group_vars[group_name] = group_vars(row[0] if row else "")
-        inventory = build_inventory([t[0] for t in targets], group_host_map, inventory_vars, inventory_group_vars)
-        fd, temp_inventory = tempfile.mkstemp(prefix="netpac_inventory_", suffix=".yml")
-        with os.fdopen(fd, "w") as f:
-            dump_inventory(inventory, f)
-
-        _, playbook_path = resolve_repo_path(filename, PLAYBOOKS_DIR)
-
-        if playbook_path is None:
-            raise ValueError("Invalid playbook path")
-
-        if not os.path.isfile(playbook_path):
-            raise FileNotFoundError(f"Playbook not found: {filename}")
-
-        args = [ansible, playbook_path, '-i', temp_inventory] + secret_args + forks_args(forks)
-
-        if extra_vars_str:
-            fd, temp_extra_vars = tempfile.mkstemp(prefix="netpac_extra_vars_", suffix=".json")
-            with os.fdopen(fd, "w") as f:
-                f.write(extra_vars_str)
-            args += ['-e', f"@{temp_extra_vars}"]
-
-        if dry_run:
-            args += ['--check', '--diff']
-
-        playbook_dir = os.path.dirname(playbook_path)
-
-        process = subprocess.Popen(
-            args,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            env=env, cwd=playbook_dir,
-            start_new_session=True
-        )
-
-        try:
-            pid_conn = get_db()
-            pid_cur = pid_conn.cursor()
-            pid_cur.execute("UPDATE history_jobs SET pid = %s WHERE job_id = %s", (process.pid, job_id))
-            pid_conn.commit()
-            pid_cur.close()
-            pid_conn.close()
-        except Exception as e:
-            exec_logger.error(f"Failed to store PID for job {job_id}: {e}")
-
-        output_script, timed_out = stream_job_output(process, job_id, append_live_output)
-
-        if timed_out:
-            status = "timeout"
-        elif process.returncode != 0:
-            status = "failed"
-
-    except Exception as e:
-        status = "failed"
-        output_script = f"ERROR: {str(e)}"
-        exec_logger.error(f"Unexpected error in playbook execution: {e}")
-
-    finally:
-        if temp_inventory and os.path.exists(temp_inventory):
-            os.remove(temp_inventory)
-        if temp_extra_vars and os.path.exists(temp_extra_vars):
-            os.remove(temp_extra_vars)
-        remove_temp_files(temp_files)
-
-        end_time = datetime.now()
-        duration = int((end_time - start_time).total_seconds())
-
-        cur.close()
-        conn.close()
-        save_job_result(job_id, status, output_script, duration)
-
-        notify_job_finished(job_id)
 
 
 # --------------------
@@ -6082,39 +4355,6 @@ def delete_user_api_tokens(cur, username):
 # ---------------------
 #   NetBox settings
 # ---------------------
-NETBOX_DEFAULTS = (None, None, 1, 1, 0, "active", None, None, None, None, None, None)
-
-
-def load_netbox_settings(with_token=False):
-    """Loads the NetBox settings, optionally with the decrypted API token."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute("""
-            SELECT url, encrypted_token, verify_tls, include_devices, include_vms, filter_status, filter_site,
-                   filter_role, filter_tag, platform_map, last_sync_at, last_sync_result
-            FROM netbox_settings WHERE id = 1
-        """)
-        row = cur.fetchone() or NETBOX_DEFAULTS
-    except Exception as e:
-        logger.error(f"Could not load NetBox settings: {sanitize_log(e)}")
-        row = NETBOX_DEFAULTS
-    finally:
-        cur.close()
-        conn.close()
-
-    config = {"url": row[0] or "", "token_set": bool(row[1]), "verify_tls": bool(row[2]),
-              "include_devices": bool(row[3]), "include_vms": bool(row[4]), "filter_status": row[5] or "",
-              "filter_site": row[6] or "", "filter_role": row[7] or "", "filter_tag": row[8] or "",
-              "platform_map": row[9] or "", "last_sync_at": row[10], "last_sync_result": row[11] or ""}
-    config["enabled"] = bool(config["url"] and config["token_set"])
-    if with_token and row[1]:
-        try:
-            config["token"] = encryption.decrypt(row[1])
-        except Exception:
-            config["token"] = None
-    return config
 
 
 @app.route("/settings/netbox", methods=["POST"])
@@ -6776,30 +5016,6 @@ def test_notification_rule(rule_id):
 # ---------------------
 #   SSL Certs
 # ---------------------
-def get_ssl_info():
-    """Returns subject, issuer and expiry of the installed certificate."""
-
-    cert_path = os.path.join(SSL_CERT_DIR, "netpac.crt")
-    info = {"exists": False}
-
-    if os.path.exists(cert_path):
-        try:
-            from cryptography.x509 import load_pem_x509_certificate
-            with open(cert_path, "rb") as f:
-                cert = load_pem_x509_certificate(f.read())
-
-            info = {
-                "exists": True,
-                "subject": cert.subject.rfc4514_string(),
-                "issuer": cert.issuer.rfc4514_string(),
-                "serial_number": format(cert.serial_number, 'X'),
-                "not_valid_after": getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after,
-                "is_self_signed": cert.subject == cert.issuer
-            }
-        except Exception as e:
-            logger.error(f"Failed to read SSL cert info: {e}")
-
-    return info
 
 
 @app.route("/settings/ssl/upload", methods=["POST"])
@@ -6932,199 +5148,6 @@ def find_secret_usages(cur, secret_name):
     usages += [f"Template '{row[0]}'" for row in cur.fetchall()]
 
     return usages
-
-SECRET_TYPES = {"password": "Password", "ssh_key": "SSH key", "vault_password": "Vault password"}
-
-
-def normalize_private_key(text):
-    """Normalizes line endings of a pasted private key; ssh needs a trailing newline."""
-
-    return text.replace("\r\n", "\n").replace("\r", "\n").strip() + "\n"
-
-
-def load_private_key(text, passphrase=None):
-    """Loads an OpenSSH or PEM private key; raises ValueError if it is invalid or the passphrase is wrong."""
-
-    from cryptography.exceptions import UnsupportedAlgorithm
-    from cryptography.hazmat.primitives import serialization
-
-    data = text.encode()
-    password = passphrase.encode() if passphrase else None
-    for loader in (serialization.load_ssh_private_key, serialization.load_pem_private_key):
-        try:
-            return loader(data, password=password)
-        except (ValueError, TypeError):
-            continue
-        except UnsupportedAlgorithm as e:
-            raise ValueError(f"This key type can't be read on the server ({e}) — for passphrase-protected OpenSSH keys "
-                             "the Python package bcrypt is required")
-    raise ValueError("Invalid private key or wrong passphrase")
-
-
-def unencrypted_private_key(text, passphrase=None):
-    """Returns the key in OpenSSH format without passphrase, as ssh can't ask for it in a background job."""
-
-    from cryptography.hazmat.primitives import serialization
-
-    if not passphrase:
-        return normalize_private_key(text)
-    key = load_private_key(text, passphrase)
-    return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
-                             serialization.NoEncryption()).decode()
-
-
-def write_private_file(content, prefix, temp_files):
-    """Writes content to a temporary file only the NetPAC user can read and remembers it for cleanup."""
-
-    fd, file_path = tempfile.mkstemp(prefix=prefix)
-    with os.fdopen(fd, "w") as f:
-        f.write(content)
-    temp_files.append(file_path)
-    return file_path
-
-
-def remove_temp_files(temp_files):
-    """Deletes the temporary key and vault files of a job."""
-
-    for file_path in temp_files:
-        try:
-            os.remove(file_path)
-        except OSError:
-            # the temporary file is already gone
-            pass
-
-
-BACKEND_KEYS = ("backend_id", "name", "backend_type", "url", "verify_tls", "ca_cert", "vault_mount", "vault_namespace",
-                "auth_method", "role_id", "encrypted_credential", "last_test_at", "last_test_result")
-
-
-def load_secret_backends(cur, backend_id=None):
-    """Returns the external secret backends (all, or the one with this ID) as dicts."""
-
-    sql = f"SELECT {', '.join(BACKEND_KEYS)} FROM secret_backends"
-    if backend_id is None:
-        cur.execute(sql + " ORDER BY name")
-    else:
-        cur.execute(sql + " WHERE backend_id = %s", (backend_id,))
-    backends = []
-    for row in cur.fetchall():
-        backend = dict(zip(BACKEND_KEYS, row))
-        backend["credential_set"] = bool(backend["encrypted_credential"])
-        backends.append(backend)
-    return backends
-
-
-def secret_backend_map():
-    """Returns {backend_id: backend} for the secret forms."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        return {b["backend_id"]: b for b in load_secret_backends(cur)}
-    finally:
-        cur.close()
-        conn.close()
-
-
-def backend_client(backend):
-    """Returns a client for a stored backend; raises SecretBackendError if it can't be used."""
-
-    if not backend["encrypted_credential"]:
-        raise SecretBackendError(f"Secret backend '{backend['name']}' has no credential")
-    try:
-        credential = encryption.decrypt(backend["encrypted_credential"])
-    except Exception as e:
-        raise SecretBackendError(f"The credential of secret backend '{backend['name']}' can't be decrypted") from e
-    return make_client(backend, credential)
-
-
-def fetch_external_secret(cur, clients, name, backend_id, reference):
-    """Reads one value from an external backend, reusing the client (and its login) within a job."""
-
-    if backend_id not in clients:
-        backends = load_secret_backends(cur, backend_id) if backend_id else []
-        if not backends:
-            raise ValueError(f"Secret '{name}' uses a secret backend that no longer exists")
-        try:
-            clients[backend_id] = (backends[0], backend_client(backends[0]))
-        except SecretBackendError as e:
-            raise ValueError(f"Secret '{name}' could not be loaded: {e}") from e
-    backend, client = clients[backend_id]
-    try:
-        return backend, client.fetch(reference)
-    except SecretBackendError as e:
-        raise ValueError(f"Secret '{name}' could not be loaded from {backend['name']}: {e}") from e
-
-
-def job_user(cur, job_id):
-    """Returns the user who started a job, for the audit log."""
-
-    if job_id is None:
-        return "executor"
-    cur.execute("SELECT user_id FROM history_jobs WHERE job_id = %s", (job_id,))
-    row = cur.fetchone()
-    return row[0] if row else "executor"
-
-
-def prepare_job_secrets(cur, secret_names, env, temp_files, job_id=None):
-    """Loads the selected secrets into the job environment and returns the matching Ansible arguments.
-
-    Local secrets are decrypted; external ones are read from Vault / OpenBao or Bitwarden right now,
-    so a rotated password is used by the next job without changes in NetPAC.
-    """
-
-    ansible_args = []
-    key_passed = False
-    clients = {}
-    try:
-        for num, name in enumerate(secret_names, 1):
-            if not name:
-                continue
-            cur.execute("""SELECT secret_type, username, encrypted_password, encrypted_passphrase, source, backend_id,
-                                  reference, passphrase_reference
-                           FROM secrets WHERE name = %s""", (name,))
-            row = cur.fetchone()
-            if not row:
-                raise ValueError(f"Secret '{name}' not found (deleted or renamed?)")
-
-            secret_type, username, value_enc, passphrase_enc, source, backend_id, reference, passphrase_ref = row
-            if (source or "local") == "local":
-                if not value_enc:
-                    raise ValueError(f"Secret '{name}' has no stored value — edit it and enter the value again")
-                value = encryption.decrypt(value_enc)
-                passphrase = encryption.decrypt(passphrase_enc) if passphrase_enc else None
-            else:
-                backend, value = fetch_external_secret(cur, clients, name, backend_id, reference)
-                passphrase = None
-                if secret_type == "ssh_key" and passphrase_ref:
-                    passphrase = fetch_external_secret(cur, clients, name, backend_id, passphrase_ref)[1]
-                if secret_type == "ssh_key":
-                    value = normalize_private_key(value)
-                audit("secret.fetch", name, f"job #{job_id}, from {backend['name']}", user=job_user(cur, job_id))
-
-            env[f"SECRET_{num}_TYPE"] = secret_type
-            env[f"SECRET_{num}_USERNAME"] = username or ""
-
-            if secret_type == "ssh_key":
-                try:
-                    key_text = unencrypted_private_key(value, passphrase)
-                except ValueError as e:
-                    raise ValueError(f"Secret '{name}': {e}") from e
-                key_file = write_private_file(key_text, "netpac_key_", temp_files)
-                env[f"SECRET_{num}_KEYFILE"] = key_file
-                if not key_passed:
-                    ansible_args += ["--private-key", key_file] + (["--user", username] if username else [])
-                    key_passed = True
-            elif secret_type == "vault_password":
-                vault_file = write_private_file(value, "netpac_vault_", temp_files)
-                env[f"SECRET_{num}_VAULTFILE"] = vault_file
-                ansible_args += ["--vault-id", f"{re.sub(r'[^A-Za-z0-9_.-]', '_', name)}@{vault_file}"]
-            else:
-                env[f"SECRET_{num}_PASSWORD"] = value
-    finally:
-        for _, client in clients.values():
-            client.close()
-    return ansible_args
 
 
 def parse_secret_form(form, existing=None, backends=None):
@@ -7492,60 +5515,7 @@ def delete_secret(secret_id):
 # --------------------
 
 
-def ensure_backup_dir():
-    """Creates the backup folder and restricts it to the NetPAC user."""
-
-    try:
-        os.makedirs(BACKUP_DIR, mode=0o700, exist_ok=True)
-        os.chmod(BACKUP_DIR, 0o700)
-        for path in glob.glob(os.path.join(BACKUP_DIR, "*.sql")):
-            os.chmod(path, 0o600)
-    except OSError as e:
-        logger.error(f"Could not restrict permissions of {BACKUP_DIR}: {e}")
-
-
-def open_private(path):
-    """Opens a file for writing that only the owner can read (0600)."""
-
-    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w")
-
-
 ensure_backup_dir()
-
-
-def run_backup_background(backup_type, filename, output_path, tables):
-    """Creates a database backup with mysqldump."""
-
-    mysqldump = shutil.which("mysqldump") or "/usr/bin/mysqldump"
-
-    env = tool_env()
-
-    try:
-        with open_private(output_path) as f:
-            result = subprocess.run(
-                [mysqldump, f"--defaults-extra-file={DB_CNF_FILE}", "--single-transaction", "--routines", db_database] + tables,
-                stdout=f,
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=300,
-                env=env
-            )
-
-        if result.returncode == 0:
-            logger.info(f"Backup completed: {filename} ({backup_type})")
-        else:
-            if os.path.exists(output_path):
-                os.remove(output_path)
-            logger.error(f"Backup failed: {result.stderr}")
-
-    except subprocess.TimeoutExpired:
-        if os.path.exists(output_path):
-            os.remove(output_path)
-        logger.error(f"Backup timed out: {filename}")
-    except Exception as e:
-        if os.path.exists(output_path):
-            os.remove(output_path)
-        logger.error(f"Backup error: {e}")
 
 
 @app.route("/settings/backup", methods=["POST"])
@@ -7791,111 +5761,6 @@ _metrics_cache = {"at": 0.0, "text": None}
 MONITORING_DIR = os.path.join(os.path.dirname(BASE_DIR), "monitoring")
 MONITORING_FILES = {"dashboard": ("grafana", "netpac-dashboard.json"),
                     "alerts": ("prometheus", "netpac-alerts.yml")}
-
-
-def newest_backup_time():
-    """Returns the modification time of the newest backup file, or None."""
-
-    try:
-        times = [entry.stat().st_mtime for entry in os.scandir(BACKUP_DIR) if entry.name.endswith(".sql")]
-    except OSError:
-        return None
-    return max(times) if times else None
-
-
-def collect_metrics():
-    """Returns [(name, labels, value)] for /metrics, read from the database and a few files."""
-
-    samples = [("netpac_build_info", {"version": APP_VERSION}, 1)]
-    try:
-        conn = get_db()
-    except Exception as e:
-        logger.error(f"Metrics: database not reachable: {e}")
-        return samples + [("netpac_database_up", {}, 0)]
-    samples.append(("netpac_database_up", {}, 1))
-
-    cur = conn.cursor()
-    try:
-        cur.execute("SELECT metric, labels, value FROM metric_counters")
-        archived = {(metric, labels): value for metric, labels, value in cur.fetchall()}
-
-        cur.execute(f"""SELECT job_type, status, COUNT(*), COALESCE(SUM(duration), 0) FROM history_jobs
-                        WHERE status IN ({', '.join(['%s'] * len(FINAL_STATUSES))}) GROUP BY job_type, status""",
-                    FINAL_STATUSES)
-        live = {}
-        for job_type, status, count, duration in cur.fetchall():
-            key = (job_type or "python", status)
-            old_count, old_duration = live.get(key, (0, 0))
-            live[key] = (old_count + count, old_duration + float(duration))
-        for job_type in JOB_TYPES:
-            total_duration = archived.get(("job_duration_seconds", labels_key({"type": job_type})), 0)
-            for status in FINAL_STATUSES:
-                count, duration = live.get((job_type, status), (0, 0))
-                total_duration += duration
-                samples.append(("netpac_jobs_total", {"type": job_type, "status": status},
-                                count + archived.get(("jobs", labels_key({"status": status, "type": job_type})), 0)))
-            samples.append(("netpac_job_duration_seconds_total", {"type": job_type}, total_duration))
-
-        cur.execute("SELECT status, COUNT(*) FROM history_jobs WHERE status IN ('planned', 'running') GROUP BY status")
-        active = dict(cur.fetchall())
-        samples.append(("netpac_jobs", {"state": "queued"}, active.get("planned", 0)))
-        samples.append(("netpac_jobs", {"state": "running"}, active.get("running", 0)))
-        cur.execute("SELECT TIMESTAMPDIFF(SECOND, MIN(started_at), NOW()) FROM history_jobs WHERE status = 'planned'")
-        samples.append(("netpac_queue_oldest_job_age_seconds", {}, max(cur.fetchone()[0] or 0, 0)))
-
-        for service in ("scheduler", "executor"):
-            age = heartbeat_age(cur, service)
-            samples.append(("netpac_service_up", {"service": service},
-                            int(age is not None and age <= HEARTBEAT_MAX_AGE)))
-            if age is not None:
-                samples.append(("netpac_service_heartbeat_age_seconds", {"service": service}, max(age, 0)))
-
-        cur.execute("SELECT is_active, COUNT(*) FROM schedule_jobs GROUP BY is_active")
-        schedules = dict(cur.fetchall())
-        samples.append(("netpac_schedules", {"state": "active"}, schedules.get(1, 0)))
-        samples.append(("netpac_schedules", {"state": "inactive"}, schedules.get(0, 0)))
-
-        cur.execute("""SELECT SUM(is_active = 1 AND netbox_missing = 0), SUM(is_active = 0 AND netbox_missing = 0),
-                              SUM(netbox_missing = 1) FROM hosts""")
-        active_hosts, inactive_hosts, missing_hosts = cur.fetchone()
-        samples.append(("netpac_hosts", {"state": "active"}, active_hosts or 0))
-        samples.append(("netpac_hosts", {"state": "inactive"}, inactive_hosts or 0))
-        samples.append(("netpac_hosts", {"state": "missing_in_netbox"}, missing_hosts or 0))
-        cur.execute("SELECT COUNT(*) FROM host_groups")
-        samples.append(("netpac_groups", {}, cur.fetchone()[0]))
-
-        cur.execute("SELECT source, COUNT(*) FROM secrets GROUP BY source")
-        by_source = dict(cur.fetchall())
-        for source in SECRET_SOURCES:
-            samples.append(("netpac_secrets", {"source": source}, by_source.get(source, 0)))
-
-        cur.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'login.failed'")
-        samples.append(("netpac_login_failures_total", {},
-                        cur.fetchone()[0] + archived.get(("login_failures", labels_key({})), 0)))
-
-        cur.execute("SELECT url, UNIX_TIMESTAMP(last_sync_at), last_sync_result FROM netbox_settings WHERE id = 1")
-        row = cur.fetchone()
-        if row and row[0] and row[1]:
-            samples.append(("netpac_netbox_last_sync_timestamp_seconds", {}, row[1]))
-            samples.append(("netpac_netbox_last_sync_success", {}, int(not (row[2] or "").startswith("Failed"))))
-
-        cur.execute("SELECT username, name, UNIX_TIMESTAMP(expires_at) FROM api_tokens")
-        for username, name, expires in cur.fetchall():
-            samples.append(("netpac_api_token_expiry_timestamp_seconds", {"user": username, "name": name}, expires))
-    except Exception as e:
-        logger.error(f"Metrics collection failed: {e}")
-    finally:
-        cur.close()
-        conn.close()
-
-    expiry = get_ssl_info().get("not_valid_after")
-    if expiry:
-        samples.append(("netpac_tls_certificate_expiry_timestamp_seconds", {},
-                        (expiry if expiry.tzinfo else expiry.replace(tzinfo=timezone.utc)).timestamp()))
-    backup_time = newest_backup_time()
-    if backup_time:
-        samples.append(("netpac_last_backup_timestamp_seconds", {}, backup_time))
-    return samples
 
 
 @app.route("/metrics")

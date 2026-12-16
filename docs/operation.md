@@ -50,7 +50,7 @@ bash maintenance/update_netpac.sh
 Jobs are started by the service **netpac-executor**:
 
 - Every job is first queued (status **queued**) and starts as soon as a slot is free. Up to 5 jobs
-  run in parallel (`MAX_PARALLEL_JOBS` in `app/netpac.py`).
+  run in parallel (`MAX_PARALLEL_JOBS` in `app/netpacapp/services/executor.py`).
 - A host is only used by one job at a time, no matter which script or playbook. The check uses
   the actual hosts behind the target: an update playbook can run against the groups *routers* and
   *switches* in parallel, but if both contain the same host, the second job waits.

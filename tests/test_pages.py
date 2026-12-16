@@ -18,6 +18,11 @@ if os.environ.get("NETPAC_TEST_PAGES") != "1":
     pytest.skip("needs a database and config/secret.env (runs on GitHub Actions)", allow_module_level=True)
 
 import netpac
+from netpacapp.services import job_secrets
+from netpacapp.services.housekeeping import cleanup_job_history
+from netpacapp.services.job_queue import resolve_job_hosts
+from netpacapp.services.netbox import load_inventory_vars
+from netpacapp.services.scheduling import load_jobs_from_db
 
 LOG_FILE = Path("/var/log/netpac/netpac.log")
 
@@ -345,7 +350,7 @@ def test_netbox_sync(client, netbox_url):
     conn = netpac.get_db()
     try:
         with conn.cursor() as cur:
-            inventory = netpac.load_inventory_vars(cur, ["nb-sw01"])
+            inventory = load_inventory_vars(cur, ["nb-sw01"])
     finally:
         conn.close()
     assert inventory == {"nb-sw01": {"ansible_host": "10.9.0.1", "ansible_port": 2222, "vlans": [10, 20]}}
@@ -358,7 +363,7 @@ def test_netbox_sync(client, netbox_url):
     try:
         with conn.cursor() as cur:
             with pytest.raises(ValueError):
-                netpac.resolve_job_hosts(cur, "nb-sw02", "ansible")
+                resolve_job_hosts(cur, "nb-sw02", "ansible")
     finally:
         conn.close()
     post(client, "/hosts/delete", {"hostname": "nb-sw02"})
@@ -391,7 +396,7 @@ def test_history_retention_is_saved_and_used(client):
 
     post(client, "/settings/retention", {"history_retention_days": "0"})
     assert netpac.get_history_retention_days() == 0
-    assert netpac.cleanup_job_history() == 0
+    assert cleanup_job_history() == 0
     execute("DELETE FROM app_settings WHERE name = 'history_retention_days'")
 
 
@@ -427,12 +432,12 @@ def test_external_secret_is_read_when_a_job_starts(client, monkeypatch):
     assert b'value="network/core#password"' in log_in(client, "admin").get(f"/secrets/edit/{secret_id}").data
     assert b"Vault test" in log_in(client, "admin").get("/settings?tab=backends").data
 
-    monkeypatch.setattr(netpac, "make_client", lambda backend, credential: FakeSecretClient())
+    monkeypatch.setattr(job_secrets, "make_client", lambda backend, credential: FakeSecretClient())
     env, temp_files = {}, []
     conn = netpac.get_db()
     try:
         with conn.cursor() as cur:
-            netpac.prepare_job_secrets(cur, ["vault-core"], env, temp_files, job_id=None)
+            job_secrets.prepare_job_secrets(cur, ["vault-core"], env, temp_files, job_id=None)
     finally:
         conn.close()
     assert env["SECRET_1_USERNAME"] == "admin" and env["SECRET_1_PASSWORD"] == "value-of-network/core#password"
@@ -488,7 +493,7 @@ def test_metrics_endpoint_and_counters_survive_the_cleanup(client):
     before = jobs_total(metrics_text(client, token).data.decode(), "ansible", "failed")
     netpac.set_app_setting("history_retention_days", 30)
     try:
-        assert netpac.cleanup_job_history() >= 1
+        assert cleanup_job_history() >= 1
     finally:
         execute("DELETE FROM app_settings WHERE name = 'history_retention_days'")
     assert execute_rows("SELECT COUNT(*) FROM history_jobs WHERE script_name = 'old.yml'")[0][0] == 0
@@ -497,3 +502,12 @@ def test_metrics_endpoint_and_counters_survive_the_cleanup(client):
     for kind in ("dashboard", "alerts"):
         assert log_in(client, "admin").get(f"/settings/metrics/download/{kind}").status_code == 200
     post(client, "/settings/metrics", {})
+
+
+def test_scheduler_start_removes_inactive_stored_schedules_without_reading_them():
+    # Older versions stored schedules with a reference to netpac.trigger_schedule_job; the scheduler service
+    # no longer loads netpac.py, so it must drop such entries by id instead of unpickling them
+    execute("INSERT INTO apscheduler_jobs (id, next_run_time, job_state) VALUES ('stale-test', NULL, %s)",
+            (b"not a pickled job",))
+    load_jobs_from_db()
+    assert execute_rows("SELECT COUNT(*) FROM apscheduler_jobs WHERE id = 'stale-test'")[0][0] == 0
