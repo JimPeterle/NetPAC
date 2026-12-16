@@ -1,0 +1,75 @@
+# Prometheus alert rules for NetPAC. Add this file to rule_files in prometheus.yml.
+# The scrape job is expected to be called "netpac" (see Settings → Metrics); adjust thresholds as needed.
+groups:
+  - name: netpac
+    rules:
+      - alert: NetPACUnreachable
+        expr: up{job="netpac"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "NetPAC {{ $labels.instance }} can't be scraped"
+          description: "Prometheus can't read the metrics: web service down, wrong token or metrics endpoint disabled."
+
+      - alert: NetPACDatabaseDown
+        expr: netpac_database_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "NetPAC {{ $labels.instance }} can't reach its database"
+
+      - alert: NetPACServiceDown
+        expr: netpac_service_up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "NetPAC {{ $labels.service }} on {{ $labels.instance }} is not running"
+          description: "No heartbeat for more than 90 seconds. Without the executor no job starts, without the scheduler no schedule runs."
+
+      - alert: NetPACQueueStuck
+        expr: netpac_queue_oldest_job_age_seconds > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Jobs on NetPAC {{ $labels.instance }} have been waiting for more than 15 minutes"
+          description: "A host is used by one job at a time; a long-running job may block the queue."
+
+      - alert: NetPACJobFailures
+        expr: sum by (instance) (increase(netpac_jobs_total{status=~"failed|timeout"}[1h])) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }} NetPAC jobs failed in the last hour on {{ $labels.instance }}"
+
+      - alert: NetPACCertificateExpiresSoon
+        expr: netpac_tls_certificate_expiry_timestamp_seconds - time() < 14 * 86400
+        labels:
+          severity: warning
+        annotations:
+          summary: "The TLS certificate of NetPAC {{ $labels.instance }} expires in {{ $value | humanizeDuration }}"
+
+      - alert: NetPACApiTokenExpiresSoon
+        expr: (netpac_api_token_expiry_timestamp_seconds - time()) < 7 * 86400 > 0
+        labels:
+          severity: info
+        annotations:
+          summary: "API token '{{ $labels.name }}' of {{ $labels.user }} expires in {{ $value | humanizeDuration }}"
+
+      - alert: NetPACNetBoxSyncFailed
+        expr: netpac_netbox_last_sync_success == 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The last NetBox sync of NetPAC {{ $labels.instance }} failed"
+
+      - alert: NetPACLoginFailures
+        expr: increase(netpac_login_failures_total[15m]) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }} failed logins on NetPAC {{ $labels.instance }} in 15 minutes"

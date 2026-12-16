@@ -1,5 +1,5 @@
 {% macro settings_tabs(active, links=False) %}
-{% set tabs = [('user', 'User'), ('netbox', 'NetBox'), ('backends', 'Secret backends'), ('radius', 'Radius'), ('notifications', 'Notifications'), ('git', 'Git'), ('ssl', 'SSL/TLS'), ('backup', 'Backup'), ('logs', 'Logs')] %}
+{% set tabs = [('user', 'User'), ('netbox', 'NetBox'), ('backends', 'Secret backends'), ('radius', 'Radius'), ('notifications', 'Notifications'), ('git', 'Git'), ('ssl', 'SSL/TLS'), ('backup', 'Backup'), ('logs', 'Logs'), ('metrics', 'Metrics')] %}
 {% if not can('admin') %}{% set tabs = [('user', 'User'), ('netbox', 'NetBox')] if can('operator') else [('user', 'User')] %}{% endif %}
 <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; border-bottom: 1px solid var(--border);">
     {% for key, label in tabs %}

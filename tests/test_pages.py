@@ -7,6 +7,7 @@ these tests only run with NETPAC_TEST_PAGES=1.
 import http.server
 import json
 import os
+import re
 import threading
 import urllib.parse
 from pathlib import Path
@@ -21,7 +22,7 @@ import netpac
 LOG_FILE = Path("/var/log/netpac/netpac.log")
 
 # Endpoints that are no page of the logged-in area
-NOT_A_PAGE = {"static", "login", "totp_setup", "totp_verify", "favicon", "apple_touch_icon"}
+NOT_A_PAGE = {"static", "login", "totp_setup", "totp_verify", "favicon", "apple_touch_icon", "metrics"}
 
 # Every GET page without URL parameters, so new pages are tested automatically
 PAGES = sorted(rule.rule for rule in netpac.app.url_map.iter_rules()
@@ -451,3 +452,48 @@ def test_external_secret_is_read_when_a_job_starts(client, monkeypatch):
     post(client, f"/secrets/delete/{secret_id}")
     post(client, f"/settings/secret_backends/delete/{backend_id}")
     assert execute_rows("SELECT COUNT(*) FROM secret_backends WHERE backend_id = %s", (backend_id,))[0][0] == 0
+
+
+def metrics_text(client, token):
+    netpac._metrics_cache["text"] = None
+    return client.get("/metrics", headers={"Authorization": f"Bearer {token}"} if token else {})
+
+
+def jobs_total(text, job_type, status):
+    match = re.search(rf'^netpac_jobs_total{{status="{status}",type="{job_type}"}} (\d+)$', text, re.MULTILINE)
+    return int(match.group(1))
+
+
+def test_metrics_endpoint_and_counters_survive_the_cleanup(client):
+    post(client, "/settings/metrics", {})
+    assert client.get("/metrics").status_code == 404
+
+    post(client, "/settings/metrics", {"metrics_enabled": "on"})
+    post(client, "/settings/metrics/token")
+    with log_in(client, "admin").session_transaction() as session:
+        assert "new_metrics_token" in session
+    page = log_in(client, "admin").get("/settings?tab=metrics").data.decode()
+    token = re.search(r"(npmet-[A-Za-z0-9_-]+)", page).group(1)
+
+    assert metrics_text(client, None).status_code == 401
+    assert metrics_text(client, "npmet-wrong").status_code == 401
+    response = metrics_text(client, token)
+    assert response.status_code == 200 and response.mimetype == "text/plain"
+    text = response.data.decode()
+    assert f'netpac_build_info{{version="{netpac.APP_VERSION}"}} 1' in text
+    assert "netpac_database_up 1" in text and 'netpac_service_up{service="executor"}' in text
+
+    execute("""INSERT INTO history_jobs (script_name, user_id, status, output, started_at, finished_at, duration, job_type)
+               VALUES ('old.yml', 'admin', 'failed', '', NOW() - INTERVAL 400 DAY, NOW() - INTERVAL 400 DAY, 7, 'ansible')""")
+    before = jobs_total(metrics_text(client, token).data.decode(), "ansible", "failed")
+    netpac.set_app_setting("history_retention_days", 30)
+    try:
+        assert netpac.cleanup_job_history() >= 1
+    finally:
+        execute("DELETE FROM app_settings WHERE name = 'history_retention_days'")
+    assert execute_rows("SELECT COUNT(*) FROM history_jobs WHERE script_name = 'old.yml'")[0][0] == 0
+    assert jobs_total(metrics_text(client, token).data.decode(), "ansible", "failed") == before
+
+    for kind in ("dashboard", "alerts"):
+        assert log_in(client, "admin").get(f"/settings/metrics/download/{kind}").status_code == 200
+    post(client, "/settings/metrics", {})

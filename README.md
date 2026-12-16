@@ -45,7 +45,7 @@ encrypted credentials and user roles.
 **Security and operation**
 - Local users or RADIUS, two-factor authentication (TOTP) for everyone
 - Roles: Admin, Operator, Viewer
-- Audit log, e-mail and Matrix notifications, health page
+- Audit log, e-mail and Matrix notifications, health page, Prometheus metrics with Grafana dashboard
 - No external resources: everything is served locally, also in networks without internet
 - Light and dark mode
 

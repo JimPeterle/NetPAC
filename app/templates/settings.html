@@ -797,6 +797,80 @@
     </div>
 </div>
 
+{% if is_admin %}
+<div id="tabMetrics" style="{{ 'display: none;' if active_tab != 'metrics' else '' }}">
+    <div class="content-card" style="margin-top: 0;">
+        <div class="card-header">
+            <h3 class="card-title">Prometheus metrics</h3>
+            <span class="card-badge">{{ 'Enabled' if metrics_config.enabled else 'Disabled' }}</span>
+        </div>
+        <div class="card-body" style="padding: 30px;">
+            <p class="settings-description" style="margin-bottom: 20px;">
+                NetPAC offers its state at <code>{{ metrics_config.url }}</code> in the Prometheus format: jobs, queue, services,
+                hosts, certificate and backups. Collecting, storing and alerting is done by your own Prometheus
+                (or a compatible system such as VictoriaMetrics, Grafana Alloy, Zabbix or Checkmk).
+            </p>
+            <form method="POST" action="{{ url_for('save_metrics_settings') }}" style="margin-bottom: 24px;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; margin-bottom: 16px;">
+                    <input type="checkbox" name="metrics_enabled" {% if metrics_config.enabled %}checked{% endif %} style="width: 16px; height: 16px; accent-color: var(--accent);">
+                    Enable the metrics endpoint
+                </label>
+                <button type="submit" class="action-button action-button-primary"><span>Save</span></button>
+            </form>
+
+            <h4 style="margin: 0 0 8px;">Token</h4>
+            {% if metrics_config.new_token %}
+            <div style="margin-bottom: 12px; padding: 12px 16px; background: var(--success-dim); border: 1px solid var(--success); border-radius: 8px;">
+                <div style="font-size: 14px; color: var(--success); margin-bottom: 6px;">New token — copy it now, it is shown only once:</div>
+                <code style="word-break: break-all; user-select: all;">{{ metrics_config.new_token }}</code>
+            </div>
+            {% endif %}
+            <p class="settings-description" style="margin-bottom: 12px;">
+                Prometheus sends the token as Bearer token. It can only read the metrics, nothing else.
+                {% if not metrics_config.token_set %}<strong>No token yet — the endpoint answers 401 until you create one.</strong>{% endif %}
+            </p>
+            <form method="POST" action="{{ url_for('create_metrics_token') }}" style="margin-bottom: 24px;"
+                  {% if metrics_config.token_set %}onsubmit="return confirm('Create a new token? The current token stops working.');"{% endif %}>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                <button type="submit" class="action-button action-button-secondary">
+                    <span>{{ 'Create new token' if metrics_config.token_set else 'Create token' }}</span>
+                </button>
+            </form>
+
+            <h4 style="margin: 0 0 8px;">Prometheus configuration</h4>
+            <p class="settings-description" style="margin-bottom: 8px;">
+                Save the token in a file on the Prometheus server (e.g. <code>/etc/prometheus/netpac_token</code>, readable only by Prometheus) and add:
+            </p>
+            <pre style="background: var(--bg-table-head); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; font-size: 0.8rem; overflow-x: auto; margin-bottom: 8px;">scrape_configs:
+  - job_name: netpac
+    scheme: https
+    scrape_interval: 60s
+    authorization:
+      credentials_file: /etc/prometheus/netpac_token
+    static_configs:
+      - targets: ['{{ metrics_config.host }}']
+    # with a self-signed certificate: copy it to the Prometheus server and add
+    # tls_config:
+    #   ca_file: /etc/prometheus/netpac.crt</pre>
+            <p class="settings-description" style="margin-bottom: 20px;">
+                Values are refreshed at most every 10 seconds; a scrape interval of 30 to 60 seconds is enough.
+            </p>
+
+            <h4 style="margin: 0 0 8px;">Dashboard and alerts</h4>
+            <p class="settings-description" style="margin-bottom: 12px;">
+                Import the dashboard in Grafana (Dashboards → New → Import → Upload JSON) and choose your Prometheus data source.
+                Add the alert rules to <code>rule_files</code> in your Prometheus configuration.
+            </p>
+            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                <a href="{{ url_for('download_monitoring_file', kind='dashboard') }}" class="action-button action-button-secondary"><span>Grafana dashboard (JSON)</span></a>
+                <a href="{{ url_for('download_monitoring_file', kind='alerts') }}" class="action-button action-button-secondary"><span>Prometheus alert rules (YAML)</span></a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
 <div id="tabLogs" style="{{ 'display: none;' if active_tab != 'logs' else '' }}">
     <div class="content-card" style="margin-top: 0;">
         <div class="card-header">
@@ -1190,7 +1264,7 @@
 {% block extra_js %}
 <script>
     function switchSettingsTab(tab) {
-        const tabs = { user: 'tabUser', netbox: 'tabNetbox', backends: 'tabBackends', radius: 'tabRadius', notifications: 'tabNotifications', git: 'tabGit', logs: 'tabLogs', backup: 'tabBackup', ssl: 'tabSsl' };
+        const tabs = { user: 'tabUser', netbox: 'tabNetbox', backends: 'tabBackends', radius: 'tabRadius', notifications: 'tabNotifications', git: 'tabGit', logs: 'tabLogs', backup: 'tabBackup', ssl: 'tabSsl', metrics: 'tabMetrics' };
 
         Object.entries(tabs).forEach(([key, id]) => {
             const el = document.getElementById(id);

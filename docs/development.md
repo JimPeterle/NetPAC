@@ -10,6 +10,7 @@
 | `database/migrations/` | Database changes as numbered SQL files, applied automatically on start |
 | `docker/` | Dockerfile, docker-compose.yml, entrypoint and Gunicorn configuration of the image |
 | `docs/` | This documentation and screenshots |
+| `monitoring/` | Grafana dashboard and Prometheus alert rules for the metrics endpoint |
 | `tests/` | Automated tests (pytest) |
 | `.github/workflows/` | GitHub Actions: tests, CodeQL, Docker image |
 

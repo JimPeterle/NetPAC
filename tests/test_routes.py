@@ -7,8 +7,8 @@ import pytest
 
 SOURCE = Path(__file__).resolve().parent.parent / "app" / "netpac.py"
 
-# Routes without login: login steps and icons
-PUBLIC_ROUTES = {"login", "totp_setup", "totp_verify", "totp_abort", "favicon", "apple_touch_icon"}
+# Routes without login: login steps, icons and the Prometheus metrics (with their own token)
+PUBLIC_ROUTES = {"login", "totp_setup", "totp_verify", "totp_abort", "favicon", "apple_touch_icon", "metrics"}
 
 # POST routes every logged-in user may use (own password, own settings, logout)
 POST_WITHOUT_ROLE = {"login", "totp_setup", "totp_verify", "totp_abort", "settings", "change_password", "logout"}

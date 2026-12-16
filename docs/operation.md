@@ -72,6 +72,43 @@ Jobs are started by the service **netpac-executor**:
 - Log files are in `/var/log/netpac`, rotated weekly and kept for 8 weeks. Admins can view them under
   **Settings → Logs**, on the server with `netpac logs`.
 
+## Metrics (Prometheus)
+
+NetPAC can offer its state in the Prometheus format at `https://<server>/metrics`. NetPAC itself
+doesn't store or show this data over time: you need your own Prometheus (or a compatible system such as
+VictoriaMetrics, Grafana Alloy, Zabbix or Checkmk) and, for dashboards, your own Grafana.
+
+1. **Settings → Metrics**: enable the endpoint and create a token. The token can only read the metrics
+   and is shown once; a new token replaces the old one.
+2. Save the token on the Prometheus server, e.g. in `/etc/prometheus/netpac_token`, and add the
+   scrape job shown on the page (`authorization.credentials_file`). With a self-signed certificate,
+   copy it to the Prometheus server and set `tls_config.ca_file`.
+3. Optional: download the **Grafana dashboard** and the **alert rules** on the same page (also in the
+   repository under `monitoring/`). Import the dashboard in Grafana under *Dashboards → New → Import*,
+   add the rules to `rule_files` in `prometheus.yml`.
+
+Without a valid token the endpoint answers 401; while it is disabled, 404. Values are computed from the
+database and refreshed at most every 10 seconds.
+
+| Metric | Content |
+|---|---|
+| `netpac_jobs_total{type,status}` | Finished jobs (completed, failed, timeout, cancelled) |
+| `netpac_job_duration_seconds_total{type}` | Summed run time; divided by `netpac_jobs_total` gives the average |
+| `netpac_jobs{state}` | Jobs queued and running now |
+| `netpac_queue_oldest_job_age_seconds` | How long the oldest queued job is waiting |
+| `netpac_service_up{service}`, `netpac_service_heartbeat_age_seconds{service}` | Scheduler and executor alive |
+| `netpac_database_up` | Database reachable |
+| `netpac_schedules{state}`, `netpac_hosts{state}`, `netpac_groups`, `netpac_secrets{source}` | Inventory |
+| `netpac_login_failures_total` | Failed logins |
+| `netpac_netbox_last_sync_timestamp_seconds`, `netpac_netbox_last_sync_success` | Last NetBox sync |
+| `netpac_tls_certificate_expiry_timestamp_seconds` | Expiry of the web certificate |
+| `netpac_api_token_expiry_timestamp_seconds{user,name}` | Expiry of each API token |
+| `netpac_last_backup_timestamp_seconds` | Newest backup file |
+| `netpac_build_info{version}` | Running version |
+
+The counters don't go down when the job history or the audit log is cleaned up: deleted jobs and
+failed logins are added to stored totals first.
+
 ## Health page
 
 The **Health** page (admins only) shows the state of the database, scheduler, job executor, queue,

@@ -34,7 +34,7 @@ import traceback
 from cryptography.fernet import Fernet
 import base64
 import inspect
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import pyotp
 import qrcode
 import io
@@ -58,6 +58,8 @@ from db_migrations import run_migrations, MigrationError
 from queue_rules import jobs_conflict
 from secret_backends import (BACKEND_TYPES, VAULT_AUTH_METHODS, SECRET_SOURCES, SecretBackendError,
                             parse_backend_form, clean_reference, make_client)
+from metrics import (METRICS_CACHE_SECONDS, METRICS_ENABLED_SETTING, METRICS_TOKEN_SETTING, JOB_TYPES, FINAL_STATUSES,
+                     new_metrics_token, metrics_token_valid, labels_key, render as render_metrics)
 from retention import HISTORY_RETENTION_SETTING, parse_retention_days, stored_retention_days
 from validation import (MAX_SCRIPT_VARS, MAX_FORKS, validate_hostname, parse_var_count, validate_password, parse_extra_vars,
                         parse_forks, forks_info, forks_args)
@@ -840,17 +842,30 @@ def audit(action, target=None, details=None, user=None):
         logger.error(f"Audit log entry '{action}' failed: {e}")
 
 
+def add_archived_counts(cur, counts):
+    """Adds {(metric, labels key): value} to the archived counts, so metric counters survive the cleanup."""
+
+    rows = [(metric, labels, value) for (metric, labels), value in counts.items() if value]
+    if rows:
+        cur.executemany("INSERT INTO metric_counters (metric, labels, value) VALUES (%s, %s, %s) "
+                        "ON DUPLICATE KEY UPDATE value = value + VALUES(value)", rows)
+
+
 def cleanup_audit_log():
     """Deletes audit log entries older than AUDIT_RETENTION_DAYS."""
 
     conn = get_db()
     cur = conn.cursor()
     try:
+        cur.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'login.failed' "
+                    "AND created_at < DATE_SUB(NOW(), INTERVAL %s DAY)", (AUDIT_RETENTION_DAYS,))
+        add_archived_counts(cur, {("login_failures", labels_key({})): cur.fetchone()[0]})
         cur.execute("DELETE FROM audit_log WHERE created_at < DATE_SUB(NOW(), INTERVAL %s DAY)", (AUDIT_RETENTION_DAYS,))
         conn.commit()
         if cur.rowcount:
             scheduler_logger.info(f"Audit log cleanup: {cur.rowcount} entries older than {AUDIT_RETENTION_DAYS} days deleted")
     except Exception as e:
+        conn.rollback()
         scheduler_logger.error(f"Audit log cleanup failed: {e}")
     finally:
         cur.close()
@@ -1689,16 +1704,31 @@ def cleanup_job_history():
     try:
         while True:
             cur.execute("""
-                DELETE FROM history_jobs
+                SELECT job_id, job_type, status, COALESCE(duration, 0) FROM history_jobs
                 WHERE status NOT IN ('running', 'planned')
                 AND COALESCE(finished_at, started_at) < DATE_SUB(NOW(), INTERVAL %s DAY)
+                ORDER BY job_id
                 LIMIT %s
             """, (retention_days, HISTORY_CLEANUP_BATCH))
+            rows = cur.fetchall()
+            if not rows:
+                break
+            counts = {}
+            for _, job_type, status, duration in rows:
+                job_type = job_type or "python"
+                jobs_key = ("jobs", labels_key({"status": status, "type": job_type}))
+                duration_key = ("job_duration_seconds", labels_key({"type": job_type}))
+                counts[jobs_key] = counts.get(jobs_key, 0) + 1
+                counts[duration_key] = counts.get(duration_key, 0) + duration
+            add_archived_counts(cur, counts)
+            cur.execute(f"DELETE FROM history_jobs WHERE job_id IN ({', '.join(['%s'] * len(rows))})",
+                        [row[0] for row in rows])
             conn.commit()
-            deleted += cur.rowcount
-            if cur.rowcount < HISTORY_CLEANUP_BATCH:
+            deleted += len(rows)
+            if len(rows) < HISTORY_CLEANUP_BATCH:
                 break
     except Exception as e:
+        conn.rollback()
         scheduler_logger.error(f"Job history cleanup failed: {e}")
     finally:
         cur.close()
@@ -5613,6 +5643,13 @@ def settings():
     notification_config = load_notification_settings() if is_admin else {}
     notification_rules = load_notification_rules() if is_admin else []
     history_retention_days = get_history_retention_days() if is_admin else None
+    metrics_config = {}
+    if is_admin:
+        metrics_config = {"enabled": get_app_setting(METRICS_ENABLED_SETTING) == "1",
+                          "token_set": bool(get_app_setting(METRICS_TOKEN_SETTING)),
+                          "url": request.url_root.rstrip("/") + "/metrics",
+                          "host": request.host,
+                          "new_token": session.pop("new_metrics_token", None)}
     secret_backends, edit_backend = [], None
     if is_admin:
         conn = get_db()
@@ -5631,6 +5668,7 @@ def settings():
 
     return render_template("settings.html", history_retention_days=history_retention_days,
                         secret_backends=secret_backends, edit_backend=edit_backend, backend_types=BACKEND_TYPES,
+                        metrics_config=metrics_config,
                         vault_auth_methods=VAULT_AUTH_METHODS, logs=log_files, git_config=git_config,
                         user_method=user_method, users=users, backups=backup_files,
                         active_tab=active_tab, radius_config=radius_config, ssl_info=ssl_info_data,
@@ -7743,6 +7781,194 @@ def restore_backup():
               f"Restore '{safety_filename}' manually via SSH.", "danger")
 
     return redirect(url_for("settings", tab="backup"))
+
+
+# --------------------
+#   Metrics (Prometheus)
+# --------------------
+_metrics_cache = {"at": 0.0, "text": None}
+
+MONITORING_DIR = os.path.join(os.path.dirname(BASE_DIR), "monitoring")
+MONITORING_FILES = {"dashboard": ("grafana", "netpac-dashboard.json"),
+                    "alerts": ("prometheus", "netpac-alerts.yml")}
+
+
+def newest_backup_time():
+    """Returns the modification time of the newest backup file, or None."""
+
+    try:
+        times = [entry.stat().st_mtime for entry in os.scandir(BACKUP_DIR) if entry.name.endswith(".sql")]
+    except OSError:
+        return None
+    return max(times) if times else None
+
+
+def collect_metrics():
+    """Returns [(name, labels, value)] for /metrics, read from the database and a few files."""
+
+    samples = [("netpac_build_info", {"version": APP_VERSION}, 1)]
+    try:
+        conn = get_db()
+    except Exception as e:
+        logger.error(f"Metrics: database not reachable: {e}")
+        return samples + [("netpac_database_up", {}, 0)]
+    samples.append(("netpac_database_up", {}, 1))
+
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT metric, labels, value FROM metric_counters")
+        archived = {(metric, labels): value for metric, labels, value in cur.fetchall()}
+
+        cur.execute(f"""SELECT job_type, status, COUNT(*), COALESCE(SUM(duration), 0) FROM history_jobs
+                        WHERE status IN ({', '.join(['%s'] * len(FINAL_STATUSES))}) GROUP BY job_type, status""",
+                    FINAL_STATUSES)
+        live = {}
+        for job_type, status, count, duration in cur.fetchall():
+            key = (job_type or "python", status)
+            old_count, old_duration = live.get(key, (0, 0))
+            live[key] = (old_count + count, old_duration + float(duration))
+        for job_type in JOB_TYPES:
+            total_duration = archived.get(("job_duration_seconds", labels_key({"type": job_type})), 0)
+            for status in FINAL_STATUSES:
+                count, duration = live.get((job_type, status), (0, 0))
+                total_duration += duration
+                samples.append(("netpac_jobs_total", {"type": job_type, "status": status},
+                                count + archived.get(("jobs", labels_key({"status": status, "type": job_type})), 0)))
+            samples.append(("netpac_job_duration_seconds_total", {"type": job_type}, total_duration))
+
+        cur.execute("SELECT status, COUNT(*) FROM history_jobs WHERE status IN ('planned', 'running') GROUP BY status")
+        active = dict(cur.fetchall())
+        samples.append(("netpac_jobs", {"state": "queued"}, active.get("planned", 0)))
+        samples.append(("netpac_jobs", {"state": "running"}, active.get("running", 0)))
+        cur.execute("SELECT TIMESTAMPDIFF(SECOND, MIN(started_at), NOW()) FROM history_jobs WHERE status = 'planned'")
+        samples.append(("netpac_queue_oldest_job_age_seconds", {}, max(cur.fetchone()[0] or 0, 0)))
+
+        for service in ("scheduler", "executor"):
+            age = heartbeat_age(cur, service)
+            samples.append(("netpac_service_up", {"service": service},
+                            int(age is not None and age <= HEARTBEAT_MAX_AGE)))
+            if age is not None:
+                samples.append(("netpac_service_heartbeat_age_seconds", {"service": service}, max(age, 0)))
+
+        cur.execute("SELECT is_active, COUNT(*) FROM schedule_jobs GROUP BY is_active")
+        schedules = dict(cur.fetchall())
+        samples.append(("netpac_schedules", {"state": "active"}, schedules.get(1, 0)))
+        samples.append(("netpac_schedules", {"state": "inactive"}, schedules.get(0, 0)))
+
+        cur.execute("""SELECT SUM(is_active = 1 AND netbox_missing = 0), SUM(is_active = 0 AND netbox_missing = 0),
+                              SUM(netbox_missing = 1) FROM hosts""")
+        active_hosts, inactive_hosts, missing_hosts = cur.fetchone()
+        samples.append(("netpac_hosts", {"state": "active"}, active_hosts or 0))
+        samples.append(("netpac_hosts", {"state": "inactive"}, inactive_hosts or 0))
+        samples.append(("netpac_hosts", {"state": "missing_in_netbox"}, missing_hosts or 0))
+        cur.execute("SELECT COUNT(*) FROM host_groups")
+        samples.append(("netpac_groups", {}, cur.fetchone()[0]))
+
+        cur.execute("SELECT source, COUNT(*) FROM secrets GROUP BY source")
+        by_source = dict(cur.fetchall())
+        for source in SECRET_SOURCES:
+            samples.append(("netpac_secrets", {"source": source}, by_source.get(source, 0)))
+
+        cur.execute("SELECT COUNT(*) FROM audit_log WHERE action = 'login.failed'")
+        samples.append(("netpac_login_failures_total", {},
+                        cur.fetchone()[0] + archived.get(("login_failures", labels_key({})), 0)))
+
+        cur.execute("SELECT url, UNIX_TIMESTAMP(last_sync_at), last_sync_result FROM netbox_settings WHERE id = 1")
+        row = cur.fetchone()
+        if row and row[0] and row[1]:
+            samples.append(("netpac_netbox_last_sync_timestamp_seconds", {}, row[1]))
+            samples.append(("netpac_netbox_last_sync_success", {}, int(not (row[2] or "").startswith("Failed"))))
+
+        cur.execute("SELECT username, name, UNIX_TIMESTAMP(expires_at) FROM api_tokens")
+        for username, name, expires in cur.fetchall():
+            samples.append(("netpac_api_token_expiry_timestamp_seconds", {"user": username, "name": name}, expires))
+    except Exception as e:
+        logger.error(f"Metrics collection failed: {e}")
+    finally:
+        cur.close()
+        conn.close()
+
+    expiry = get_ssl_info().get("not_valid_after")
+    if expiry:
+        samples.append(("netpac_tls_certificate_expiry_timestamp_seconds", {},
+                        (expiry if expiry.tzinfo else expiry.replace(tzinfo=timezone.utc)).timestamp()))
+    backup_time = newest_backup_time()
+    if backup_time:
+        samples.append(("netpac_last_backup_timestamp_seconds", {}, backup_time))
+    return samples
+
+
+@app.route("/metrics")
+@limiter.limit("60 per minute")
+def metrics():
+    """Prometheus metrics; needs the metrics token as Bearer token and is off until an admin turns it on."""
+
+    try:
+        enabled = get_app_setting(METRICS_ENABLED_SETTING) == "1"
+        token_hash = get_app_setting(METRICS_TOKEN_SETTING)
+    except Exception as e:
+        logger.error(f"Metrics settings can't be read: {e}")
+        return make_response("NetPAC database not reachable\n", 503, {"Content-Type": "text/plain; charset=utf-8"})
+    if not enabled:
+        abort(404)
+    if not metrics_token_valid(request.headers.get("Authorization"), token_hash):
+        logger.warning(f"Metrics request with missing or wrong token from {get_real_ip()}")
+        return make_response("Unauthorized\n", 401, {"WWW-Authenticate": 'Bearer realm="netpac-metrics"',
+                                                     "Content-Type": "text/plain; charset=utf-8"})
+
+    now = time.time()
+    if _metrics_cache["text"] is None or now - _metrics_cache["at"] >= METRICS_CACHE_SECONDS:
+        _metrics_cache["text"] = render_metrics(collect_metrics())
+        _metrics_cache["at"] = now
+    return make_response(_metrics_cache["text"], 200, {"Content-Type": "text/plain; version=0.0.4; charset=utf-8",
+                                                       "Cache-Control": "no-store"})
+
+
+@app.route("/settings/metrics", methods=["POST"])
+@login_required
+@role_required("admin", tab="metrics")
+def save_metrics_settings():
+    """Turns the metrics endpoint on or off (admin only)."""
+
+    enabled = bool(request.form.get("metrics_enabled"))
+    try:
+        set_app_setting(METRICS_ENABLED_SETTING, "1" if enabled else "0")
+        audit("settings.metrics", details="enabled" if enabled else "disabled")
+        flash("Metrics endpoint " + ("enabled" if enabled else "disabled"), "success")
+    except Exception as e:
+        logger.error(f"Error saving metrics settings: {e}")
+        flash("Error saving the metrics settings", "danger")
+    return redirect(url_for("settings", tab="metrics"))
+
+
+@app.route("/settings/metrics/token", methods=["POST"])
+@login_required
+@role_required("admin", tab="metrics")
+def create_metrics_token():
+    """Creates a new metrics token; the old one stops working (admin only)."""
+
+    token, token_hash = new_metrics_token()
+    try:
+        set_app_setting(METRICS_TOKEN_SETTING, token_hash)
+        session["new_metrics_token"] = token
+        audit("settings.metrics_token", details="new token created")
+        flash("New metrics token created — copy it now, it is shown only once", "success")
+    except Exception as e:
+        logger.error(f"Error creating metrics token: {e}")
+        flash("Error creating the metrics token", "danger")
+    return redirect(url_for("settings", tab="metrics"))
+
+
+@app.route("/settings/metrics/download/<kind>")
+@login_required
+@role_required("admin", tab="metrics")
+def download_monitoring_file(kind):
+    """Downloads the Grafana dashboard or the Prometheus alert rules (admin only)."""
+
+    if kind not in MONITORING_FILES:
+        abort(404)
+    folder, filename = MONITORING_FILES[kind]
+    return send_from_directory(os.path.join(MONITORING_DIR, folder), filename, as_attachment=True)
 
 
 # ---------------------
