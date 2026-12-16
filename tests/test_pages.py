@@ -377,3 +377,18 @@ def test_changed_netbox_url_removes_the_saved_token(client, netbox_url):
     assert response.status_code == 302
     rows = execute_rows("SELECT url, encrypted_token FROM netbox_settings WHERE id = 1")
     assert rows == (("https://other.example", None),)
+
+
+def test_history_retention_is_saved_and_used(client):
+    response = post(client, "/settings/retention", {"history_retention_days": "30"})
+    assert response.status_code == 302
+    assert netpac.get_history_retention_days() == 30
+    assert b'value="30"' in log_in(client, "admin").get("/settings?tab=logs").data
+
+    post(client, "/settings/retention", {"history_retention_days": "3"})
+    assert netpac.get_history_retention_days() == 30
+
+    post(client, "/settings/retention", {"history_retention_days": "0"})
+    assert netpac.get_history_retention_days() == 0
+    assert netpac.cleanup_job_history() == 0
+    execute("DELETE FROM app_settings WHERE name = 'history_retention_days'")

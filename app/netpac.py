@@ -56,6 +56,7 @@ import ssl
 from email.message import EmailMessage
 from db_migrations import run_migrations, MigrationError
 from queue_rules import jobs_conflict
+from retention import HISTORY_RETENTION_SETTING, parse_retention_days, stored_retention_days
 from validation import (MAX_SCRIPT_VARS, MAX_FORKS, validate_hostname, parse_var_count, validate_password, parse_extra_vars,
                         parse_forks, forks_info, forks_args)
 from host_vars import (parse_host_vars, load_host_vars, host_vars_text, dump_vars, group_vars, merge_vars, show_value,
@@ -1632,12 +1633,53 @@ def run_executor():
         time.sleep(EXECUTOR_POLL_SECONDS)
 
 
-HISTORY_RETENTION_DAYS = 180
 HISTORY_CLEANUP_BATCH = 1000
 
 
+def get_app_setting(name):
+    """Returns a value from the app_settings table, or None if it isn't set."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT value FROM app_settings WHERE name = %s", (name,))
+        row = cur.fetchone()
+        return row[0] if row else None
+    finally:
+        cur.close()
+        conn.close()
+
+
+def set_app_setting(name, value):
+    """Stores a value in the app_settings table."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("INSERT INTO app_settings (name, value) VALUES (%s, %s) "
+                    "ON DUPLICATE KEY UPDATE value = VALUES(value)", (name, str(value)))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+
+def get_history_retention_days():
+    """Returns how many days finished jobs are kept; 0 means forever."""
+
+    return stored_retention_days(get_app_setting(HISTORY_RETENTION_SETTING))
+
+
 def cleanup_job_history():
-    """Deletes finished jobs older than HISTORY_RETENTION_DAYS from the job history."""
+    """Deletes finished jobs older than the configured retention from the job history."""
+
+    try:
+        retention_days = get_history_retention_days()
+    except Exception as e:
+        scheduler_logger.error(f"Job history cleanup skipped, retention could not be read: {e}")
+        return 0
+    if retention_days == 0:
+        return 0
 
     deleted = 0
     conn = get_db()
@@ -1649,7 +1691,7 @@ def cleanup_job_history():
                 WHERE status NOT IN ('running', 'planned')
                 AND COALESCE(finished_at, started_at) < DATE_SUB(NOW(), INTERVAL %s DAY)
                 LIMIT %s
-            """, (HISTORY_RETENTION_DAYS, HISTORY_CLEANUP_BATCH))
+            """, (retention_days, HISTORY_CLEANUP_BATCH))
             conn.commit()
             deleted += cur.rowcount
             if cur.rowcount < HISTORY_CLEANUP_BATCH:
@@ -1661,7 +1703,7 @@ def cleanup_job_history():
         conn.close()
 
     if deleted:
-        scheduler_logger.info(f"Job history cleanup: {deleted} jobs older than {HISTORY_RETENTION_DAYS} days deleted")
+        scheduler_logger.info(f"Job history cleanup: {deleted} jobs older than {retention_days} days deleted")
     return deleted
 
 
@@ -5568,8 +5610,9 @@ def settings():
     ssl_info_data = get_ssl_info() if is_admin else {}
     notification_config = load_notification_settings() if is_admin else {}
     notification_rules = load_notification_rules() if is_admin else []
+    history_retention_days = get_history_retention_days() if is_admin else None
 
-    return render_template("settings.html", logs=log_files, git_config=git_config,
+    return render_template("settings.html", history_retention_days=history_retention_days, logs=log_files, git_config=git_config,
                         user_method=user_method, users=users, backups=backup_files,
                         active_tab=active_tab, radius_config=radius_config, ssl_info=ssl_info_data,
                         notification_config=notification_config, notification_rules=notification_rules,
@@ -6078,6 +6121,30 @@ def save_netbox_settings():
     if drop_token:
         flash("The NetBox URL changed, so the saved API token was removed — enter the token again", "warning")
     return redirect(url_for("settings", tab="netbox"))
+
+
+@app.route("/settings/retention", methods=["POST"])
+@login_required
+@role_required("admin", tab="logs")
+def save_retention():
+    """Saves how long finished jobs are kept in the job history (admin only)."""
+
+    try:
+        days = parse_retention_days(request.form.get("history_retention_days", ""))
+    except ValueError as e:
+        flash(str(e), "danger")
+        return redirect(url_for("settings", tab="logs"))
+
+    try:
+        set_app_setting(HISTORY_RETENTION_SETTING, days)
+        logger.info(f"Job history retention set to {days} days by {current_user.id}")
+        audit("settings.history_retention", details=f"{days} days" if days else "keep forever")
+        flash("Job history retention saved" + ("" if days else " — jobs are kept forever"), "success")
+    except Exception as e:
+        logger.error(f"Error saving job history retention: {e}")
+        flash("Error saving job history retention", "danger")
+
+    return redirect(url_for("settings", tab="logs"))
 
 
 @app.route("/settings/radius", methods=["POST"])

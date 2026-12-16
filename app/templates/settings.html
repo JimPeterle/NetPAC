@@ -635,6 +635,35 @@
 <div id="tabLogs" style="{{ 'display: none;' if active_tab != 'logs' else '' }}">
     <div class="content-card" style="margin-top: 0;">
         <div class="card-header">
+            <h3 class="card-title">Job history retention</h3>
+        </div>
+        <div class="card-body" style="padding: 30px;">
+            <p class="settings-description" style="margin-bottom: 20px;">
+                Finished jobs older than this are deleted from the job history once a day, together with their output.
+                Running and planned jobs are never deleted.
+            </p>
+            <form method="POST" action="{{ url_for('save_retention') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                <div class="form-group" style="margin-bottom: 20px;">
+                    <label class="form-label">Keep jobs for (days)</label>
+                    <input type="number" name="history_retention_days" class="form-input" min="0" max="3650" step="1"
+                        value="{{ history_retention_days }}" required>
+                    <span class="form-hint">7 to 3650 days, or 0 to keep jobs forever. Default: 180 days.</span>
+                </div>
+                <button type="submit" class="action-button action-button-primary">
+                    <span>Save</span>
+                </button>
+            </form>
+            {% if history_retention_days == 0 %}
+            <div style="margin-top: 16px; padding: 12px 16px; background: var(--warning-dim); border: 1px solid var(--warning); border-radius: 8px; font-size: 14px; color: var(--warning);">
+                Jobs are kept forever — the database grows with every job.
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="content-card" style="margin-top: 1.5rem;">
+        <div class="card-header">
             <h3 class="card-title">System logs</h3>
         </div>
         <div class="card-body" style="padding: 15px;">

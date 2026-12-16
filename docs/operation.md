@@ -65,7 +65,9 @@ Jobs are started by the service **netpac-executor**:
 ## Job history and logs
 
 - The output of every job is shown live in the job history and can be exported as TXT.
-- Jobs are kept for 180 days; older finished jobs are deleted automatically once a day.
+- Jobs are kept for 180 days by default; older finished jobs are deleted automatically once a day.
+  Admins change this under **Settings → Logs → Job history retention** (7 to 3650 days, or 0 to keep
+  jobs forever).
 - The audit log (**Settings → Audit**) records logins, changes and denied actions and keeps them for 365 days.
 - Log files are in `/var/log/netpac`, rotated weekly and kept for 8 weeks. Admins can view them under
   **Settings → Logs**, on the server with `netpac logs`.
