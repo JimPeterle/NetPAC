@@ -5758,7 +5758,7 @@ def restore_backup():
 # --------------------
 _metrics_cache = {"at": 0.0, "text": None}
 
-MONITORING_DIR = os.path.join(os.path.dirname(BASE_DIR), "monitoring")
+MONITORING_DIR = os.path.join(BASE_DIR, "monitoring")
 MONITORING_FILES = {"dashboard": ("grafana", "netpac-dashboard.json"),
                     "alerts": ("prometheus", "netpac-alerts.yml")}
 
