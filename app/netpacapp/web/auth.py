@@ -13,8 +13,8 @@ from netpacapp.core.audit import write_audit
 from netpacapp.core.config import flask_key
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger
+from netpacapp.core.roles import ROLE_DENIED_MESSAGES, effective_role, role_at_least
 from netpacapp.web.extensions import get_real_ip
-from roles import ROLE_DENIED_MESSAGES, effective_role, role_at_least
 
 
 class User(UserMixin):

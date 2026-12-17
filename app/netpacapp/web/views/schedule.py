@@ -10,13 +10,13 @@ from werkzeug.exceptions import HTTPException
 from netpacapp.core.config import PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS, SCRIPTS_DIR
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log, scheduler_logger
+from netpacapp.core.validation import forks_info, parse_extra_vars, parse_forks, parse_var_count
 from netpacapp.services.repo_files import list_repo_files
 from netpacapp.services.scheduling import (SCHEDULE_JOB_COLUMNS, parse_schedule, register_schedule_job,
                                            schedule_owner_allowed, scheduler)
 from netpacapp.services.templates import build_template_job
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.forms import load_secret_choices, parse_playbook_target
-from validation import forks_info, parse_extra_vars, parse_forks, parse_var_count
 
 bp = Blueprint("schedule", __name__)
 

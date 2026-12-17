@@ -1,4 +1,4 @@
-from job_output import JobOutput
+from netpacapp.services.job_output import JobOutput
 
 
 def test_small_output_is_kept():

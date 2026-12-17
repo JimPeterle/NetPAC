@@ -17,11 +17,11 @@ if not os.environ.get("NETPAC_TEST_DB_HOST"):
 
 import pymysql
 
-import db_migrations
-from db_migrations import available_migrations, run_migrations, split_statements
+from netpacapp.core import migrations as db_migrations
+from netpacapp.core.migrations import available_migrations, run_migrations, split_statements
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-NETPAC_SOURCE = Path(__file__).resolve().parent.parent / "app" / "netpac.py"
+APP_DIR = Path(__file__).resolve().parent.parent / "app"
 ALL_MIGRATIONS = [name for _, name, _ in available_migrations()]
 LOGGER = logging.getLogger("test_migrations")
 
@@ -107,8 +107,12 @@ def test_fresh_install(database, tmp_path):
 
 
 def test_fresh_install_has_every_table_netpac_uses(fresh_schema):
-    used = set(re.findall(r"(?<!KEY )(?<!FOR )\b(?:FROM|JOIN|INTO|UPDATE)\s+`?([A-Za-z_][\w.]*)", NETPAC_SOURCE.read_text()))
+    # All application code: the SQL moved from netpac.py into netpacapp/
+    source = "\n".join(path.read_text() for path in APP_DIR.rglob("*.py") if "static" not in path.parts)
+    used = set(re.findall(r"(?<!KEY )(?<!FOR )\b(?:FROM|JOIN|INTO|UPDATE)\s+`?([A-Za-z_][\w.]*)", source))
     used = {name for name in used if "." not in name}
+    # A minimum, so the test can't pass because it found nothing
+    assert {"hosts", "history_jobs", "schedule_jobs", "secrets", "user", "audit_log"} <= used
     assert used - set(fresh_schema) == set()
 
 

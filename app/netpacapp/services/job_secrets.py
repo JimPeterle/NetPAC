@@ -4,7 +4,7 @@ import os
 import re
 import tempfile
 
-from secret_backends import SecretBackendError, make_client
+from netpacapp.services.secret_backends import SecretBackendError, make_client
 
 from netpacapp.core.audit import audit
 from netpacapp.core.crypto import encryption

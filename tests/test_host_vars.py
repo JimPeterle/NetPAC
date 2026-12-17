@@ -3,7 +3,7 @@ import io
 import pytest
 import yaml
 
-from host_vars import (MAX_HOST_VARS_BYTES, build_inventory, dump_inventory, dump_vars, group_vars, host_vars_text,
+from netpacapp.services.host_vars import (MAX_HOST_VARS_BYTES, build_inventory, dump_inventory, dump_vars, group_vars, host_vars_text,
                        load_host_vars, merge_vars, parse_host_vars, show_value)
 
 CONFIG = """# Interfaces for the config template

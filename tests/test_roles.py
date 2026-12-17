@@ -1,6 +1,6 @@
 import pytest
 
-from roles import PROTECTED_ADMIN, ROLE_DENIED_MESSAGES, ROLE_LEVELS, effective_role, role_at_least
+from netpacapp.core.roles import PROTECTED_ADMIN, ROLE_DENIED_MESSAGES, ROLE_LEVELS, effective_role, role_at_least
 
 
 @pytest.mark.parametrize("have, need, allowed", [

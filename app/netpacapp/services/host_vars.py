@@ -6,7 +6,7 @@ import re
 
 import yaml
 
-from validation import parse_extra_vars
+from netpacapp.core.validation import parse_extra_vars
 
 
 MAX_HOST_VARS_BYTES = 64 * 1024

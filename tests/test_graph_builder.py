@@ -1,6 +1,6 @@
 import pytest
 
-from graph_builder import MAX_NODES, GraphError, build_playbook_dot, build_playbook_graph, dot_text
+from netpacapp.services.graph_builder import MAX_NODES, GraphError, build_playbook_dot, build_playbook_graph, dot_text
 
 
 def write(folder, name, text):

@@ -12,27 +12,27 @@ from flask_login import current_user, login_required
 from pyrad.client import Timeout as RadiusTimeout
 from werkzeug.utils import secure_filename
 
-from api_rules import TOKEN_DAYS, may_use_api
-from metrics import METRICS_ENABLED_SETTING, METRICS_TOKEN_SETTING
-from netbox_sync import FILTER_KEYS, clean_token, clean_url, format_platform_map, parse_filter, parse_platform_map
 from netpacapp.core.config import BACKUP_DIR
 from netpacapp.core.crypto import encryption
 from netpacapp.core.db import get_app_setting, get_db, set_app_setting
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.core.paths import is_safe_path
+from netpacapp.core.roles import PROTECTED_ADMIN, ROLE_LEVELS
 from netpacapp.services.git_sync import GIT_CONFIG_FILE, load_git_config
 from netpacapp.services.housekeeping import get_history_retention_days
 from netpacapp.services.job_secrets import load_secret_backends
+from netpacapp.services.metrics import METRICS_ENABLED_SETTING, METRICS_TOKEN_SETTING
 from netpacapp.services.monitoring import get_ssl_info
 from netpacapp.services.netbox import load_netbox_settings
+from netpacapp.services.netbox_sync import FILTER_KEYS, clean_token, clean_url, format_platform_map, parse_filter, parse_platform_map
 from netpacapp.services.notifications import NOTIFY_STATUSES, load_notification_settings
+from netpacapp.services.retention import HISTORY_RETENTION_SETTING, parse_retention_days
+from netpacapp.services.secret_backends import BACKEND_TYPES, VAULT_AUTH_METHODS
+from netpacapp.web.api_rules import TOKEN_DAYS, may_use_api
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.radius import (RADIUS_MA_MISSING_HINT, RADIUS_TIMEOUT_HINT, get_radius_secret, load_radius_config,
                                   make_radius_client, radius_reply_is_authentic)
 from netpacapp.web.views.notifications import load_notification_rules
-from retention import HISTORY_RETENTION_SETTING, parse_retention_days
-from roles import PROTECTED_ADMIN, ROLE_LEVELS
-from secret_backends import BACKEND_TYPES, VAULT_AUTH_METHODS
 
 bp = Blueprint("settings", __name__)
 

@@ -1,7 +1,7 @@
 """Daily cleanup of job history and audit log (retention), keeping metric counters."""
 
-from metrics import labels_key
-from retention import HISTORY_RETENTION_SETTING, stored_retention_days
+from netpacapp.services.metrics import labels_key
+from netpacapp.services.retention import HISTORY_RETENTION_SETTING, stored_retention_days
 
 from netpacapp.core.audit import AUDIT_RETENTION_DAYS
 from netpacapp.core.db import get_app_setting, get_db

@@ -6,14 +6,14 @@ from flask_login import current_user, login_required
 from netpacapp.core.config import PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS, SCRIPTS_DIR
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import exec_logger, logger, sanitize_log
+from netpacapp.core.validation import MAX_SCRIPT_VARS, parse_forks
 from netpacapp.services.job_queue import enqueue_job
 from netpacapp.services.repo_files import list_repo_files
 from netpacapp.services.scheduling import scheduler
+from netpacapp.services.survey import parse_template_fields
 from netpacapp.services.templates import build_template_job, load_template_fields, save_template_fields
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.forms import load_secret_choices, parse_playbook_target
-from survey import parse_template_fields
-from validation import MAX_SCRIPT_VARS, parse_forks
 
 bp = Blueprint("templates", __name__)
 

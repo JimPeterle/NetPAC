@@ -4,7 +4,7 @@
 
 | Folder | Content |
 |---|---|
-| `app/` | NetPAC itself: entry point of the web interface (`netpac.py`), entry points of scheduler and executor, the package `netpacapp/` (see below), small logic modules, database migrations (`db_migrations.py`), templates, static files |
+| `app/` | NetPAC itself: the entry points (`netpac.py` for gunicorn, `netpac_executor.py`, `netpac_scheduler.py`, `db_migrations.py` for `netpac db`), the package `netpacapp/` with all code (see below), templates, static files |
 | `config/` | `secret_examples.env` (template), the RADIUS dictionary; locally also `secret.env`, `db_secrets.cnf`, `git_config.json` (not in Git) |
 | `maintenance/` | `setup.sh`, `update_netpac.sh`, `uninstall.sh`, `update_vendor.py` and the `netpac` command |
 | `database/migrations/` | Database changes as numbered SQL files, applied automatically on start |
@@ -41,8 +41,9 @@ Everything the background services need lives in `app/netpacapp/core/` and `app/
 `netpac_executor.py` and `netpac_scheduler.py` import only `netpacapp`, never `netpac.py`; the
 static test `tests/test_structure.py` checks this, that no module in `netpacapp/core/` and
 `netpacapp/services/` loads Flask, and that `netpacapp/web/` doesn't import `netpac.py`.
-The small modules directly in `app/` (`roles.py`, `validation.py`, `survey.py`, …) hold logic without
-database and are used by both.
+Logic without database lives in small modules of `netpacapp/core/` (`roles.py`, `validation.py`,
+`redaction.py`, `migrations.py`) and `netpacapp/services/` (`survey.py`, `host_vars.py`, `netbox_sync.py`,
+`secret_backends.py`, `metrics.py`, …); `netpacapp/web/api_rules.py` checks the REST API input.
 
 The version is set in `app/netpacapp/core/config.py` (`APP_VERSION`).
 
@@ -51,8 +52,7 @@ The version is set in `app/netpacapp/core/config.py` (`APP_VERSION`).
 The tests cover the logic that runs without a database: roles, input validation, hiding of
 sensitive values, survey fields of templates, job output limits and the job queue rules. A static
 test also checks that every page needs a login and every action (POST) checks the role. This logic
-lives in small modules in `app/` (`roles.py`, `validation.py`, `redaction.py`, `survey.py`,
-`job_output.py`, `queue_rules.py`) that the web interface imports.
+lives in the small modules of `netpacapp/` listed above.
 
 Run them from the repository root:
 

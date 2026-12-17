@@ -4,8 +4,8 @@ import re
 import secrets
 from datetime import datetime, timedelta
 
-from roles import PROTECTED_ADMIN, effective_role, role_at_least
-from validation import parse_extra_vars, validate_hostname
+from netpacapp.core.roles import PROTECTED_ADMIN, effective_role, role_at_least
+from netpacapp.core.validation import parse_extra_vars, validate_hostname
 
 
 TOKEN_PREFIX = "nppat-"

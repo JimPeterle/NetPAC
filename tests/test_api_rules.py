@@ -2,7 +2,7 @@ from datetime import datetime
 
 import pytest
 
-from api_rules import (TOKEN_PREFIX, bearer_token, clean_group, clean_host, clean_vars, hash_token, may_create_token,
+from netpacapp.web.api_rules import (TOKEN_PREFIX, bearer_token, clean_group, clean_host, clean_vars, hash_token, may_create_token,
                        may_use_api, new_token, token_expiry, validate_token_name, vars_to_dict)
 
 

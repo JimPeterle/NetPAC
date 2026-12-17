@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from redaction import REDACTED_VALUE, csv_safe, hide_sensitive, history_variables
+from netpacapp.core.redaction import REDACTED_VALUE, csv_safe, hide_sensitive, history_variables
 
 
 @pytest.mark.parametrize("key", ["password", "ansible_become_pass", "pass", "api_key", "API-TOKEN", "client_secret"])

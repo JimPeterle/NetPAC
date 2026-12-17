@@ -6,11 +6,11 @@ import time
 from flask import Blueprint, abort, flash, make_response, redirect, request, send_from_directory, session, url_for
 from flask_login import login_required
 
-from metrics import (METRICS_CACHE_SECONDS, METRICS_ENABLED_SETTING, METRICS_TOKEN_SETTING, new_metrics_token,
-                     metrics_token_valid, render as render_metrics)
 from netpacapp.core.config import BASE_DIR
 from netpacapp.core.db import get_app_setting, set_app_setting
 from netpacapp.core.logs import logger
+from netpacapp.services.metrics import (METRICS_CACHE_SECONDS, METRICS_ENABLED_SETTING, METRICS_TOKEN_SETTING, new_metrics_token,
+                     metrics_token_valid, render as render_metrics)
 from netpacapp.services.monitoring import collect_metrics
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.extensions import get_real_ip, limiter

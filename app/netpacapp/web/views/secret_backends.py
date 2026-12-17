@@ -8,9 +8,9 @@ from netpacapp.core.crypto import encryption
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.services.job_secrets import backend_client, load_secret_backends
+from netpacapp.services.secret_backends import BACKEND_TYPES, SecretBackendError, parse_backend_form
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.extensions import limiter
-from secret_backends import BACKEND_TYPES, SecretBackendError, parse_backend_form
 
 bp = Blueprint("secret_backends", __name__)
 
