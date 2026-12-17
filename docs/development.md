@@ -16,8 +16,9 @@
 
 ## Code layout
 
-`app/netpac.py` is the web interface: routes, login and forms. Everything the background services need
-lives in the package `app/netpacapp/`, which doesn't use Flask:
+`app/netpac.py` holds the routes of the web interface (login, pages, forms, REST API). The Flask app
+itself is built by `create_app()` in `app/netpacapp/web/`. Everything the background services need
+lives in `app/netpacapp/core/` and `app/netpacapp/services/`, which don't use Flask:
 
 | Module | Content |
 |---|---|
@@ -28,9 +29,11 @@ lives in the package `app/netpacapp/`, which doesn't use Flask:
 | `netpacapp/services/executor.py`, `job_runner.py`, `job_queue.py`, `job_secrets.py` | Job queue, running scripts and playbooks, secrets for jobs |
 | `netpacapp/services/scheduling.py`, `housekeeping.py`, `heartbeat.py` | Schedules, daily cleanup, service heartbeats |
 | `netpacapp/services/notifications.py`, `netbox.py`, `templates.py`, `monitoring.py`, `backup.py`, `git_sync.py` | Notifications, NetBox sync, job templates, metrics, backups, Git settings |
+| `netpacapp/web/factory.py`, `extensions.py`, `templating.py` | Web interface only: `create_app()` (Flask configuration, ProxyFix), login manager, CSRF, rate limiter, bcrypt, template filters and helpers |
 
 `netpac_executor.py` and `netpac_scheduler.py` import only `netpacapp`, never `netpac.py`; the
-static test `tests/test_structure.py` checks this, and that no module in `netpacapp/` loads Flask.
+static test `tests/test_structure.py` checks this, that no module in `netpacapp/core/` and
+`netpacapp/services/` loads Flask, and that `netpacapp/web/` doesn't import `netpac.py`.
 The small modules directly in `app/` (`roles.py`, `validation.py`, `survey.py`, …) hold logic without
 database and are used by both.
 
