@@ -154,9 +154,9 @@ def test_request_endpoint_comparisons_were_found():
 
 
 def test_request_endpoint_comparison_with_unknown_name_is_found():
-    template = "{% if request.endpoint in ['settings', 'audit_log_page'] %}active{% endif %}"
+    template = "{% if request.endpoint in ['static', 'audit_log_page'] %}active{% endif %}"
     compared = [name for match in REQUEST_ENDPOINT_RE.findall(template) for name in QUOTED_RE.findall(match)]
-    assert compared == ["settings", "audit_log_page"] and "audit_log_page" not in ENDPOINTS
+    assert compared == ["static", "audit_log_page"] and "static" in ENDPOINTS and "audit_log_page" not in ENDPOINTS
 
 
 @pytest.mark.parametrize("file, endpoint", sorted(set(request_endpoint_names())))

@@ -23,7 +23,7 @@
             <h3 class="card-title">Change Password of local user - {{ current_user.id }}</h3>
         </div>
         <div class="card-body" style="padding: 30px;">
-            <form method="POST" action="{{ url_for('change_password') }}">
+            <form method="POST" action="{{ url_for('users.change_password') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                 <div class="form-group" style="margin-bottom: 16px;">
                     <label class="form-label">Current Password</label>
@@ -97,7 +97,7 @@
                         </td>
                         <td style="color: var(--text-muted);">{{ token.last_used_at.strftime('%Y-%m-%d %H:%M') if token.last_used_at else 'never' }}</td>
                         <td style="text-align: right; padding-right: 1.5rem;">
-                            <form method="POST" action="{{ url_for('delete_api_token') }}" style="margin: 0;" onsubmit="return confirm('Delete this API token? Scripts using it stop working.');">
+                            <form method="POST" action="{{ url_for('users.delete_token') }}" style="margin: 0;" onsubmit="return confirm('Delete this API token? Scripts using it stop working.');">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                                 <input type="hidden" name="token_id" value="{{ token.id }}"/>
                                 <button type="submit" class="action-button action-button-secondary" title="Delete token">
@@ -112,7 +112,7 @@
             {% endif %}
 
             {% if can_use_api or api_token_users %}
-            <form method="POST" action="{{ url_for('create_api_token') }}" style="padding: 1.25rem 1.5rem; display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: flex-end;">
+            <form method="POST" action="{{ url_for('users.create_token') }}" style="padding: 1.25rem 1.5rem; display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: flex-end;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                 {% if is_admin %}
                 <div class="form-group" style="margin: 0;">
@@ -177,7 +177,7 @@
                             {% if user.name == protected_admin or user.name == current_user.id %}
                             <span class="status-badge status-running" title="{{ 'The user admin always keeps the Admin role' if user.name == protected_admin else 'Your own role can only be changed by another admin' }}">{{ role_labels[user.role] }}</span>
                             {% else %}
-                            <form method="POST" action="{{ url_for('set_user_role') }}" style="margin: 0;">
+                            <form method="POST" action="{{ url_for('users.set_role') }}" style="margin: 0;">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                                 <input type="hidden" name="username" value="{{ user.name }}"/>
                                 <select name="role" class="form-input" style="width: auto; padding: 0.35rem 0.6rem;" onchange="this.form.submit()">
@@ -211,7 +211,7 @@
             <h3 class="card-title">Add local user</h3>
         </div>
         <div class="card-body" style="padding: 30px;">
-            <form method="POST" action="{{ url_for('add_user') }}">
+            <form method="POST" action="{{ url_for('users.add') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                 <div class="form-group" style="margin-bottom: 16px;">
                     <label class="form-label">Username</label>
@@ -252,7 +252,7 @@
                 are set in NetPAC. The API token is stored encrypted and only needs read access.
             </p>
 
-            <form action="{{ url_for('save_netbox_settings') }}" method="POST">
+            <form action="{{ url_for('settings.save_netbox') }}" method="POST">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
 
                 <div class="form-group" style="margin-bottom: 16px;">
@@ -352,12 +352,12 @@
                         {% endif %}
                     </div>
                     <div style="display: flex; gap: 0.5rem; margin-left: 15px;">
-                        <form method="POST" action="{{ url_for('test_secret_backend', backend_id=backend.backend_id) }}" style="margin: 0;">
+                        <form method="POST" action="{{ url_for('secret_backends.test', backend_id=backend.backend_id) }}" style="margin: 0;">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                             <button type="submit" class="action-button action-button-primary">Test</button>
                         </form>
-                        <a href="{{ url_for('settings', tab='backends', edit_backend=backend.backend_id) }}" class="action-button action-button-secondary">Edit</a>
-                        <form method="POST" action="{{ url_for('delete_secret_backend', backend_id=backend.backend_id) }}" style="margin: 0;"
+                        <a href="{{ url_for('settings.index', tab='backends', edit_backend=backend.backend_id) }}" class="action-button action-button-secondary">Edit</a>
+                        <form method="POST" action="{{ url_for('secret_backends.delete', backend_id=backend.backend_id) }}" style="margin: 0;"
                               onsubmit="return confirm('Delete secret backend ' + {{ backend.name|tojson|forceescape }} + '?');">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                             <button type="submit" class="action-button action-button-secondary" title="Delete backend"{% if backend.secret_count %} disabled{% endif %}>
@@ -381,10 +381,10 @@
     <div class="content-card" style="margin-top: 1.5rem;" id="backendFormCard">
         <div class="card-header">
             <h3 class="card-title">{{ 'Edit ' ~ eb.name if edit_backend else 'Add secret backend' }}</h3>
-            {% if edit_backend %}<a href="{{ url_for('settings', tab='backends') }}" class="action-button action-button-secondary">Cancel</a>{% endif %}
+            {% if edit_backend %}<a href="{{ url_for('settings.index', tab='backends') }}" class="action-button action-button-secondary">Cancel</a>{% endif %}
         </div>
         <div class="card-body" style="padding: 30px;">
-            <form method="POST" action="{{ url_for('save_secret_backend') }}" id="backendForm">
+            <form method="POST" action="{{ url_for('secret_backends.save') }}" id="backendForm">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                 <input type="hidden" name="backend_id" value="{{ eb.backend_id or '' }}"/>
 
@@ -493,7 +493,7 @@
             <p class="settings-description" style="margin-bottom: 20px;">
                 Configure the RADIUS server used for RADIUS login. The shared secret is stored encrypted in the database.
             </p>
-            <form method="POST" action="{{ url_for('save_radius_config') }}">
+            <form method="POST" action="{{ url_for('settings.save_radius') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
 
                 <div class="form-group" style="margin-bottom: 16px;">
@@ -593,7 +593,7 @@
                     </div>
 
                     <div class="host-buttons" style="display: flex; gap: 0.5rem; align-items: center;">
-                        <form method="POST" action="{{ url_for('toggle_notification_rule', rule_id=rule.rule_id) }}" style="margin: 0;">
+                        <form method="POST" action="{{ url_for('notifications.toggle_rule', rule_id=rule.rule_id) }}" style="margin: 0;">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <label class="ios-toggle" title="{{ 'Rule active' if rule.is_active else 'Rule inactive' }}">
                                 <input type="checkbox" {% if rule.is_active %}checked{% endif %} onchange="this.form.submit()">
@@ -601,7 +601,7 @@
                             </label>
                         </form>
 
-                        <form method="POST" action="{{ url_for('test_notification_rule', rule_id=rule.rule_id) }}" style="margin: 0;">
+                        <form method="POST" action="{{ url_for('notifications.test_rule', rule_id=rule.rule_id) }}" style="margin: 0;">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="action-button action-button-secondary" title="Send test notification">Test</button>
                         </form>
@@ -633,7 +633,7 @@
         </div>
     </div>
 
-    <form method="POST" action="{{ url_for('save_notification_settings') }}" style="margin-top: 1.5rem;">
+    <form method="POST" action="{{ url_for('notifications.save_settings') }}" style="margin-top: 1.5rem;">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
 
         <div class="channel-grid">
@@ -752,7 +752,7 @@
                 </div>
             </div>
 
-            <form action="{{ url_for('save_git_config') }}" method="POST" style="margin-top: 20px;">
+            <form action="{{ url_for('settings.save_git') }}" method="POST" style="margin-top: 20px;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
 
                 <div class="form-group" style="margin-bottom: 16px;">
@@ -881,7 +881,7 @@
                 Finished jobs older than this are deleted from the job history once a day, together with their output.
                 Running and planned jobs are never deleted.
             </p>
-            <form method="POST" action="{{ url_for('save_retention') }}">
+            <form method="POST" action="{{ url_for('settings.save_retention') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                 <div class="form-group" style="margin-bottom: 20px;">
                     <label class="form-label">Keep jobs for (days)</label>
@@ -917,7 +917,7 @@
                             Modified: {{ log['modified'].strftime('%Y-%m-%d %H:%M:%S') }}
                         </div>
                     </div>
-                    <a href="{{ url_for('view_log', filename=log['name']) }}" class="action-button action-button-primary" style="margin-left: 15px;">
+                    <a href="{{ url_for('settings.view_log', filename=log['name']) }}" class="action-button action-button-primary" style="margin-left: 15px;">
                         <span>View log</span>
                     </a>
                 </div>
@@ -1078,7 +1078,7 @@
             <button type="button" class="action-button action-button-secondary" onclick="closeDeleteModal()">
                 Cancel
             </button>
-            <form id="deleteForm" method="POST" action="{{ url_for('delete_user') }}" style="display: inline; margin: 0;">
+            <form id="deleteForm" method="POST" action="{{ url_for('users.delete') }}" style="display: inline; margin: 0;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="action-button action-button-danger">
                     Delete
@@ -1174,7 +1174,7 @@
         <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
             <h2 id="notifyRuleModalTitle" style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Add Notification Rule</h2>
         </div>
-        <form id="notifyRuleForm" method="POST" action="{{ url_for('create_notification_rule') }}">
+        <form id="notifyRuleForm" method="POST" action="{{ url_for('notifications.create_rule') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <div style="padding: 1.5rem;">
                 <div class="form-group" style="margin-bottom: 16px;">
@@ -1350,9 +1350,9 @@
     });
 
     const NOTIFY_STATUSES = {{ notify_statuses|list|tojson }};
-    const notifyCreateUrl = "{{ url_for('create_notification_rule') }}";
-    const notifyEditUrl = "{{ url_for('edit_notification_rule', rule_id=0) }}".replace(/0$/, '');
-    const notifyDeleteUrl = "{{ url_for('delete_notification_rule', rule_id=0) }}".replace(/0$/, '');
+    const notifyCreateUrl = "{{ url_for('notifications.create_rule') }}";
+    const notifyEditUrl = "{{ url_for('notifications.edit_rule', rule_id=0) }}".replace(/0$/, '');
+    const notifyDeleteUrl = "{{ url_for('notifications.delete_rule', rule_id=0) }}".replace(/0$/, '');
 
     function updateNotifyTargetField() {
         const isMatrix = document.getElementById('notifyChannelMatrix').checked;
@@ -1452,7 +1452,7 @@
         formData.append('secret', document.querySelector('input[name="secret"]').value);
         formData.append('timeout', document.querySelector('input[name="timeout"]').value);
 
-        fetch("{{ url_for('test_radius_config') }}", {
+        fetch("{{ url_for('settings.test_radius') }}", {
             method: 'POST',
             body: formData
         })

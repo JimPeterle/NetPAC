@@ -68,7 +68,7 @@ def role_required(role, tab=None, json=False):
             if json:
                 return jsonify({"success": False, "message": message}), 403
             flash(message, "warning")
-            return redirect(url_for("settings", tab=tab) if tab else safe_back_url())
+            return redirect(url_for("settings.index", tab=tab) if tab else safe_back_url())
         return wrapper
     return decorator
 

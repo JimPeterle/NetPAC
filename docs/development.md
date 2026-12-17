@@ -32,6 +32,7 @@ lives in `app/netpacapp/core/` and `app/netpacapp/services/`, which don't use Fl
 | `netpacapp/web/factory.py`, `extensions.py`, `templating.py` | Web interface only: `create_app()` (Flask configuration, ProxyFix, blueprints), login manager, CSRF, rate limiter, bcrypt, template filters and helpers |
 | `netpacapp/web/auth.py` | User object, `role_required`, `audit()` with user and IP of the request, session fingerprint |
 | `netpacapp/web/forms.py` | Form helpers used by several areas (secret choices, playbook target) |
+| `netpacapp/web/radius.py` | RADIUS login: settings, client, Message-Authenticator check (login and settings) |
 | `netpacapp/web/views/*.py` | One blueprint per area; endpoints are named `<area>.<function>`, e.g. `url_for('health.index')` |
 | `netpacapp/services/repo_files.py` | Lists the files of the scripts and playbooks folders and the Git checkout |
 

@@ -17,7 +17,7 @@
         </button>
         {% endif %}
         {% if netbox_enabled and can('operator') %}
-        <form method="POST" action="{{ url_for('netbox_sync') }}" style="margin: 0;" title="{% if netbox_last_sync %}Last sync {{ netbox_last_sync.strftime('%Y-%m-%d %H:%M') }}: {{ netbox_last_result }}{% else %}Import the hosts from NetBox{% endif %}">
+        <form method="POST" action="{{ url_for('hosts.netbox_sync') }}" style="margin: 0;" title="{% if netbox_last_sync %}Last sync {{ netbox_last_sync.strftime('%Y-%m-%d %H:%M') }}: {{ netbox_last_result }}{% else %}Import the hosts from NetBox{% endif %}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="action-button action-button-secondary" onclick="this.disabled = true; this.form.submit();">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
@@ -90,11 +90,11 @@
                         <td class="host-col-status">
                             <span class="host-status-dot{{ '' if row[3] else ' inactive' }}" title="{{ 'Active' if row[3] else 'Inactive' }}"></span>
                         </td>
-                        <td class="host-name host-dim"><a href="{{ url_for('host_detail', hostname=row[1]) }}" class="host-link" title="Details and variables">{{ row[1] }}</a>{% if row[4] == 'netbox' %}{% if row[7] %}<span class="source-chip source-missing" title="No longer in NetBox (or no longer matches the filter) — skipped by jobs">Not in NetBox</span>{% else %}<span class="source-chip source-netbox" title="Managed by NetBox">NetBox</span>{% endif %}{% else %}<span class="source-chip source-netpac" title="Created in NetPAC">NetPAC</span>{% endif %}</td>
+                        <td class="host-name host-dim"><a href="{{ url_for('hosts.detail', hostname=row[1]) }}" class="host-link" title="Details and variables">{{ row[1] }}</a>{% if row[4] == 'netbox' %}{% if row[7] %}<span class="source-chip source-missing" title="No longer in NetBox (or no longer matches the filter) — skipped by jobs">Not in NetBox</span>{% else %}<span class="source-chip source-netbox" title="Managed by NetBox">NetBox</span>{% endif %}{% else %}<span class="source-chip source-netpac" title="Created in NetPAC">NetPAC</span>{% endif %}</td>
                         <td class="host-dim">
                             {% for name in (host_groups[row[1]].split(',') if host_groups[row[1]] else []) %}
                             {% if name in group_ids %}
-                            <a class="group-chip" href="{{ url_for('hosts_by_group', group_id=group_ids[name]) }}" title="Show hosts in {{ name }}">{{ name }}</a>
+                            <a class="group-chip" href="{{ url_for('hosts.by_group', group_id=group_ids[name]) }}" title="Show hosts in {{ name }}">{{ name }}</a>
                             {% else %}
                             <span class="group-chip">{{ name }}</span>
                             {% endif %}
@@ -106,7 +106,7 @@
                         {% if can('operator') %}
                         <td>
                             <div class="host-buttons" style="display: flex; gap: 0.5rem; align-items: center; justify-content: flex-end;">
-                                <form method="POST" action="{{ url_for('toggle_host', host_id=row[0]) }}" style="margin: 0;">
+                                <form method="POST" action="{{ url_for('hosts.toggle', host_id=row[0]) }}" style="margin: 0;">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <label class="ios-toggle" title="{{ 'Host active' if row[3] else 'Host inactive' }}">
                                         <input type="checkbox" {% if row[3] %}checked{% endif %} onchange="this.form.submit()">
@@ -168,7 +168,7 @@
         <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
             <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Add Host</h2>
         </div>
-        <form action="{{ url_for('add_host') }}" method="POST">
+        <form action="{{ url_for('hosts.add') }}" method="POST">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <div style="padding: 1.5rem;">
                 <div class="form-group">
@@ -191,7 +191,7 @@
                         {% endfor %}
                     </div>
                     {% else %}
-                    <p class="form-hint">No groups exist yet. <a href="{{ url_for('groups') }}">Create one first</a>.</p>
+                    <p class="form-hint">No groups exist yet. <a href="{{ url_for('groups.index') }}">Create one first</a>.</p>
                     {% endif %}
                 </div>
 
@@ -215,7 +215,7 @@
         <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
             <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Edit Host: <span id="editHostnameLabel"></span></h2>
         </div>
-        <form id="editHostForm" action="{{ url_for('update_host') }}" method="POST">
+        <form id="editHostForm" action="{{ url_for('hosts.update') }}" method="POST">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <input type="hidden" name="OriginalHostname" id="editOriginalHostname">
             <div style="padding: 1.5rem;">
@@ -281,7 +281,7 @@
             <button type="button" class="action-button action-button-secondary" onclick="closeDeleteModal()">
                 Cancel
             </button>
-            <form id="deleteForm" action="{{ url_for('delete_host') }}" method="POST" style="display: inline; margin: 0;">
+            <form id="deleteForm" action="{{ url_for('hosts.delete') }}" method="POST" style="display: inline; margin: 0;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" id="deleteHostname" name="hostname" value="">
                 <button type="submit" class="action-button action-button-danger">
@@ -297,7 +297,7 @@
         <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
             <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Edit <span id="bulkModalCount"></span> hosts</h2>
         </div>
-        <form action="{{ url_for('bulk_update_hosts') }}" method="POST">
+        <form action="{{ url_for('hosts.bulk_update') }}" method="POST">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <div id="bulkHostIds"></div>
             <div style="padding: 1.5rem;">
@@ -338,7 +338,7 @@
 
 {% block extra_js %}
 <script>
-    const hostPageUrl = {{ url_for('host_detail', hostname='__HOST__')|tojson }};
+    const hostPageUrl = {{ url_for('hosts.detail', hostname='__HOST__')|tojson }};
 
     function openEditHostModal(index) {
         const template = document.getElementById(`editData-${index}`);

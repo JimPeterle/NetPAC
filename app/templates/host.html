@@ -14,7 +14,7 @@
         <p class="page-subtitle">{{ host.description or 'Host' }}</p>
     </div>
     <div class="page-header-actions">
-        <a href="{{ url_for('hosts') }}" class="action-button action-button-secondary">Back to hosts</a>
+        <a href="{{ url_for('hosts.index') }}" class="action-button action-button-secondary">Back to hosts</a>
     </div>
 </div>
 
@@ -28,7 +28,7 @@
             <dt>Groups</dt>
             <dd>
                 {% for group_id, name in groups %}
-                <a class="group-chip" href="{{ url_for('hosts_by_group', group_id=group_id) }}">{{ name }}</a>
+                <a class="group-chip" href="{{ url_for('hosts.by_group', group_id=group_id) }}">{{ name }}</a>
                 {% else %}
                 <span class="host-empty">— no groups (assign them on the Hosts page)</span>
                 {% endfor %}
@@ -62,7 +62,7 @@
             They override the variables of the groups{% if netbox %} and the values from NetBox{% endif %}.
         </p>
         {% if can('operator') %}
-        <form method="POST" action="{{ url_for('save_host_vars', hostname=host.hostname) }}">
+        <form method="POST" action="{{ url_for('hosts.save_vars', hostname=host.hostname) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <textarea name="host_vars" id="hostVarsEditor" class="form-input host-vars-editor" spellcheck="false"
                       rows="{{ [vars_text.count('\n') + 3, 14]|max }}"
