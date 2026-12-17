@@ -13,9 +13,9 @@
         <p class="page-subtitle">Automated script and playbook execution</p>
     </div>
     <div class="page-header-actions">
-        <div class="search-container" style="position: relative;">
-            <svg style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--text-muted);" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="text" id="scheduleSearch" class="search-input" placeholder="Search schedules..." style="padding-left: 32px;">
+        <div class="search-container relative">
+            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="scheduleSearch" class="search-input pl-32" placeholder="Search schedules...">
         </div>
         {% if can('operator') %}
         <button class="action-button action-button-primary" onclick="openScheduleModal()">
@@ -31,7 +31,7 @@
         <span class="card-badge">{{ jobs|length }} Jobs</span>
     </div>
     
-    <div class="card-body" style="padding: 0;">
+    <div class="card-body p-0">
         {% if jobs %}
         <div class="table-container">
             <table class="data-table">
@@ -61,12 +61,12 @@
                             <span class="status-badge type-badge">Python</span>
                             {% endif %}
                         </td>
-                        <td>{% if tpl %}<strong>{{ tpl.name }}</strong><br><span style="color: var(--text-muted); font-size: 0.8rem;">{{ tpl.playbook or job[1] }}</span>{% else %}{{ job[1] }}{% endif %}</td>
+                        <td>{% if tpl %}<strong>{{ tpl.name }}</strong><br><span class="text-muted-xs">{{ tpl.playbook or job[1] }}</span>{% else %}{{ job[1] }}{% endif %}</td>
                         <td><code style="background: var(--bg-table-head); color: var(--accent); padding: 0.25rem 0.5rem; border-radius: 4px; font-size: 0.875rem;">{{ job[7] }}</code></td>
                         <td>{% if tpl %}{{ tpl.target or '-' }}{% else %}{{ job[3] if job[3] else '-' }}{% endif %}</td>
                         <td>
                             {% if tpl %}
-                                <span style="color: var(--text-muted);">from template</span>
+                                <span class="text-muted">from template</span>
                             {% elif job[8] %}
                                 {% set creds = job[8]|fromjson %}
                                 {% set parts = [] %}
@@ -80,13 +80,13 @@
                         </td>
                         <td>
                             {% if tpl %}
-                                <span style="color: var(--text-muted);">from template</span>
+                                <span class="text-muted">from template</span>
                             {% elif job[4] %}
                                 {% set vars = job[4]|fromjson %}
                                 {% if jtype == 'ansible' %}
                                     {% set evars = vars.extra_vars if vars.extra_vars else {} %}
                                     {{ evars|hide_sensitive if evars else '-' }}
-                                    {% if vars.forks %}<div style="font-size: 0.8rem; color: var(--text-muted);">Forks: {{ vars.forks }}</div>{% endif %}
+                                    {% if vars.forks %}<div class="text-muted-xs">Forks: {{ vars.forks }}</div>{% endif %}
                                 {% else %}
                                     {% set vparts = [] %}
                                     {% if vars.variable1 %}{% set _ = vparts.append(vars.variable1) %}{% endif %}
@@ -108,7 +108,7 @@
                         <td>
                             {% if can('operator') %}
                             <div style="display: flex; justify-content: flex-end; align-items: center; gap: 0.5rem;">
-                                <form method="POST" action="{{ url_for('schedule.toggle', cron_id=job[0]) }}" style="margin:0;">
+                                <form method="POST" action="{{ url_for('schedule.toggle', cron_id=job[0]) }}" class="m-0">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <label class="ios-toggle">
                                         <input type="checkbox" {% if job[5] %}checked{% endif %} onchange="this.form.submit()">
@@ -205,23 +205,23 @@
             <div id="pythonFields">
                 <div class="form-group">
                     <label class="form-label">Script *</label>
-                    <div style="position: relative;">
-                        <input type="text" id="scriptSearch" class="form-input" placeholder="Search or select script..." autocomplete="off" readonly
-                            onclick="toggleScriptDropdown()" style="cursor: pointer;">
+                    <div class="relative">
+                        <input type="text" id="scriptSearch" class="form-input cursor-pointer" placeholder="Search or select script..." autocomplete="off" readonly
+                            onclick="toggleScriptDropdown()">
                         <input type="hidden" name="script_name_python" id="scriptNameHidden" required>
                         <div id="scriptDropdown" style="display: none; position: absolute; top: 100%; left: 0; right: 0; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-sm); z-index: 1000; max-height: 250px; overflow-y: auto; box-shadow: var(--shadow-md);">
-                            <div style="padding: 8px; position: relative;">
-                                <svg style="position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--text-muted); pointer-events: none;" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <div class="dropdown-search">
+                                <svg class="search-icon-wide" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <circle cx="11" cy="11" r="8"/>
                                     <line x1="21" y1="21" x2="16.65" y2="16.65"/>
                                 </svg>
-                                <input type="text" id="scriptFilter" class="form-input" placeholder="Search..." style="font-size: 0.875rem; padding: 6px 10px 6px 32px;"
+                                <input type="text" id="scriptFilter" class="form-input search-input-sm" placeholder="Search..."
                                     oninput="filterScripts(this.value)" onclick="event.stopPropagation()">
                             </div>
-                            <ul id="scriptList" style="list-style: none; margin: 0; padding: 0 4px 4px 4px;">
+                            <ul id="scriptList" class="dropdown-list">
                                 {% for script in scripts %}
                                 <li onclick='selectScript({{ script|tojson }})'
-                                    style="padding: 8px 12px; cursor: pointer; border-radius: 4px; font-size: 0.875rem; color: var(--text-primary);"
+                                    class="dropdown-item"
                                     onmouseover="this.style.background='var(--accent-dim)'"
                                     onmouseout="this.style.background=''"
                                     data-value="{{ script }}">
@@ -245,8 +245,8 @@
                 <input type="hidden" name="varCount" id="varCountHidden" value="0">
 
                 <div class="form-group" style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1rem;">
-                    <input type="checkbox" name="use_venv" id="useVenvSchedule" style="width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer;">
-                    <label for="useVenvSchedule" class="form-label" style="margin: 0; cursor: pointer;">Run in virtual environment (venv)</label>
+                    <input type="checkbox" name="use_venv" id="useVenvSchedule" class="checkbox-pointer">
+                    <label for="useVenvSchedule" class="form-label label-plain">Run in virtual environment (venv)</label>
                 </div>
             </div>
 
@@ -254,23 +254,23 @@
                 <div id="playbookSourceFields">
                 <div class="form-group">
                     <label class="form-label">Playbook *</label>
-                    <div style="position: relative;">
-                        <input type="text" id="playbookSearch" class="form-input" placeholder="Search or select playbook..." autocomplete="off" readonly
-                            onclick="togglePlaybookDropdown()" style="cursor: pointer;">
+                    <div class="relative">
+                        <input type="text" id="playbookSearch" class="form-input cursor-pointer" placeholder="Search or select playbook..." autocomplete="off" readonly
+                            onclick="togglePlaybookDropdown()">
                         <input type="hidden" name="script_name_ansible" id="playbookNameHidden">
                         <div id="playbookDropdown" style="display: none; position: absolute; top: 100%; left: 0; right: 0; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-sm); z-index: 1000; max-height: 250px; overflow-y: auto; box-shadow: var(--shadow-md);">
-                            <div style="padding: 8px; position: relative;">
-                                <svg style="position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--text-muted); pointer-events: none;" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <div class="dropdown-search">
+                                <svg class="search-icon-wide" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <circle cx="11" cy="11" r="8"/>
                                     <line x1="21" y1="21" x2="16.65" y2="16.65"/>
                                 </svg>
-                                <input type="text" id="playbookFilter" class="form-input" placeholder="Search..." style="font-size: 0.875rem; padding: 6px 10px 6px 32px;"
+                                <input type="text" id="playbookFilter" class="form-input search-input-sm" placeholder="Search..."
                                     oninput="filterPlaybooks(this.value)" onclick="event.stopPropagation()">
                             </div>
-                            <ul id="playbookList" style="list-style: none; margin: 0; padding: 0 4px 4px 4px;">
+                            <ul id="playbookList" class="dropdown-list">
                                 {% for pb in playbooks %}
                                 <li onclick='selectPlaybook({{ pb|tojson }})'
-                                    style="padding: 8px 12px; cursor: pointer; border-radius: 4px; font-size: 0.875rem; color: var(--text-primary);"
+                                    class="dropdown-item"
                                     onmouseover="this.style.background='var(--accent-dim)'"
                                     onmouseout="this.style.background=''"
                                     data-value="{{ pb }}">
@@ -285,12 +285,12 @@
                 <div class="form-group">
                     <label class="form-label">Extra Vars</label>
                     <span class="form-hint" style="margin-bottom: 8px; display: block;">One variable per line — format: Key=Value</span>
-                    <textarea name="extra_vars_raw" id="scheduleExtraVars" class="form-input" rows="4" placeholder="Version=12&#10;Env=prod" style="font-family: inherit; resize: vertical;"></textarea>
+                    <textarea name="extra_vars_raw" id="scheduleExtraVars" class="form-input textarea-plain" rows="4" placeholder="Version=12&#10;Env=prod"></textarea>
                 </div>
                 <div class="form-group">
                     <label class="form-label">Forks</label>
                     <span class="form-hint" style="margin-bottom: 8px; display: block;">How many hosts Ansible works on at the same time. Empty = default (5, or forks from an ansible.cfg next to the playbook).</span>
-                    <input type="number" name="forks" id="scheduleForks" class="form-input" min="1" max="{{ max_forks }}" step="1" placeholder="Default" style="max-width: 10rem;">
+                    <input type="number" name="forks" id="scheduleForks" class="form-input max-w-10rem" min="1" max="{{ max_forks }}" step="1" placeholder="Default">
                 </div>
                 </div>
             </div>
@@ -299,7 +299,7 @@
                 <label class="form-label">Target (Group or Host, comma-separated)</label>
                 <input type="text" name="target" id="scheduleTarget" class="form-input" placeholder="Optional for Python scripts">
                 <label id="scheduleRunLocalOption" style="display: none; align-items: center; gap: 0.5rem; font-weight: normal; cursor: pointer; margin-top: 8px;">
-                    <input type="checkbox" name="run_local" id="scheduleRunLocal" onchange="toggleScheduleRunLocal()" style="width: 16px; height: 16px; accent-color: var(--accent);">
+                    <input type="checkbox" name="run_local" id="scheduleRunLocal" onchange="toggleScheduleRunLocal()" class="checkbox">
                     Run on the NetPAC server (localhost)
                 </label>
             </div>
@@ -343,7 +343,7 @@
                 <div class="form-group">
                     <label class="form-label">Cron Expression</label>
                     <input type="text" name="schedule" id="scheduleCustom" class="form-input" placeholder="e.g. 0 */2 * * *">
-                    <small style="color: var(--text-muted);">Format: Minute Hour Day Month Weekday</small>
+                    <small class="text-muted">Format: Minute Hour Day Month Weekday</small>
                 </div>
             </div>
 
@@ -355,13 +355,13 @@
                     <option value="{{ secret.name }}">{{ secret.name }}{% if secret.type and secret.type != 'password' %} – {{ secret.type_label }}{% endif %}{% if secret.username %} ({{ secret.username }}){% endif %}</option>
                     {% endfor %}
                 </select>
-                <select name="secret_2" id="scheduleSecret2" class="form-input" style="margin-top: 0.5rem;">
+                <select name="secret_2" id="scheduleSecret2" class="form-input mt-0_5rem">
                     <option value="">None</option>
                     {% for secret in secrets %}
                     <option value="{{ secret.name }}">{{ secret.name }}{% if secret.type and secret.type != 'password' %} – {{ secret.type_label }}{% endif %}{% if secret.username %} ({{ secret.username }}){% endif %}</option>
                     {% endfor %}
                 </select>
-                <select name="secret_3" id="scheduleSecret3" class="form-input" style="margin-top: 0.5rem;">
+                <select name="secret_3" id="scheduleSecret3" class="form-input mt-0_5rem">
                     <option value="">None</option>
                     {% for secret in secrets %}
                     <option value="{{ secret.name }}">{{ secret.name }}{% if secret.type and secret.type != 'password' %} – {{ secret.type_label }}{% endif %}{% if secret.username %} ({{ secret.username }}){% endif %}</option>
@@ -383,12 +383,12 @@
 
 <div id="deleteModalOverlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.5); z-index: 9999; justify-content: center; align-items: center;">
 <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 500px; width: 90%; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);">
-    <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
-        <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Delete Schedule</h2>
+    <div class="dialog-head">
+        <h2 class="dialog-title">Delete Schedule</h2>
     </div>
-    <div style="padding: 1.5rem;">
-        <p id="deleteMessage" style="margin-bottom: 1rem; color: var(--text-secondary);"></p>
-        <p style="color: var(--danger); font-weight: 500; margin: 0;">This action cannot be undone!</p>
+    <div class="p-1_5rem">
+        <p id="deleteMessage" class="dialog-text"></p>
+        <p class="dialog-error">This action cannot be undone!</p>
     </div>
     <div style="padding: 1rem 1.5rem; background: var(--bg-table-head); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem; border-radius: 0 0 12px 12px;">
             <button type="button" class="action-button action-button-secondary" onclick="closeDeleteModal()">

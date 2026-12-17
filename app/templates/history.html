@@ -13,12 +13,12 @@
         <button class="action-button action-button-secondary" onclick="location.reload()">
             <span>Refresh</span>
         </button>
-        <form method="GET" action="{{ url_for('history.index') }}" style="margin: 0;">
+        <form method="GET" action="{{ url_for('history.index') }}" class="m-0">
             <input type="hidden" name="mode" value="{{ mode }}">
-            <div class="search-container" style="margin-bottom: 0;">
-                <div style="position: relative;">
-                    <svg style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--text-muted);" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    <input type="text" name="search" value="{{ search }}" class="search-input" placeholder="Search history..." style="padding-left: 32px;" onchange="this.form.submit()">
+            <div class="search-container mb-0">
+                <div class="relative">
+                    <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    <input type="text" name="search" value="{{ search }}" class="search-input pl-32" placeholder="Search history..." onchange="this.form.submit()">
                 </div>
             </div>
         </form>
@@ -31,7 +31,7 @@
         <span class="card-badge" id="historyBadge">{{ total_jobs }} Entries</span>
     </div>
 
-    <div class="card-body" style="padding: 0;">
+    <div class="card-body p-0">
         {% if jobs %}
         <div class="table-container">
             <table class="data-table">
@@ -99,7 +99,7 @@
             <a href="{{ url_for('history.index', page=page-1, search=search, mode=mode) }}" class="action-button action-button-secondary">‹ Prev</a>
             {% endif %}
 
-            <span style="color: var(--text-muted); font-size: 0.875rem;">Page {{ page }} of {{ total_pages }}</span>
+            <span class="text-muted-sm">Page {{ page }} of {{ total_pages }}</span>
 
             {% if page < total_pages %}
             <a href="{{ url_for('history.index', page=page+1, search=search, mode=mode) }}" class="action-button action-button-secondary">Next ›</a>

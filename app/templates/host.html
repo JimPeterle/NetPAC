@@ -24,7 +24,7 @@
         <span class="card-badge">{{ 'Active' if host.is_active else 'Inactive' }}</span>
     </div>
     <div class="card-body">
-        <dl class="netbox-details" style="margin: 0;">
+        <dl class="netbox-details m-0">
             <dt>Groups</dt>
             <dd>
                 {% for group_id, name in groups %}
@@ -52,7 +52,7 @@
     </div>
 </div>
 
-<div class="content-card" style="margin-top: 1.5rem;">
+<div class="content-card mt-1_5rem">
     <div class="card-header">
         <h3 class="card-title">Variables</h3>
     </div>
@@ -72,21 +72,21 @@
             </div>
         </form>
         {% elif vars_text %}
-        <pre class="host-vars-editor" style="margin: 0;">{{ vars_text }}</pre>
+        <pre class="host-vars-editor m-0">{{ vars_text }}</pre>
         {% else %}
-        <p class="host-empty" style="margin: 0;">No variables.</p>
+        <p class="host-empty m-0">No variables.</p>
         {% endif %}
     </div>
 </div>
 
-<div class="content-card" style="margin-top: 1.5rem;">
+<div class="content-card mt-1_5rem">
     <div class="card-header">
         <h3 class="card-title">Effective variables</h3>
         {% if effective %}
         <input type="text" id="effectiveSearch" class="search-input" placeholder="Search variables..." style="max-width: 16rem;">
         {% endif %}
     </div>
-    <div class="card-body" style="padding: 0;">
+    <div class="card-body p-0">
         {% if effective %}
         <table class="data-table">
             <thead>
@@ -97,16 +97,16 @@
                 <tr>
                     <td style="font-weight: 600; white-space: nowrap;">{{ item.name }}</td>
                     <td><code class="var-value">{{ item.value }}</code></td>
-                    <td style="white-space: nowrap;">
+                    <td class="nowrap">
                         {{ item.source }}
-                        {% if item.overridden %}<div class="form-hint" style="margin: 0;">overrides {{ item.overridden|join(', ') }}</div>{% endif %}
+                        {% if item.overridden %}<div class="form-hint m-0">overrides {{ item.overridden|join(', ') }}</div>{% endif %}
                     </td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
         {% else %}
-        <p class="host-empty" style="padding: 1rem 1.5rem; margin: 0;">No variables from groups{% if netbox %}, NetBox{% endif %} or this host.</p>
+        <p class="host-empty card-head-plain">No variables from groups{% if netbox %}, NetBox{% endif %} or this host.</p>
         {% endif %}
         <p class="form-hint" style="padding: 0.75rem 1.5rem 1rem 1.5rem; margin: 0;">
             What Ansible gets for this host. Extra Vars and survey values of a run override these.

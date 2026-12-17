@@ -32,7 +32,7 @@
             <div class="card-header">
                 <h3 class="card-title">Jobs — Last 7 Days</h3>
             </div>
-            <div class="card-body" style="height: 220px;">
+            <div class="card-body h-220">
                 <canvas id="pythonJobsChart"></canvas>
             </div>
         </div>
@@ -53,7 +53,7 @@
             <div class="card-header">
                 <h3 class="card-title">Top 5 scripts</h3>
             </div>
-            <div class="card-body" style="padding: 0;">
+            <div class="card-body p-0">
                 {% if top_scripts %}
                 <table class="data-table">
                     <tbody>
@@ -75,7 +75,7 @@
             <div class="card-header">
                 <h3 class="card-title">Last 5 failed scripts</h3>
             </div>
-            <div class="card-body" style="padding: 0;">
+            <div class="card-body p-0">
                 {% set python_failed = last_failed | selectattr('3', 'ne', 'ansible') | list %}
                 {% if python_failed %}
                 <table class="data-table">
@@ -83,26 +83,26 @@
                         {% for job in python_failed %}
                         <tr>
                             <td>
-                                <a href="{{ url_for('history.detail', job_id=job[0]) }}" style="color: var(--danger); font-size: 0.875rem;">{{ job[1] }}</a>
-                                <div style="font-size: 0.8rem; color: var(--text-muted);">{{ job[2].strftime('%Y-%m-%d %H:%M') if job[2] else '-' }}</div>
+                                <a href="{{ url_for('history.detail', job_id=job[0]) }}" class="text-danger-sm">{{ job[1] }}</a>
+                                <div class="text-muted-xs">{{ job[2].strftime('%Y-%m-%d %H:%M') if job[2] else '-' }}</div>
                             </td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
                 {% else %}
-                <div class="empty-state"><p class="empty-text" style="color: var(--success);">No failed jobs</p></div>
+                <div class="empty-state"><p class="empty-text text-success">No failed jobs</p></div>
                 {% endif %}
             </div>
         </div>
     </div>
 
-    <details class="content-card" style="margin-top: 1.5rem;">
+    <details class="content-card mt-1_5rem">
         <summary class="card-header" style="padding: 1.25rem 1.5rem; cursor: pointer; font-weight: 600; list-style: none; display: flex; justify-content: space-between; align-items: center;">
             <h3 class="card-title">Instructions</h3>
-            <span class="details-arrow" style="font-size: 0.875rem; color: var(--text-muted); transition: transform 0.2s;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></span>
+            <span class="details-arrow chevron-muted"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></span>
         </summary>
-        <div class="card-body dashboard-markdown-block markdown-body" style="padding: 20px;">
+        <div class="card-body dashboard-markdown-block markdown-body p-20">
             {{ md_python | safe }}
         </div>
     </details>
@@ -116,7 +116,7 @@
             <div class="card-header">
                 <h3 class="card-title">Playbook Jobs — Last 7 Days</h3>
             </div>
-            <div class="card-body" style="height: 220px;">
+            <div class="card-body h-220">
                 <canvas id="ansibleJobsChart"></canvas>
             </div>
         </div>
@@ -137,7 +137,7 @@
             <div class="card-header">
                 <h3 class="card-title">Top 5 Playbooks</h3>
             </div>
-            <div class="card-body" style="padding: 0;">
+            <div class="card-body p-0">
                 {% if top_playbooks %}
                 <table class="data-table">
                     <tbody>
@@ -159,7 +159,7 @@
             <div class="card-header">
                 <h3 class="card-title">Last 5 failed playbooks</h3>
             </div>
-            <div class="card-body" style="padding: 0;">
+            <div class="card-body p-0">
                 {% set ansible_failed = last_failed | selectattr('3', 'equalto', 'ansible') | list %}
                 {% if ansible_failed %}
                 <table class="data-table">
@@ -167,26 +167,26 @@
                         {% for job in ansible_failed %}
                         <tr>
                             <td>
-                                <a href="{{ url_for('history.detail', job_id=job[0]) }}" style="color: var(--danger); font-size: 0.875rem;">{{ job[1] }}</a>
-                                <div style="font-size: 0.8rem; color: var(--text-muted);">{{ job[2].strftime('%Y-%m-%d %H:%M') if job[2] else '-' }}</div>
+                                <a href="{{ url_for('history.detail', job_id=job[0]) }}" class="text-danger-sm">{{ job[1] }}</a>
+                                <div class="text-muted-xs">{{ job[2].strftime('%Y-%m-%d %H:%M') if job[2] else '-' }}</div>
                             </td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
                 {% else %}
-                <div class="empty-state"><p class="empty-text" style="color: var(--success);">No failed playbooks</p></div>
+                <div class="empty-state"><p class="empty-text text-success">No failed playbooks</p></div>
                 {% endif %}
             </div>
         </div>
     </div>
 
-    <details class="content-card" style="margin-top: 1.5rem;">
+    <details class="content-card mt-1_5rem">
         <summary class="card-header" style="padding: 1.25rem 1.5rem; cursor: pointer; font-weight: 600; list-style: none; display: flex; justify-content: space-between; align-items: center;">
             <h3 class="card-title">Instructions</h3>
-            <span class="details-arrow" style="font-size: 0.875rem; color: var(--text-muted); transition: transform 0.2s;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></span>
+            <span class="details-arrow chevron-muted"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></span>
         </summary>
-        <div class="card-body dashboard-markdown-block markdown-body" style="padding: 20px;">
+        <div class="card-body dashboard-markdown-block markdown-body p-20">
             {{ md_ansible | safe }}
         </div>
     </details>
