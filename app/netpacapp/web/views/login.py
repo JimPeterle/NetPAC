@@ -15,11 +15,11 @@ from pyrad.client import Timeout as RadiusTimeout
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.core.totp import consume_totp_code, decrypt_totp_secret, encrypt_totp_secret, match_totp_counter
+from netpacapp.core.validation import MAX_USERNAME_LENGTH
 from netpacapp.web.auth import User, audit, remember_auth_state
 from netpacapp.web.extensions import bcrypt, get_real_ip, limiter
 from netpacapp.web.radius import (RADIUS_MA_MISSING_HINT, RADIUS_TIMEOUT_HINT, get_radius_secret, load_radius_config,
                                   make_radius_client, radius_reply_is_authentic)
-from validation import MAX_USERNAME_LENGTH
 
 bp = Blueprint("auth", __name__)
 

@@ -1,7 +1,7 @@
 """Database connection, startup migrations and the app_settings table."""
 
 import pymysql
-from db_migrations import MigrationError, run_migrations
+from netpacapp.core.migrations import MigrationError, run_migrations
 
 from netpacapp.core.config import BACKUP_DIR, DB_CNF_FILE, db_database, db_ip, db_port, db_pw, db_user
 from netpacapp.core.logs import logger

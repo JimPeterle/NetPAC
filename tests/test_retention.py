@@ -1,6 +1,6 @@
 import pytest
 
-from retention import (HISTORY_RETENTION_DEFAULT, HISTORY_RETENTION_MAX, HISTORY_RETENTION_MIN,
+from netpacapp.services.retention import (HISTORY_RETENTION_DEFAULT, HISTORY_RETENTION_MAX, HISTORY_RETENTION_MIN,
                        parse_retention_days, stored_retention_days)
 
 

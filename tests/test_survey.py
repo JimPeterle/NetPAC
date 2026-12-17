@@ -2,7 +2,7 @@ import json
 
 from werkzeug.datastructures import MultiDict
 
-from survey import MAX_TEMPLATE_FIELDS, collect_survey_values, parse_template_fields, survey_defaults_form, survey_env_value
+from netpacapp.services.survey import MAX_TEMPLATE_FIELDS, collect_survey_values, parse_template_fields, survey_defaults_form, survey_env_value
 
 
 def field(var_name, field_type="text", **extra):

@@ -4,7 +4,7 @@ import json
 import threading
 import time
 
-from queue_rules import jobs_conflict
+from netpacapp.services.queue_rules import jobs_conflict
 
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import exec_logger, sanitize_log

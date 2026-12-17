@@ -11,12 +11,12 @@ from netpacapp.core.config import GIT_DIR, SCRIPTS_DIR
 from netpacapp.core.crypto import encryption
 from netpacapp.core.logs import exec_logger, logger, sanitize_log
 from netpacapp.core.paths import resolve_repo_path
+from netpacapp.core.validation import parse_var_count
 from netpacapp.services.git_sync import build_git_env, load_git_config
 from netpacapp.services.job_queue import enqueue_job
 from netpacapp.services.repo_files import file_entry, list_dir_entries, repo_file_entries, sort_entries
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.forms import load_secret_choices
-from validation import parse_var_count
 
 bp = Blueprint("scripts", __name__)
 

@@ -11,9 +11,9 @@ from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.services.job_secrets import (SECRET_TYPES, backend_client, load_private_key, load_secret_backends,
                                             normalize_private_key, secret_backend_map)
+from netpacapp.services.secret_backends import SECRET_SOURCES, SecretBackendError, clean_reference
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.extensions import limiter
-from secret_backends import SECRET_SOURCES, SecretBackendError, clean_reference
 
 bp = Blueprint("secrets", __name__)
 

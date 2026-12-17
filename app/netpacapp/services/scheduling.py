@@ -6,9 +6,9 @@ import urllib.parse
 
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
 from apscheduler.schedulers.background import BackgroundScheduler
-from redaction import history_variables
-from roles import PROTECTED_ADMIN, role_at_least
-from validation import forks_info
+from netpacapp.core.redaction import history_variables
+from netpacapp.core.roles import PROTECTED_ADMIN, role_at_least
+from netpacapp.core.validation import forks_info
 
 from netpacapp.core.audit import audit
 from netpacapp.core.config import db_database, db_ip, db_port, db_pw, db_user

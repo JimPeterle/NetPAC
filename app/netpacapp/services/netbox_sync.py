@@ -11,7 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from validation import validate_hostname
+from netpacapp.core.validation import validate_hostname
 
 
 PAGE_SIZE = 500

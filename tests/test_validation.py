@@ -1,6 +1,6 @@
 import pytest
 
-from validation import (MAX_FORKS, MAX_HOSTNAME_LENGTH, MAX_SCRIPT_VARS, forks_args, forks_info, parse_extra_vars,
+from netpacapp.core.validation import (MAX_FORKS, MAX_HOSTNAME_LENGTH, MAX_SCRIPT_VARS, forks_args, forks_info, parse_extra_vars,
                         parse_forks,
                         parse_var_count, validate_hostname, validate_password)
 

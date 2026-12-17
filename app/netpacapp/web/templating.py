@@ -9,9 +9,9 @@ from flask_login import current_user
 
 from netpacapp.core.config import APP_DIR, APP_VERSION
 from netpacapp.core.logs import logger
-from redaction import hide_sensitive
-from roles import ROLE_LABELS
-from validation import MAX_FORKS, MAX_SCRIPT_VARS, MAX_USERNAME_LENGTH
+from netpacapp.core.redaction import hide_sensitive
+from netpacapp.core.roles import ROLE_LABELS
+from netpacapp.core.validation import MAX_FORKS, MAX_SCRIPT_VARS, MAX_USERNAME_LENGTH
 
 STATIC_DIR = os.path.join(APP_DIR, "static")
 

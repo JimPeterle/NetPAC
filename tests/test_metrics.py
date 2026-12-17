@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from metrics import (METRICS, METRICS_TOKEN_PREFIX, escape_label, format_value, hash_metrics_token, labels_key,
+from netpacapp.services.metrics import (METRICS, METRICS_TOKEN_PREFIX, escape_label, format_value, hash_metrics_token, labels_key,
                      metrics_token_valid, new_metrics_token, render)
 
 MONITORING = Path(__file__).resolve().parent.parent / "monitoring"

@@ -2,9 +2,9 @@
 
 import json
 
-from redaction import REDACTED_VALUE, SENSITIVE_VAR_RE, history_variables
-from survey import collect_survey_values, survey_defaults_form, survey_env_value
-from validation import forks_info, parse_extra_vars
+from netpacapp.core.redaction import REDACTED_VALUE, SENSITIVE_VAR_RE, history_variables
+from netpacapp.core.validation import forks_info, parse_extra_vars
+from netpacapp.services.survey import collect_survey_values, survey_defaults_form, survey_env_value
 
 
 def build_template_job(cur, template_id, form=None):

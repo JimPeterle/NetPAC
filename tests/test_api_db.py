@@ -8,8 +8,8 @@ if os.environ.get("NETPAC_TEST_PAGES") != "1":
     pytest.skip("needs a database and config/secret.env (runs on GitHub Actions)", allow_module_level=True)
 
 import netpac
-from api_rules import new_token
 from netpacapp.core.db import get_db
+from netpacapp.web.api_rules import new_token
 from netpacapp.web.extensions import limiter
 
 

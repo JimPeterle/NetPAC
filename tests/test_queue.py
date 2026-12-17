@@ -1,4 +1,4 @@
-from queue_rules import jobs_conflict
+from netpacapp.services.queue_rules import jobs_conflict
 
 
 def test_different_groups_run_in_parallel():

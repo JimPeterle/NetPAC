@@ -2,8 +2,8 @@
 
 import json
 
-from host_vars import load_host_vars
-from netbox_sync import (FILTER_KEYS, NetBoxError, fetch_objects, load_data, netbox_vars, parse_filter,
+from netpacapp.services.host_vars import load_host_vars
+from netpacapp.services.netbox_sync import (FILTER_KEYS, NetBoxError, fetch_objects, load_data, netbox_vars, parse_filter,
                          parse_platform_map, plan_sync, to_host)
 
 from netpacapp.core.crypto import encryption

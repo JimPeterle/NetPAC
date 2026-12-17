@@ -5,11 +5,11 @@ import functools
 import pymysql
 from flask import Blueprint, g, jsonify, request, url_for
 
-from api_rules import bearer_token, clean_group, clean_host, hash_token, may_use_api, vars_to_dict
-from host_vars import dump_vars, load_host_vars
-from netbox_sync import load_data
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
+from netpacapp.services.host_vars import dump_vars, load_host_vars
+from netpacapp.services.netbox_sync import load_data
+from netpacapp.web.api_rules import bearer_token, clean_group, clean_host, hash_token, may_use_api, vars_to_dict
 from netpacapp.web.auth import audit
 from netpacapp.web.extensions import csrf, get_real_ip, limiter
 

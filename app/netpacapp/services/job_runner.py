@@ -10,9 +10,9 @@ import threading
 import time
 from datetime import datetime
 
-from host_vars import build_inventory, dump_inventory, group_vars
-from job_output import JobOutput
-from validation import forks_args
+from netpacapp.core.validation import forks_args
+from netpacapp.services.host_vars import build_inventory, dump_inventory, group_vars
+from netpacapp.services.job_output import JobOutput
 
 from netpacapp.core.config import PLAYBOOKS_DIR, SCRIPTS_DIR, VENV_DIR
 from netpacapp.core.db import get_db

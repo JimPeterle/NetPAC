@@ -9,8 +9,8 @@ from flask_login import login_required
 
 from netpacapp.core.audit import AUDIT_RETENTION_DAYS
 from netpacapp.core.db import get_db
+from netpacapp.core.redaction import csv_safe
 from netpacapp.web.auth import audit, role_required
-from redaction import csv_safe
 
 bp = Blueprint("audit_log", __name__)
 

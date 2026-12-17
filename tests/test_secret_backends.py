@@ -5,7 +5,7 @@ import urllib.error
 
 import pytest
 
-from secret_backends import (BitwardenClient, SecretBackendError, VaultClient, clean_reference, make_client,
+from netpacapp.services.secret_backends import (BitwardenClient, SecretBackendError, VaultClient, clean_reference, make_client,
                              parse_backend_form, parse_bitwarden_reference, parse_vault_reference)
 
 BW_ID = "2863ced6-eba6-48ba-a6d9-b1d100aea4ce"

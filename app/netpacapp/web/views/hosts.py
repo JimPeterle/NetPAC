@@ -5,13 +5,13 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from flask_login import current_user, login_required
 from werkzeug.exceptions import HTTPException
 
-from host_vars import group_vars, host_vars_text, load_host_vars, merge_vars, parse_host_vars, show_value
-from netbox_sync import NetBoxError, load_data, netbox_vars, parse_platform_map
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
+from netpacapp.core.validation import validate_hostname
+from netpacapp.services.host_vars import group_vars, host_vars_text, load_host_vars, merge_vars, parse_host_vars, show_value
 from netpacapp.services.netbox import NETBOX_SYNC_LOCK, NetBoxSaveError, load_netbox_settings, sync_netbox
+from netpacapp.services.netbox_sync import NetBoxError, load_data, netbox_vars, parse_platform_map
 from netpacapp.web.auth import audit, role_required, safe_back_url
-from validation import validate_hostname
 
 bp = Blueprint("hosts", __name__)
 

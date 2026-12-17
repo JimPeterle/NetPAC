@@ -9,11 +9,11 @@ from werkzeug.utils import secure_filename
 
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import exec_logger, sanitize_log
+from netpacapp.core.validation import forks_info
 from netpacapp.services.job_queue import decode_payload, enqueue_job
 from netpacapp.services.job_runner import JOB_CANCELLED_NOTE
 from netpacapp.services.notifications import notify_job_finished
 from netpacapp.web.auth import audit, role_required
-from validation import forks_info
 
 bp = Blueprint("history", __name__)
 

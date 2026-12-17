@@ -3,8 +3,8 @@
 import os
 from datetime import timezone
 
-from metrics import FINAL_STATUSES, JOB_TYPES, labels_key
-from secret_backends import SECRET_SOURCES
+from netpacapp.services.metrics import FINAL_STATUSES, JOB_TYPES, labels_key
+from netpacapp.services.secret_backends import SECRET_SOURCES
 
 from netpacapp.core.config import APP_VERSION, BACKUP_DIR, SSL_CERT_DIR
 from netpacapp.core.db import get_db

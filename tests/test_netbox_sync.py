@@ -5,7 +5,7 @@ import urllib.parse
 
 import pytest
 
-from netbox_sync import (NetBoxError, NoRedirects, auth_header, clean_token, clean_url, fetch_objects, netbox_vars, parse_filter,
+from netpacapp.services.netbox_sync import (NetBoxError, NoRedirects, auth_header, clean_token, clean_url, fetch_objects, netbox_vars, parse_filter,
                          parse_platform_map, plan_sync, to_host)
 
 BASE = "https://netbox.example.com"
@@ -188,7 +188,7 @@ class FakeNetBox:
 
 
 def test_fetch_reads_all_pages_with_filters(monkeypatch):
-    monkeypatch.setattr("netbox_sync.PAGE_SIZE", 2)
+    monkeypatch.setattr("netpacapp.services.netbox_sync.PAGE_SIZE", 2)
     fake = FakeNetBox([device(i, f"sw{i}") for i in range(1, 6)])
     result = fetch_objects(BASE, "secret-token", "device", {"site": ["berlin", "hamburg"], "status": ["active"]}, opener=fake)
     assert [d["name"] for d in result] == ["sw1", "sw2", "sw3", "sw4", "sw5"]

@@ -9,7 +9,9 @@ from datetime import datetime
 import pymysql
 from dotenv import dotenv_values
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+# Repository folder: app/netpacapp/core/migrations.py → four levels up. No netpacapp.core.config here: this module
+# also runs as 'netpac db' without a complete secret.env
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
 CONFIG_DIR = os.path.join(BASE_DIR, "config")
 MIGRATIONS_DIR = os.path.join(BASE_DIR, "database", "migrations")
 MIGRATION_FILE_RE = re.compile(r"^(\d{4})_[a-z0-9_]+\.sql$")
