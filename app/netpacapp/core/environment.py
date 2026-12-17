@@ -1,6 +1,7 @@
 """Environments for child processes: NetPAC's own tools and user scripts/playbooks."""
 
 import os
+import shutil
 
 from netpacapp.core.config import DATA_DIR
 
@@ -32,3 +33,6 @@ def job_env(**extra):
     env['NETPAC_DATA_DIR'] = DATA_DIR
     env.update(extra)
     return env
+
+
+ANSIBLE_GALAXY = shutil.which("ansible-galaxy") or "/usr/bin/ansible-galaxy"

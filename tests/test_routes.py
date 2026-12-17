@@ -1,14 +1,11 @@
-"""Static checks on app/netpac.py: every route is protected unless it is meant to be public."""
-
-import ast
-from pathlib import Path
+"""Static checks on the routes (netpac.py and the blueprints): every route is protected unless it is meant to be public."""
 
 import pytest
 
-SOURCE = Path(__file__).resolve().parent.parent / "app" / "netpac.py"
+from route_scan import find_routes
 
 # Routes without login: login steps, icons and the Prometheus metrics (with their own token)
-PUBLIC_ROUTES = {"login", "totp_setup", "totp_verify", "totp_abort", "favicon", "apple_touch_icon", "metrics"}
+PUBLIC_ROUTES = {"login", "totp_setup", "totp_verify", "totp_abort", "favicon", "apple_touch_icon", "metrics.scrape"}
 
 # POST routes every logged-in user may use (own password, own settings, logout)
 POST_WITHOUT_ROLE = {"login", "totp_setup", "totp_verify", "totp_abort", "settings", "change_password", "logout"}
@@ -17,27 +14,7 @@ POST_WITHOUT_ROLE = {"login", "totp_setup", "totp_verify", "totp_abort", "settin
 API_PATH_PREFIXES = ("/api/v1/hosts", "/api/v1/groups")
 
 
-def load_routes():
-    """Returns (name, paths, decorator names, methods) for every Flask route."""
-
-    routes = []
-    for node in ast.parse(SOURCE.read_text()).body:
-        if not isinstance(node, ast.FunctionDef):
-            continue
-        route_calls = [d for d in node.decorator_list if isinstance(d, ast.Call) and ast.unparse(d.func) == "app.route"]
-        if not route_calls:
-            continue
-        names = {ast.unparse(d.func if isinstance(d, ast.Call) else d) for d in node.decorator_list}
-        paths = [ast.literal_eval(d.args[0]) for d in route_calls]
-        methods = set()
-        for d in route_calls:
-            given = [k for k in d.keywords if k.arg == "methods"]
-            methods.update(ast.literal_eval(given[0].value) if given else ["GET"])
-        routes.append((node.name, paths, names, methods))
-    return routes
-
-
-ROUTES = load_routes()
+ROUTES = [(r["endpoint"], r["paths"], r["decorators"], r["methods"]) for r in find_routes()]
 API_ROUTES = [r for r in ROUTES if any(p.startswith("/api/") for p in r[1])]
 WEB_ROUTES = [r for r in ROUTES if r not in API_ROUTES]
 

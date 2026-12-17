@@ -810,7 +810,7 @@
                 hosts, certificate and backups. Collecting, storing and alerting is done by your own Prometheus
                 (or a compatible system such as VictoriaMetrics, Grafana Alloy, Zabbix or Checkmk).
             </p>
-            <form method="POST" action="{{ url_for('save_metrics_settings') }}" style="margin-bottom: 24px;">
+            <form method="POST" action="{{ url_for('metrics.save_settings') }}" style="margin-bottom: 24px;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                 <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; margin-bottom: 16px;">
                     <input type="checkbox" name="metrics_enabled" {% if metrics_config.enabled %}checked{% endif %} style="width: 16px; height: 16px; accent-color: var(--accent);">
@@ -830,7 +830,7 @@
                 Prometheus sends the token as Bearer token. It can only read the metrics, nothing else.
                 {% if not metrics_config.token_set %}<strong>No token yet — the endpoint answers 401 until you create one.</strong>{% endif %}
             </p>
-            <form method="POST" action="{{ url_for('create_metrics_token') }}" style="margin-bottom: 24px;"
+            <form method="POST" action="{{ url_for('metrics.create_token') }}" style="margin-bottom: 24px;"
                   {% if metrics_config.token_set %}onsubmit="return confirm('Create a new token? The current token stops working.');"{% endif %}>
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                 <button type="submit" class="action-button action-button-secondary">
@@ -863,8 +863,8 @@
                 Add the alert rules to <code>rule_files</code> in your Prometheus configuration.
             </p>
             <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
-                <a href="{{ url_for('download_monitoring_file', kind='dashboard') }}" class="action-button action-button-secondary"><span>Grafana dashboard (JSON)</span></a>
-                <a href="{{ url_for('download_monitoring_file', kind='alerts') }}" class="action-button action-button-secondary"><span>Prometheus alert rules (YAML)</span></a>
+                <a href="{{ url_for('metrics.download', kind='dashboard') }}" class="action-button action-button-secondary"><span>Grafana dashboard (JSON)</span></a>
+                <a href="{{ url_for('metrics.download', kind='alerts') }}" class="action-button action-button-secondary"><span>Prometheus alert rules (YAML)</span></a>
             </div>
         </div>
     </div>

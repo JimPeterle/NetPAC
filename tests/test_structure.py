@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from route_scan import find_routes
+
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 TEMPLATES_DIR = APP_DIR / "templates"
 ENTRY_POINTS = ["netpac_executor.py", "netpac_scheduler.py"]
@@ -105,18 +107,9 @@ def defined_names(path):
 
 
 def route_endpoints():
-    """Endpoint names of all Flask routes (the function name unless endpoint= is given)."""
+    """Endpoint names of all Flask routes ("health.index" for blueprints), plus the static files."""
 
-    endpoints = {"static"}
-    for path in python_files():
-        for node in ast.walk(ast.parse(path.read_text())):
-            if not isinstance(node, ast.FunctionDef):
-                continue
-            for decorator in node.decorator_list:
-                if isinstance(decorator, ast.Call) and ast.unparse(decorator.func).endswith(".route"):
-                    given = [k for k in decorator.keywords if k.arg == "endpoint"]
-                    endpoints.add(ast.literal_eval(given[0].value) if given else node.name)
-    return endpoints
+    return {"static"} | {route["endpoint"] for route in find_routes()}
 
 
 def url_for_names():
@@ -139,6 +132,36 @@ def test_routes_were_found():
 @pytest.mark.parametrize("file, endpoint", sorted(set(url_for_names())))
 def test_url_for_names_a_route(file, endpoint):
     assert endpoint in ENDPOINTS, f"{file}: url_for('{endpoint}') names no route"
+
+
+REQUEST_ENDPOINT_RE = re.compile(r"request\.endpoint\s+(?:==|!=|not in|in)\s+(\[[^\]]*\]|\([^)]*\)|'[^']*'|\"[^\"]*\")")
+QUOTED_RE = re.compile(r"""['"]([A-Za-z_][\w.]*)['"]""")
+
+
+def request_endpoint_names():
+    """(file, endpoint) for every name compared with request.endpoint (active menu entries, skipped checks)."""
+
+    found = []
+    for path in list(TEMPLATES_DIR.rglob("*.html")) + python_files():
+        for compared in REQUEST_ENDPOINT_RE.findall(path.read_text()):
+            found += [(path.relative_to(APP_DIR).as_posix(), name) for name in QUOTED_RE.findall(compared)]
+    return found
+
+
+def test_request_endpoint_comparisons_were_found():
+    assert len(request_endpoint_names()) > 10
+
+
+def test_request_endpoint_comparison_with_unknown_name_is_found():
+    template = "{% if request.endpoint in ['settings', 'audit_log_page'] %}active{% endif %}"
+    compared = [name for match in REQUEST_ENDPOINT_RE.findall(template) for name in QUOTED_RE.findall(match)]
+    assert compared == ["settings", "audit_log_page"] and "audit_log_page" not in ENDPOINTS
+
+
+@pytest.mark.parametrize("file, endpoint", sorted(set(request_endpoint_names())))
+def test_request_endpoint_comparison_names_a_route(file, endpoint):
+    # A renamed endpoint would silently break the active menu entry or a skipped check
+    assert endpoint in ENDPOINTS, f"{file}: request.endpoint is compared with '{endpoint}', which names no route"
 
 
 @pytest.mark.parametrize("entry", ENTRY_POINTS)

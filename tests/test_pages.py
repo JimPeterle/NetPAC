@@ -24,11 +24,13 @@ from netpacapp.services.housekeeping import cleanup_job_history
 from netpacapp.services.job_queue import resolve_job_hosts
 from netpacapp.services.netbox import load_inventory_vars
 from netpacapp.services.scheduling import load_jobs_from_db
+from netpacapp.web.auth import auth_fingerprint, load_auth_row
+from netpacapp.web.views import metrics as metrics_view
 
 LOG_FILE = Path("/var/log/netpac/netpac.log")
 
 # Endpoints that are no page of the logged-in area
-NOT_A_PAGE = {"static", "login", "totp_setup", "totp_verify", "favicon", "apple_touch_icon", "metrics"}
+NOT_A_PAGE = {"static", "login", "totp_setup", "totp_verify", "favicon", "apple_touch_icon", "metrics.scrape"}
 
 # Every GET page without URL parameters, so new pages are tested automatically
 PAGES = sorted(rule.rule for rule in netpac.app.url_map.iter_rules()
@@ -115,13 +117,13 @@ def log_in(client, username):
     conn = netpac.get_db()
     try:
         with conn.cursor() as cur:
-            password_hash, totp_secret, _ = netpac.load_auth_row(cur, username)
+            password_hash, totp_secret, _ = load_auth_row(cur, username)
     finally:
         conn.close()
     with client.session_transaction() as session:
         session["_user_id"] = username
         session["_fresh"] = True
-        session["auth_fp"] = netpac.auth_fingerprint(password_hash, totp_secret)
+        session["auth_fp"] = auth_fingerprint(password_hash, totp_secret)
     return client
 
 
@@ -461,7 +463,7 @@ def test_external_secret_is_read_when_a_job_starts(client, monkeypatch):
 
 
 def metrics_text(client, token):
-    netpac._metrics_cache["text"] = None
+    metrics_view._metrics_cache["text"] = None
     return client.get("/metrics", headers={"Authorization": f"Bearer {token}"} if token else {})
 
 

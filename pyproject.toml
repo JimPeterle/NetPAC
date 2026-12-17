@@ -1,5 +1,5 @@
 [tool.pytest.ini_options]
-pythonpath = ["app"]
+pythonpath = ["app", "tests"]
 testpaths = ["tests"]
 
 [tool.pyright]

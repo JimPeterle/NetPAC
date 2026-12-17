@@ -1,5 +1,6 @@
 """Heartbeats of the background services (health page, metrics)."""
 
+from netpacapp.core.config import IN_DOCKER
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger
 
@@ -34,3 +35,17 @@ def heartbeat_age(cur, service):
     cur.execute("SELECT TIMESTAMPDIFF(SECOND, last_seen, NOW()) FROM service_heartbeat WHERE service = %s", (service,))
     row = cur.fetchone()
     return row[0] if row else None
+
+
+def service_hint(service):
+    """Returns the command to restart a NetPAC service, matching the deployment (systemd or Docker)."""
+
+    if IN_DOCKER:
+        return f"docker compose restart {service}"
+    return f"sudo systemctl restart netpac-{service}"
+
+def service_down_message(service, age):
+    """Describes a missing heartbeat for the health page."""
+
+    state = "has never reported" if age is None else f"last reported {age} s ago"
+    return f"The {service} {state} — check it: {service_hint(service)}"
