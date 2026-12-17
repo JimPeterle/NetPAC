@@ -11,7 +11,7 @@ from netpacapp.web.templating import init_templating
 
 
 def create_app():
-    """Returns a configured Flask app; the routes are added by netpac.py."""
+    """Returns a configured Flask app with the blueprints; the remaining routes are added by netpac.py."""
 
     # root_path: templates/ and static/ stay in app/, next to netpac.py
     app = Flask("netpac", root_path=APP_DIR)
@@ -31,4 +31,18 @@ def create_app():
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=0, x_prefix=0)
     limiter.init_app(app)
     login_manager.init_app(app)
+    register_blueprints(app)
     return app
+
+
+def register_blueprints(app):
+    """Adds the user loader and the areas that already live in netpacapp/web/views (the rest is still in netpac.py)."""
+
+    # imported here, after the extensions are set up
+    from netpacapp.web.auth import load_user
+    from netpacapp.web.views import audit_log, health, metrics
+
+    login_manager.user_loader(load_user)
+
+    for module in (audit_log, health, metrics):
+        app.register_blueprint(module.bp)

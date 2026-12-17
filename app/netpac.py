@@ -2,8 +2,8 @@
 #   Import library
 # --------------------
 from flask import render_template, request, redirect, url_for, flash, session, make_response, send_from_directory
-from flask import has_request_context, g
-from flask_login import login_user, login_required, logout_user, UserMixin, current_user
+from flask import g
+from flask_login import login_user, login_required, logout_user, current_user
 from pyrad.client import Client, Timeout as RadiusTimeout
 from pyrad.dictionary import Dictionary
 import pyrad.packet
@@ -20,7 +20,6 @@ import re
 import threading
 import json
 import functools
-import csv
 import hashlib
 import hmac
 import traceback
@@ -42,8 +41,7 @@ import urllib.request
 import urllib.error
 from secret_backends import (BACKEND_TYPES, VAULT_AUTH_METHODS, SECRET_SOURCES, SecretBackendError,
                             parse_backend_form, clean_reference)
-from metrics import (METRICS_CACHE_SECONDS, METRICS_ENABLED_SETTING, METRICS_TOKEN_SETTING, new_metrics_token,
-                     metrics_token_valid, render as render_metrics)
+from metrics import METRICS_ENABLED_SETTING, METRICS_TOKEN_SETTING
 from retention import HISTORY_RETENTION_SETTING, parse_retention_days
 from validation import (MAX_SCRIPT_VARS, MAX_USERNAME_LENGTH, validate_hostname, parse_var_count, validate_password, parse_extra_vars,
                         parse_forks, forks_info)
@@ -51,30 +49,26 @@ from host_vars import (parse_host_vars, load_host_vars, host_vars_text, dump_var
 from graph_builder import GraphError, build_playbook_dot
 from netbox_sync import (FILTER_KEYS, NetBoxError, clean_token, clean_url, parse_filter, parse_platform_map, format_platform_map,
                          netbox_vars, load_data)
-from redaction import history_variables, csv_safe
+from redaction import history_variables
 from survey import parse_template_fields
-from roles import ROLE_LEVELS, ROLE_LABELS, PROTECTED_ADMIN, ROLE_DENIED_MESSAGES, effective_role, role_at_least
+from roles import ROLE_LEVELS, ROLE_LABELS, PROTECTED_ADMIN, role_at_least
 from api_rules import (TOKEN_DAYS, new_token, hash_token, bearer_token, token_expiry, may_use_api, may_create_token,
                        validate_token_name, vars_to_dict, clean_host, clean_group)
-from netpacapp.core.audit import AUDIT_RETENTION_DAYS, write_audit
-from netpacapp.core.config import (APP_DIR, BACKUP_DIR, BASE_DIR, CONFIG_DIR, DATA_DIR, DB_CNF_FILE,
-                                   DEFAULT_PASSWORD, GIT_DIR, IN_DOCKER, PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS,
-                                   SCRIPTS_DIR, SSL_CERT_DIR, VENV_DIR, db_database, flask_key)
+from netpacapp.core.config import (APP_DIR, BACKUP_DIR, CONFIG_DIR, DB_CNF_FILE, DEFAULT_PASSWORD, GIT_DIR, IN_DOCKER,
+                                   PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS, SCRIPTS_DIR, SSL_CERT_DIR, VENV_DIR, db_database)
 from netpacapp.core.crypto import encryption
 from netpacapp.core.db import get_app_setting, get_db, run_startup_migrations, set_app_setting
-from netpacapp.core.environment import tool_env
+from netpacapp.core.environment import ANSIBLE_GALAXY, tool_env
 from netpacapp.core.logs import exec_logger, logger, sanitize_log, scheduler_logger
-from netpacapp.core.paths import is_in_git_metadata, is_safe_path, resolve_repo_path
+from netpacapp.core.paths import is_safe_path, resolve_repo_path
 from netpacapp.services.backup import ensure_backup_dir, open_private, run_backup_background
-from netpacapp.services.executor import MAX_PARALLEL_JOBS
 from netpacapp.services.git_sync import GIT_CONFIG_FILE, build_git_env, load_git_config
-from netpacapp.services.heartbeat import HEARTBEAT_MAX_AGE, heartbeat_age
 from netpacapp.services.housekeeping import get_history_retention_days
 from netpacapp.services.job_queue import decode_payload, enqueue_job
 from netpacapp.services.job_runner import JOB_CANCELLED_NOTE, JOB_TIMEOUT_SECONDS
 from netpacapp.services.job_secrets import (SECRET_TYPES, backend_client, load_private_key, load_secret_backends,
                                             normalize_private_key, secret_backend_map)
-from netpacapp.services.monitoring import collect_metrics, get_ssl_info
+from netpacapp.services.monitoring import get_ssl_info
 from netpacapp.services.netbox import NETBOX_SYNC_LOCK, NetBoxSaveError, load_netbox_settings, sync_netbox
 from netpacapp.services.notifications import (NOTIFY_CHANNELS, NOTIFY_EMAIL_RE, NOTIFY_JOB_TYPES,
                                               NOTIFY_MATRIX_ROOM_RE, NOTIFY_SMTP_SECURITY, NOTIFY_STATUSES,
@@ -83,7 +77,9 @@ from netpacapp.services.scheduling import (SCHEDULE_JOB_COLUMNS, parse_schedule,
                                            register_schedule_job, schedule_owner_allowed, scheduler,
                                            start_scheduler_paused)
 from netpacapp.services.templates import build_template_job, load_template_fields, save_template_fields
-from netpacapp.web.extensions import bcrypt, csrf, get_real_ip, limiter, login_manager
+from netpacapp.web.extensions import bcrypt, csrf, get_real_ip, limiter
+from netpacapp.services.repo_files import file_entry, list_dir_entries, list_repo_files, repo_file_entries, sort_entries
+from netpacapp.web.auth import User, audit, remember_auth_state, role_required, safe_back_url
 from netpacapp.web.factory import create_app
 
 
@@ -254,97 +250,9 @@ start_scheduler_paused()
 # --------------------
 
 
-def audit(action, target=None, details=None, user=None):
-    """Writes an entry to the audit log with user and IP of the request; never raises."""
-
-    ip = None
-    try:
-        if has_request_context():
-            ip = get_real_ip()
-            if user is None and current_user and current_user.is_authenticated:
-                user = current_user.id
-    except Exception as e:
-        logger.error(f"Audit log entry '{action}': request details unavailable: {e}")
-    write_audit(action, target, details, user, ip)
-
-
 # --------------------
 #   Validate path
 # --------------------
-
-
-def is_listable(path, base_dir):
-    """Returns True if a file may be shown in lists (no symlink out of the folder or into .git)."""
-
-    real = os.path.realpath(path)
-    return is_safe_path(real, base_dir) and not is_in_git_metadata(real, os.path.realpath(base_dir))
-
-
-def list_repo_files(local_dir, extensions):
-    """Lists all matching files of a folder and the Git checkout (prefixed 'git/')."""
-
-    result = []
-    roots = [(local_dir, "")]
-    if os.path.exists(GIT_DIR):
-        roots.append((GIT_DIR, "git/"))
-
-    for base, prefix in roots:
-        for root, dirs, files in os.walk(base):
-            dirs[:] = [d for d in dirs if d != '.git']
-            for file in files:
-                full_path = os.path.join(root, file)
-                if file.endswith(extensions) and is_listable(full_path, base):
-                    result.append(prefix + os.path.relpath(full_path, base))
-    return sorted(result)
-
-
-def file_entry(full_path, name, path, extensions=None):
-    """Returns name, path and details (item count or size, last change) of a file or folder."""
-
-    is_dir = os.path.isdir(full_path)
-    entry = {"name": name, "path": path, "is_dir": is_dir, "count": None, "size": None, "modified": None}
-    try:
-        entry["modified"] = datetime.fromtimestamp(os.stat(full_path).st_mtime)
-        if is_dir:
-            entry["count"] = len([n for n in os.listdir(full_path)
-                                  if n != '.git' and (extensions is None or n.endswith(extensions)
-                                                      or os.path.isdir(os.path.join(full_path, n)))])
-        else:
-            entry["size"] = os.path.getsize(full_path)
-    except OSError:
-        # the file vanished or can't be read, it is listed without details
-        pass
-    return entry
-
-
-def sort_entries(entries):
-    """Sorts folders first, then files, each alphabetically."""
-
-    return sorted(entries, key=lambda e: (not e["is_dir"], e["name"].lower()))
-
-
-def repo_file_entries(local_dir, extensions):
-    """Like list_repo_files(), but with details for each file (for the search lists)."""
-
-    entries = []
-    for rel in list_repo_files(local_dir, extensions):
-        full = os.path.join(GIT_DIR, rel[4:]) if rel.startswith("git/") else os.path.join(local_dir, rel)
-        entries.append(file_entry(full, rel, rel))
-    return entries
-
-
-def list_dir_entries(target, subpath, base_dir, extensions):
-    """Lists the folders and the files with the given extensions of one folder for the file browser."""
-
-    entries = []
-    for name in (os.listdir(target) if os.path.isdir(target) else []):
-        full = os.path.join(target, name)
-        if name == '.git' or not is_listable(full, base_dir):
-            continue
-        if not os.path.isdir(full) and not name.endswith(extensions):
-            continue
-        entries.append(file_entry(full, name, os.path.join(subpath, name) if subpath else name, extensions))
-    return sort_entries(entries)
 
 
 def load_secret_choices():
@@ -368,21 +276,6 @@ def load_secret_choices():
 # --------------------
 
 
-def service_hint(service):
-    """Returns the command to restart a NetPAC service, matching the deployment (systemd or Docker)."""
-
-    if IN_DOCKER:
-        return f"docker compose restart {service}"
-    return f"sudo systemctl restart netpac-{service}"
-
-
-def service_down_message(service, age):
-    """Describes a missing heartbeat for the health page."""
-
-    state = "has never reported" if age is None else f"last reported {age} s ago"
-    return f"The {service} {state} — check it: {service_hint(service)}"
-
-
 # --------------------
 #   Input validation
 # --------------------
@@ -395,112 +288,11 @@ COLLECTION_NAME_RE = re.compile(r'^[A-Za-z0-9_]+\.[A-Za-z0-9_]+\Z')
 # --------------------
 #   Define user
 # --------------------
-class User(UserMixin):
-    """Logged-in user for Flask-Login."""
-
-    def __init__(self, username, role="viewer"):
-        """Creates the user object for a username; the user 'admin' always has the admin role."""
-
-        self.id = username
-        self.username = username
-        self.role = effective_role(username, role)
-
-    def has_role(self, role):
-        """True if the user has at least the given role."""
-
-        return role_at_least(self.role, role)
-
-
-def safe_back_url(fallback="dashboard"):
-    """Returns the page the user came from (same site only), else the fallback page."""
-
-    referrer = request.referrer
-    if referrer:
-        parsed = urllib.parse.urlparse(referrer)
-        path = urllib.parse.unquote(parsed.path)
-        if parsed.netloc == request.host and path != request.path:
-            try:
-                endpoint, args = app.url_map.bind(request.host).match(path, method="GET")
-            except HTTPException:
-                return url_for(fallback)
-            query = {k: v for k, v in urllib.parse.parse_qs(parsed.query).items() if not k.startswith("_")}
-            return url_for(endpoint, **{**query, **args})
-    return url_for(fallback)
-
-
-def role_required(role, tab=None, json=False):
-    """Allows a route only for users with at least this role; others get a message instead of an error page."""
-
-    def decorator(view):
-        """Wraps the view with the role check."""
-
-        @functools.wraps(view)
-        def wrapper(*args, **kwargs):
-            """Runs the view if the role is sufficient."""
-
-            if current_user.has_role(role):
-                return view(*args, **kwargs)
-            message = ROLE_DENIED_MESSAGES[role]
-            logger.warning(f"{current_user.id} ({current_user.role}) was denied {request.endpoint} (needs {role})")
-            audit("access.denied", request.endpoint, f"role {current_user.role}, needs {role}")
-            if json:
-                return jsonify({"success": False, "message": message}), 403
-            flash(message, "warning")
-            return redirect(url_for("settings", tab=tab) if tab else safe_back_url())
-        return wrapper
-    return decorator
 
 
 # --------------------
 #   Load user
 # --------------------
-def auth_fingerprint(password_hash, totp_secret):
-    """Returns a fingerprint that changes when password or TOTP secret change."""
-
-    data = f"{password_hash or ''}|{totp_secret or ''}".encode()
-    return hmac.new(flask_key.encode(), data, hashlib.sha256).hexdigest()[:32]
-
-
-def load_auth_row(cur, username):
-    """Loads password hash, TOTP secret and role of a user."""
-
-    cur.execute("SELECT password, totp_secret, role FROM user WHERE name = %s", (username,))
-    return cur.fetchone()
-
-
-def remember_auth_state(username):
-    """Stores the current fingerprint in the session."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        row = load_auth_row(cur, username)
-    finally:
-        cur.close()
-        conn.close()
-    if row:
-        session["auth_fp"] = auth_fingerprint(row[0], row[1])
-
-
-@login_manager.user_loader
-def load_user(user_id):
-    """Loads the user for each request; logs out sessions with an outdated fingerprint."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        row = load_auth_row(cur, user_id)
-    finally:
-        cur.close()
-        conn.close()
-
-    if row is None:
-        return None
-
-    if not hmac.compare_digest(session.get("auth_fp", ""), auth_fingerprint(row[0], row[1])):
-        return None
-
-    return User(user_id, row[2])
 
 
 # --------------------
@@ -2775,7 +2567,6 @@ def launch_playbook_template(template_id):
 # --------------------
 #   Ansible Collections
 # --------------------
-ANSIBLE_GALAXY = shutil.which("ansible-galaxy") or "/usr/bin/ansible-galaxy"
 
 @app.route("/ansible_collections")
 @login_required
@@ -3305,99 +3096,6 @@ def export_history_txt(job_id):
 # ---------------------
 #   Audit log
 # ---------------------
-AUDIT_PAGE_SIZE = 100
-AUDIT_EXPORT_LIMIT = 50000
-
-
-def audit_filters(args):
-    """Returns (where clause, params, filter values) for the audit log filters."""
-
-    values = {key: args.get(key, "").strip() for key in ("user", "action", "search", "date_from", "date_to")}
-    where, params = [], []
-    if values["user"]:
-        where.append("username = %s")
-        params.append(values["user"])
-    if values["action"]:
-        where.append("action LIKE %s")
-        params.append(values["action"] + "%")
-    if values["search"]:
-        where.append("(target LIKE %s OR details LIKE %s OR ip LIKE %s)")
-        params += [f"%{values['search']}%"] * 3
-    for key, op in (("date_from", ">="), ("date_to", "<")):
-        if values[key]:
-            try:
-                day = datetime.strptime(values[key], "%Y-%m-%d")
-            except ValueError:
-                values[key] = ""
-                continue
-            where.append(f"created_at {op} %s")
-            params.append(day + timedelta(days=1) if key == "date_to" else day)
-    return ("WHERE " + " AND ".join(where)) if where else "", params, values
-
-
-@app.route("/audit")
-@login_required
-@role_required("admin")
-def audit_log_page():
-    """Audit log with filters and pagination."""
-
-    page = max(1, request.args.get("page", 1, type=int))
-    where, params, filters = audit_filters(request.args)
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute(f"SELECT COUNT(*) FROM audit_log {where}", params)
-        total = cur.fetchone()[0]
-        cur.execute(f"""
-            SELECT created_at, username, ip, action, target, details FROM audit_log {where}
-            ORDER BY id DESC LIMIT %s OFFSET %s
-        """, params + [AUDIT_PAGE_SIZE, (page - 1) * AUDIT_PAGE_SIZE])
-        entries = [dict(zip(["created_at", "username", "ip", "action", "target", "details"], row)) for row in cur.fetchall()]
-        cur.execute("SELECT DISTINCT username FROM audit_log ORDER BY username")
-        users = [row[0] for row in cur.fetchall()]
-        cur.execute("SELECT DISTINCT SUBSTRING_INDEX(action, '.', 1) FROM audit_log ORDER BY 1")
-        action_groups = [row[0] for row in cur.fetchall()]
-    finally:
-        cur.close()
-        conn.close()
-
-    return render_template("audit.html", entries=entries, total=total, page=page,
-                           total_pages=max(1, (total + AUDIT_PAGE_SIZE - 1) // AUDIT_PAGE_SIZE),
-                           filters=filters, users=users, action_groups=action_groups,
-                           retention_days=AUDIT_RETENTION_DAYS)
-
-
-@app.route("/audit/export")
-@login_required
-@role_required("admin")
-def export_audit_csv():
-    """Downloads the filtered audit log as CSV."""
-
-    where, params, _ = audit_filters(request.args)
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute(f"""
-            SELECT created_at, username, ip, action, target, details FROM audit_log {where}
-            ORDER BY id DESC LIMIT %s
-        """, params + [AUDIT_EXPORT_LIMIT])
-        rows = cur.fetchall()
-    finally:
-        cur.close()
-        conn.close()
-
-    buffer = io.StringIO()
-    writer = csv.writer(buffer)
-    writer.writerow(["time", "user", "ip", "action", "target", "details"])
-    for row in rows:
-        writer.writerow([row[0].strftime("%Y-%m-%d %H:%M:%S")] + [csv_safe(value) for value in row[1:]])
-
-    audit("audit.export", None, f"{len(rows)} entries")
-    response = make_response(buffer.getvalue())
-    response.headers["Content-Type"] = "text/csv; charset=utf-8"
-    response.headers["Content-Disposition"] = f"attachment; filename=netpac_audit_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-    return response
 
 
 # ---------------------
@@ -5627,297 +5325,11 @@ def restore_backup():
 # --------------------
 #   Metrics (Prometheus)
 # --------------------
-_metrics_cache = {"at": 0.0, "text": None}
-
-MONITORING_DIR = os.path.join(BASE_DIR, "monitoring")
-MONITORING_FILES = {"dashboard": ("grafana", "netpac-dashboard.json"),
-                    "alerts": ("prometheus", "netpac-alerts.yml")}
-
-
-@app.route("/metrics")
-@limiter.limit("60 per minute")
-def metrics():
-    """Prometheus metrics; needs the metrics token as Bearer token and is off until an admin turns it on."""
-
-    try:
-        enabled = get_app_setting(METRICS_ENABLED_SETTING) == "1"
-        token_hash = get_app_setting(METRICS_TOKEN_SETTING)
-    except Exception as e:
-        logger.error(f"Metrics settings can't be read: {e}")
-        return make_response("NetPAC database not reachable\n", 503, {"Content-Type": "text/plain; charset=utf-8"})
-    if not enabled:
-        abort(404)
-    if not metrics_token_valid(request.headers.get("Authorization"), token_hash):
-        logger.warning(f"Metrics request with missing or wrong token from {get_real_ip()}")
-        return make_response("Unauthorized\n", 401, {"WWW-Authenticate": 'Bearer realm="netpac-metrics"',
-                                                     "Content-Type": "text/plain; charset=utf-8"})
-
-    now = time.time()
-    if _metrics_cache["text"] is None or now - _metrics_cache["at"] >= METRICS_CACHE_SECONDS:
-        _metrics_cache["text"] = render_metrics(collect_metrics())
-        _metrics_cache["at"] = now
-    return make_response(_metrics_cache["text"], 200, {"Content-Type": "text/plain; version=0.0.4; charset=utf-8",
-                                                       "Cache-Control": "no-store"})
-
-
-@app.route("/settings/metrics", methods=["POST"])
-@login_required
-@role_required("admin", tab="metrics")
-def save_metrics_settings():
-    """Turns the metrics endpoint on or off (admin only)."""
-
-    enabled = bool(request.form.get("metrics_enabled"))
-    try:
-        set_app_setting(METRICS_ENABLED_SETTING, "1" if enabled else "0")
-        audit("settings.metrics", details="enabled" if enabled else "disabled")
-        flash("Metrics endpoint " + ("enabled" if enabled else "disabled"), "success")
-    except Exception as e:
-        logger.error(f"Error saving metrics settings: {e}")
-        flash("Error saving the metrics settings", "danger")
-    return redirect(url_for("settings", tab="metrics"))
-
-
-@app.route("/settings/metrics/token", methods=["POST"])
-@login_required
-@role_required("admin", tab="metrics")
-def create_metrics_token():
-    """Creates a new metrics token; the old one stops working (admin only)."""
-
-    token, token_hash = new_metrics_token()
-    try:
-        set_app_setting(METRICS_TOKEN_SETTING, token_hash)
-        session["new_metrics_token"] = token
-        audit("settings.metrics_token", details="new token created")
-        flash("New metrics token created — copy it now, it is shown only once", "success")
-    except Exception as e:
-        logger.error(f"Error creating metrics token: {e}")
-        flash("Error creating the metrics token", "danger")
-    return redirect(url_for("settings", tab="metrics"))
-
-
-@app.route("/settings/metrics/download/<kind>")
-@login_required
-@role_required("admin", tab="metrics")
-def download_monitoring_file(kind):
-    """Downloads the Grafana dashboard or the Prometheus alert rules (admin only)."""
-
-    if kind not in MONITORING_FILES:
-        abort(404)
-    folder, filename = MONITORING_FILES[kind]
-    return send_from_directory(os.path.join(MONITORING_DIR, folder), filename, as_attachment=True)
 
 
 # ---------------------
 #   Health
 # ---------------------
-@app.route("/health")
-@login_required
-@role_required("admin")
-def health():
-    """System health page (database, scheduler, venv, collections)."""
-
-    checks = {}
-    
-    try:
-        conn = get_db()
-        cur = conn.cursor()
-        cur.execute("SELECT 1")
-        number = cur.fetchone()[0]
-        if number == 1:
-            status = 'ok'
-        else:
-            status = 'not ok'
-
-        cur.execute("SELECT VERSION()")
-        mysql_version = cur.fetchone()[0]
-
-        cur.close()
-        conn.close()
-
-        checks['mariadb'] = {
-            'status': status,
-            'version': mysql_version
-        }
-
-    except Exception as e:
-        checks['mariadb'] = {'status': 'error', 'message': str(e)}
-
-    try:
-        conn = get_db()
-        cur = conn.cursor()
-        cur.execute("SELECT ROUND(SUM(data_length + index_length) / 1024 / 1024, 2) FROM information_schema.tables WHERE table_schema = %s", (db_database,))
-        row = cur.fetchone()
-        cur.close()
-        conn.close()
-        checks['sql-size'] = {'status': 'ok', 'message': f"{row[0]} MB"}
-    except Exception as e:
-        checks['sql-size'] = {'status': 'error', 'message': str(e)}
-
-    try:
-        python_path = shutil.which("python3")
-
-        if python_path:
-            result = subprocess.run(
-                [python_path, '--version'],
-                capture_output=True, text=True
-            )
-            version = (result.stdout or result.stderr).strip()
-            checks['python'] = {
-                'status': 'ok',
-                'version': version
-            }
-        else:
-            checks['python'] = {
-                'status': 'error',
-                'message': 'python3 not found in PATH'
-            }
-
-    except Exception as e:
-        checks['python'] = {'status': 'error', 'message': str(e)}
-
-    try:
-        conn = get_db()
-        cur = conn.cursor()
-
-        scheduler_age = heartbeat_age(cur, "scheduler")
-        scheduler_running = scheduler_age is not None and scheduler_age <= HEARTBEAT_MAX_AGE
-
-        cur.execute("SELECT COUNT(*) FROM schedule_jobs WHERE is_active = 1")
-        schedule_jobs = cur.fetchone()[0]
-
-        cur.execute("SELECT COUNT(*) FROM apscheduler_jobs")
-        apscheduler_jobs = cur.fetchone()[0]
-
-        active_jobs = f"Active jobs in 'schedule_jobs' table: {schedule_jobs} | Active jobs in 'apscheduler_jobs' table: {apscheduler_jobs}"
-
-        cur.close()
-        conn.close()
-
-        checks['scheduler'] = {
-            'status': 'ok' if scheduler_running else 'error',
-            'jobs': active_jobs,
-            'message': f"{service_down_message('scheduler', scheduler_age)} | {active_jobs}"
-        }
-    except Exception as e:
-        checks['scheduler'] = {'status': 'error', 'message': str(e)}
-
-    try:
-        conn = get_db()
-        cur = conn.cursor()
-        executor_age = heartbeat_age(cur, "executor")
-        executor_running = executor_age is not None and executor_age <= HEARTBEAT_MAX_AGE
-        cur.execute("SELECT status, COUNT(*) FROM history_jobs WHERE status IN ('running', 'planned') GROUP BY status")
-        counts = dict(cur.fetchall())
-        cur.close()
-        conn.close()
-
-        queue_info = f"Running: {counts.get('running', 0)} of max. {MAX_PARALLEL_JOBS} | Queued: {counts.get('planned', 0)}"
-        checks['executor'] = {
-            'status': 'ok' if executor_running else 'error',
-            'message': queue_info if executor_running else f"{service_down_message('executor', executor_age)}, no jobs are started | {queue_info}"
-        }
-    except Exception as e:
-        checks['executor'] = {'status': 'error', 'message': str(e)}
-
-    for key, folder, extensions in (('scripts_dir', SCRIPTS_DIR, ('.py',)), ('playbooks_dir', PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS)):
-        if not os.path.isdir(folder):
-            checks[key] = {'status': 'error', 'message': f"{folder} does not exist — run maintenance/setup.sh again"}
-        elif not os.access(folder, os.W_OK | os.X_OK):
-            checks[key] = {'status': 'error', 'message': f"{folder} is not writable for the NetPAC user"}
-        else:
-            count = len([f for f in list_repo_files(folder, extensions) if not f.startswith("git/")])
-            checks[key] = {'status': 'ok', 'message': f"{folder} · {count} {'file' if count == 1 else 'files'}"}
-
-    if not os.path.isdir(DATA_DIR):
-        checks['data_dir'] = {'status': 'error', 'message': f"{DATA_DIR} does not exist — run netpac update or maintenance/setup.sh again"}
-    elif not os.access(DATA_DIR, os.W_OK | os.X_OK):
-        checks['data_dir'] = {'status': 'error', 'message': f"{DATA_DIR} is not writable for the NetPAC user"}
-    else:
-        checks['data_dir'] = {'status': 'ok', 'message': f"{DATA_DIR} · data that scripts keep between runs (NETPAC_DATA_DIR)"}
-
-    git_config = load_git_config()
-    if not git_config.get("repo_url"):
-        checks['git'] = {'status': 'ok', 'message': "No repository configured"}
-    elif not os.path.isdir(os.path.join(GIT_DIR, ".git")):
-        checks['git'] = {'status': 'error', 'message': f"{git_config['repo_url']} is configured but not synced yet"}
-    else:
-        marker = os.path.join(GIT_DIR, ".git", "FETCH_HEAD")
-        if not os.path.exists(marker):
-            marker = os.path.join(GIT_DIR, ".git", "HEAD")
-        synced = datetime.fromtimestamp(os.path.getmtime(marker)).strftime('%Y-%m-%d %H:%M')
-        checks['git'] = {'status': 'ok', 'message': f"{git_config['repo_url']} @ {git_config.get('branch', 'main')} · last sync {synced}"}
-
-    try:
-        ansible = shutil.which("ansible-playbook")
-        if not ansible:
-            checks['ansible'] = {'status': 'error', 'message': 'ansible-playbook not found in PATH'}
-        else:
-            result = subprocess.run([ansible, '--version'], capture_output=True, text=True, timeout=15, env=tool_env())
-            first_line = (result.stdout or result.stderr).strip().splitlines()[0] if (result.stdout or result.stderr).strip() else ""
-            checks['ansible'] = {
-                'status': 'ok' if result.returncode == 0 else 'error',
-                'version': first_line.replace("ansible-playbook", "ansible-core").replace("[core ", "").rstrip("]") or "unknown version"
-            }
-    except Exception as e:
-        checks['ansible'] = {'status': 'error', 'message': str(e)}
-
-    try:
-        checks['encryption'] = {
-            'status': 'ok' if encryption.is_available() else 'error'
-        }
-    except Exception as e:
-        checks['encryption'] = {'status': 'error', 'message': str(e)}
-
-    try:
-        venv_python = os.path.join(VENV_DIR, 'bin', 'python3')
-        venv_pip = os.path.join(VENV_DIR, 'bin', 'pip')
-        
-        if os.path.exists(venv_python) and os.path.exists(venv_pip):
-            result = subprocess.run(
-                [venv_pip, 'list', '--format=json'],
-                capture_output=True, text=True
-            )
-            pkg_count = len(json.loads(result.stdout)) if result.returncode == 0 else 0
-            checks['venv'] = {
-                'status': 'ok',
-                'packages': pkg_count
-            }
-        else:
-            checks['venv'] = {
-                'status': 'error',
-                'message': 'Virtual environment not found'
-            }
-    except Exception as e:
-        checks['venv'] = {'status': 'error', 'message': str(e)}
-
-    try:
-        env = tool_env()
-        result = subprocess.run(
-            [ANSIBLE_GALAXY, 'collection', 'list', '--format', 'json'],
-            capture_output=True, text=True, env=env
-        )
-        if result.returncode == 0:
-            raw = json.loads(result.stdout)
-            count = sum(len(cols) for cols in raw.values())
-            checks['ansible_galaxy'] = {
-                'status': 'ok',
-                'collections': count
-            }
-        else:
-            checks['ansible_galaxy'] = {
-                'status': 'error',
-                'message': result.stderr.strip()
-            }
-    except Exception as e:
-        checks['ansible_galaxy'] = {'status': 'error', 'message': str(e)}
-
-    order = ['mariadb', 'sql-size', 'encryption', 'scheduler', 'executor', 'python', 'venv', 'ansible', 'ansible_galaxy',
-             'scripts_dir', 'playbooks_dir', 'data_dir', 'git']
-    checks = {key: checks[key] for key in order if key in checks}
-
-    overall = 'ok' if all(c['status'] == 'ok' for c in checks.values()) else 'error'
-    
-    return render_template("health.html", checks=checks, overall=overall)
 
 
 # ---------------------

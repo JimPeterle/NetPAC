@@ -16,8 +16,9 @@
 
 ## Code layout
 
-`app/netpac.py` holds the routes of the web interface (login, pages, forms, REST API). The Flask app
-itself is built by `create_app()` in `app/netpacapp/web/`. Everything the background services need
+The web interface lives in `app/netpacapp/web/`: `create_app()` builds the Flask app, and each area
+has a blueprint in `netpacapp/web/views/` (so far health, metrics and audit log). The other routes are
+still in `app/netpac.py` and move to blueprints one area at a time. Everything the background services need
 lives in `app/netpacapp/core/` and `app/netpacapp/services/`, which don't use Flask:
 
 | Module | Content |
@@ -29,7 +30,10 @@ lives in `app/netpacapp/core/` and `app/netpacapp/services/`, which don't use Fl
 | `netpacapp/services/executor.py`, `job_runner.py`, `job_queue.py`, `job_secrets.py` | Job queue, running scripts and playbooks, secrets for jobs |
 | `netpacapp/services/scheduling.py`, `housekeeping.py`, `heartbeat.py` | Schedules, daily cleanup, service heartbeats |
 | `netpacapp/services/notifications.py`, `netbox.py`, `templates.py`, `monitoring.py`, `backup.py`, `git_sync.py` | Notifications, NetBox sync, job templates, metrics, backups, Git settings |
-| `netpacapp/web/factory.py`, `extensions.py`, `templating.py` | Web interface only: `create_app()` (Flask configuration, ProxyFix), login manager, CSRF, rate limiter, bcrypt, template filters and helpers |
+| `netpacapp/web/factory.py`, `extensions.py`, `templating.py` | Web interface only: `create_app()` (Flask configuration, ProxyFix, blueprints), login manager, CSRF, rate limiter, bcrypt, template filters and helpers |
+| `netpacapp/web/auth.py` | User object, `role_required`, `audit()` with user and IP of the request, session fingerprint |
+| `netpacapp/web/views/*.py` | One blueprint per area; endpoints are named `<area>.<function>`, e.g. `url_for('health.index')` |
+| `netpacapp/services/repo_files.py` | Lists the files of the scripts and playbooks folders and the Git checkout |
 
 `netpac_executor.py` and `netpac_scheduler.py` import only `netpacapp`, never `netpac.py`; the
 static test `tests/test_structure.py` checks this, that no module in `netpacapp/core/` and
@@ -56,10 +60,11 @@ python3 -m pytest               # runs all files tests/test_*.py
 ```
 
 A new public route has to be added to `PUBLIC_ROUTES` in `tests/test_routes.py`, otherwise the test
-fails — on purpose, so no page is public by accident.
+fails — on purpose, so no page is public by accident. Both static tests find the routes in `netpac.py`
+and in the blueprints with `tests/route_scan.py`, without importing the app.
 
-`tests/test_structure.py` checks the code structure without a database: every `url_for()` in templates
-and code names an existing route, the scheduler and executor don't load the web interface, and
+`tests/test_structure.py` checks the code structure without a database: every `url_for()` and every
+name compared with `request.endpoint` (active menu entries) in templates and code names an existing route, the scheduler and executor don't load the web interface, and
 modules import the submodules they use (`import urllib.parse`, not only `import urllib`).
 
 Three test files need a MariaDB and run only on GitHub Actions (locally they are skipped):

@@ -11,7 +11,7 @@
         <p class="page-subtitle">Audit log — who changed or started what, kept for {{ retention_days }} days</p>
     </div>
     <div class="page-header-actions">
-        <a href="{{ url_for('export_audit_csv', **filters) }}" class="action-button action-button-secondary">Export CSV</a>
+        <a href="{{ url_for('audit_log.export', **filters) }}" class="action-button action-button-secondary">Export CSV</a>
     </div>
 </div>
 
@@ -19,7 +19,7 @@
 
 <div class="content-card">
     <div class="card-body">
-        <form method="GET" action="{{ url_for('audit_log_page') }}" style="display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: flex-end;">
+        <form method="GET" action="{{ url_for('audit_log.index') }}" style="display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: flex-end;">
             <div class="form-group" style="margin: 0; min-width: 160px;">
                 <label class="form-label">User</label>
                 <select name="user" class="form-input">
@@ -51,7 +51,7 @@
                 <input type="date" name="date_to" class="form-input" value="{{ filters.date_to }}">
             </div>
             <button type="submit" class="action-button action-button-primary">Filter</button>
-            <a href="{{ url_for('audit_log_page') }}" class="action-button action-button-secondary">Reset</a>
+            <a href="{{ url_for('audit_log.index') }}" class="action-button action-button-secondary">Reset</a>
         </form>
     </div>
 </div>
@@ -103,15 +103,15 @@
 
         <div class="pagination" style="display: flex; justify-content: center; align-items: center; gap: 0.75rem; padding: 1.25rem;">
             {% if page > 1 %}
-            <a href="{{ url_for('audit_log_page', page=1, **filters) }}" class="action-button action-button-secondary">« First</a>
-            <a href="{{ url_for('audit_log_page', page=page-1, **filters) }}" class="action-button action-button-secondary">‹ Prev</a>
+            <a href="{{ url_for('audit_log.index', page=1, **filters) }}" class="action-button action-button-secondary">« First</a>
+            <a href="{{ url_for('audit_log.index', page=page-1, **filters) }}" class="action-button action-button-secondary">‹ Prev</a>
             {% endif %}
 
             <span style="color: var(--text-muted); font-size: 0.875rem;">Page {{ page }} of {{ total_pages }}</span>
 
             {% if page < total_pages %}
-            <a href="{{ url_for('audit_log_page', page=page+1, **filters) }}" class="action-button action-button-secondary">Next ›</a>
-            <a href="{{ url_for('audit_log_page', page=total_pages, **filters) }}" class="action-button action-button-secondary">Last »</a>
+            <a href="{{ url_for('audit_log.index', page=page+1, **filters) }}" class="action-button action-button-secondary">Next ›</a>
+            <a href="{{ url_for('audit_log.index', page=total_pages, **filters) }}" class="action-button action-button-secondary">Last »</a>
             {% endif %}
         </div>
         {% else %}

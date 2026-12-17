@@ -12,7 +12,7 @@
     {% endif %}
     {% endfor %}
     {% if can('admin') %}
-    <a href="{{ url_for('audit_log_page') }}" class="action-button {{ 'action-button-primary' if active == 'audit' else 'action-button-secondary' }}" style="border-radius: 8px 8px 0 0; border-bottom: none; opacity: {{ '1' if active == 'audit' else '0.6' }};">Audit</a>
+    <a href="{{ url_for('audit_log.index') }}" class="action-button {{ 'action-button-primary' if active == 'audit' else 'action-button-secondary' }}" style="border-radius: 8px 8px 0 0; border-bottom: none; opacity: {{ '1' if active == 'audit' else '0.6' }};">Audit</a>
     {% endif %}
 </div>
 {% endmacro %}
