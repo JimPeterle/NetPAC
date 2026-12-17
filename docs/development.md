@@ -4,7 +4,7 @@
 
 | Folder | Content |
 |---|---|
-| `app/` | NetPAC itself: web interface (`netpac.py`), entry points of scheduler and executor, the package `netpacapp/` (see below), small logic modules, database migrations (`db_migrations.py`), templates, static files |
+| `app/` | NetPAC itself: entry point of the web interface (`netpac.py`), entry points of scheduler and executor, the package `netpacapp/` (see below), small logic modules, database migrations (`db_migrations.py`), templates, static files |
 | `config/` | `secret_examples.env` (template), the RADIUS dictionary; locally also `secret.env`, `db_secrets.cnf`, `git_config.json` (not in Git) |
 | `maintenance/` | `setup.sh`, `update_netpac.sh`, `uninstall.sh`, `update_vendor.py` and the `netpac` command |
 | `database/migrations/` | Database changes as numbered SQL files, applied automatically on start |
@@ -17,8 +17,9 @@
 ## Code layout
 
 The web interface lives in `app/netpacapp/web/`: `create_app()` builds the Flask app, and each area
-has a blueprint in `netpacapp/web/views/`. Routes that haven't moved yet are still in `app/netpac.py`. Everything the background services need
-lives in `app/netpacapp/core/` and `app/netpacapp/services/`, which don't use Flask:
+has a blueprint in `netpacapp/web/views/`.
+`app/netpac.py` only creates the app for gunicorn (`netpac:app`) and runs the database migrations.
+Everything the background services need lives in `app/netpacapp/core/` and `app/netpacapp/services/`, which don't use Flask:
 
 | Module | Content |
 |---|---|
@@ -33,6 +34,7 @@ lives in `app/netpacapp/core/` and `app/netpacapp/services/`, which don't use Fl
 | `netpacapp/web/auth.py` | User object, `role_required`, `audit()` with user and IP of the request, session fingerprint |
 | `netpacapp/web/forms.py` | Form helpers used by several areas (secret choices, playbook target) |
 | `netpacapp/web/radius.py` | RADIUS login: settings, client, Message-Authenticator check (login and settings) |
+| `netpacapp/web/hooks.py` | Error page and the checks before every request (default password, long-running jobs) |
 | `netpacapp/web/views/*.py` | One blueprint per area; endpoints are named `<area>.<function>`, e.g. `url_for('health.index')` |
 | `netpacapp/services/repo_files.py` | Lists the files of the scripts and playbooks folders and the Git checkout |
 
@@ -50,7 +52,7 @@ The tests cover the logic that runs without a database: roles, input validation,
 sensitive values, survey fields of templates, job output limits and the job queue rules. A static
 test also checks that every page needs a login and every action (POST) checks the role. This logic
 lives in small modules in `app/` (`roles.py`, `validation.py`, `redaction.py`, `survey.py`,
-`job_output.py`, `queue_rules.py`) that `netpac.py` imports.
+`job_output.py`, `queue_rules.py`) that the web interface imports.
 
 Run them from the repository root:
 
@@ -61,8 +63,7 @@ python3 -m pytest               # runs all files tests/test_*.py
 ```
 
 A new public route has to be added to `PUBLIC_ROUTES` in `tests/test_routes.py`, otherwise the test
-fails — on purpose, so no page is public by accident. Both static tests find the routes in `netpac.py`
-and in the blueprints with `tests/route_scan.py`, without importing the app.
+fails — on purpose, so no page is public by accident. Both static tests find the routes in the blueprints with `tests/route_scan.py`, without importing the app.
 
 `tests/test_structure.py` checks the code structure without a database: every `url_for()` and every
 name compared with `request.endpoint` (active menu entries) in templates and code names an existing route, the scheduler and executor don't load the web interface, and

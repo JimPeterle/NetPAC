@@ -33,7 +33,7 @@ class User(UserMixin):
         return role_at_least(self.role, role)
 
 
-def safe_back_url(fallback="dashboard"):
+def safe_back_url(fallback="dashboard.index"):
     """Returns the page the user came from (same site only), else the fallback page."""
 
     referrer = request.referrer
