@@ -16,7 +16,7 @@
         {% endfor %}
     </div>
     <div class="card-body" style="overflow-x: auto;">
-        <img src="{{ url_for('raw_playbook_graph', filename=filename) }}" alt="Playbook graph of {{ filename }}" style="max-width: none; display: block;">
+        <img src="{{ url_for('playbooks.raw_graph', filename=filename) }}" alt="Playbook graph of {{ filename }}" style="max-width: none; display: block;">
 
     </div>
 </div>

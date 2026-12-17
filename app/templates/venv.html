@@ -10,7 +10,7 @@
     </div>
     <div class="page-header-actions">
         {% if venv_exists and can('operator') %}
-        <form method="POST" action="{{ url_for('venv_update_all') }}" style="margin: 0;" onsubmit="showSpinner(this)">
+        <form method="POST" action="{{ url_for('venv.update_all') }}" style="margin: 0;" onsubmit="showSpinner(this)">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="action-button action-button-secondary">
                 Update All
@@ -56,14 +56,14 @@
                         <td style="text-align: right;">
                             {% if can('operator') %}
                             <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
-                                <form method="POST" action="{{ url_for('venv_update') }}" style="margin: 0;">
+                                <form method="POST" action="{{ url_for('venv.update') }}" style="margin: 0;">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <input type="hidden" name="package" value="{{ pkg.name }}">
                                     <button type="submit" class="action-button action-button-secondary" style="font-size: 0.875rem; padding: 0.4rem 0.9rem;">
                                         Update
                                     </button>
                                 </form>
-                                <form method="POST" action="{{ url_for('venv_uninstall') }}" style="margin: 0;">
+                                <form method="POST" action="{{ url_for('venv.uninstall') }}" style="margin: 0;">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <input type="hidden" name="package" value="{{ pkg.name }}">
                                     <button type="button" class="action-button action-button-danger" style="font-size: 0.875rem; padding: 0.4rem 0.9rem;"
@@ -95,7 +95,7 @@
         <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
             <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Install Package</h2>
         </div>
-        <form method="POST" action="{{ url_for('venv_install') }}">
+        <form method="POST" action="{{ url_for('venv.install') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div style="padding: 1.5rem;">
                 <div class="form-group">
@@ -135,7 +135,7 @@
         </div>
         <div style="padding: 1rem 1.5rem; background: var(--bg-table-head); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem; border-radius: 0 0 12px 12px;">
             <button type="button" class="action-button action-button-secondary" onclick="closeDeleteModal()">Cancel</button>
-            <form id="deleteForm" method="POST" action="{{ url_for('venv_uninstall') }}" style="display: inline; margin: 0;">
+            <form id="deleteForm" method="POST" action="{{ url_for('venv.uninstall') }}" style="display: inline; margin: 0;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="package" id="deletePackageName">
                 <button type="submit" class="action-button action-button-danger">Remove</button>
@@ -167,7 +167,7 @@ if (installForm) {
     });
 }
 
-document.querySelectorAll('form[action*="venv_update"]').forEach(form => {
+document.querySelectorAll('form[action$="/venv/update"]').forEach(form => {
     form.addEventListener('submit', function() {
         const pkg = this.querySelector('input[name="package"]') 
             ? this.querySelector('input[name="package"]').value 

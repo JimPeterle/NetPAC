@@ -11,7 +11,7 @@
     </div>
     <div class="page-header-actions">
         {% if git_config.repo_url and can('operator') %}
-        <form action="{{ url_for('sync_scripts') }}" method="POST" style="display:inline; margin:0;">
+        <form action="{{ url_for('scripts.sync') }}" method="POST" style="display:inline; margin:0;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <button type="submit" class="action-button action-button-secondary"
                     title="Git Pull: {{ git_config.repo_url }} @ {{ git_config.branch }}">
@@ -31,12 +31,12 @@
         <div>
             {% if current_path %}
             <div style="font-size: 0.875rem; color: var(--text-muted, #64748b); margin-bottom: 0.25rem;">
-                <a href="{{ url_for('browse_playbooks') }}" style="color: var(--text-muted, #64748b);">Playbooks</a>
+                <a href="{{ url_for('playbooks.browse') }}" style="color: var(--text-muted, #64748b);">Playbooks</a>
                 {% set ns = namespace(accumulated='') %}
                 {% for part in current_path.split('/') %}
                     {% set ns.accumulated = ns.accumulated + '/' + part if ns.accumulated else part %}
                     <span style="margin: 0 0.25rem;">›</span>
-                    <a href="{{ url_for('browse_playbooks', subpath=ns.accumulated) }}" style="color: var(--text-muted, #64748b);">{{ part }}</a>
+                    <a href="{{ url_for('playbooks.browse', subpath=ns.accumulated) }}" style="color: var(--text-muted, #64748b);">{{ part }}</a>
                 {% endfor %}
             </div>
             {% endif %}
@@ -49,17 +49,17 @@
         {% if entries %}
             <ul class="script-list" id="playbookList">
                 {% if current_path is defined and current_path %}
-                {{ back_row(url_for('browse_playbooks') if '/' not in current_path else url_for('browse_playbooks', subpath=current_path.rsplit('/', 1)[0])) }}
+                {{ back_row(url_for('playbooks.browse') if '/' not in current_path else url_for('playbooks.browse', subpath=current_path.rsplit('/', 1)[0])) }}
                 {% endif %}
                 {% for entry in entries %}
-                {{ file_row(url_for('browse_playbooks', subpath=entry.path), entry, 'Playbook') }}
+                {{ file_row(url_for('playbooks.browse', subpath=entry.path), entry, 'Playbook') }}
                 {% endfor %}
             </ul>
 
             {% if all_playbooks is defined %}
             <ul class="script-list" id="allPlaybookList" style="display: none;">
                 {% for pb in all_playbooks %}
-                {{ file_row(url_for('browse_playbooks', subpath=pb.path), pb, 'Playbook', label=pb.path, searchable=True) }}
+                {{ file_row(url_for('playbooks.browse', subpath=pb.path), pb, 'Playbook', label=pb.path, searchable=True) }}
                 {% endfor %}
             </ul>
             {% endif %}

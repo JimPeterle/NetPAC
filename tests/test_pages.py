@@ -26,6 +26,7 @@ from netpacapp.services.netbox import load_inventory_vars
 from netpacapp.services.scheduling import load_jobs_from_db
 from netpacapp.web.auth import auth_fingerprint, load_auth_row
 from netpacapp.web.views import metrics as metrics_view
+from netpacapp.web.views.playbooks import graph_file_name
 
 LOG_FILE = Path("/var/log/netpac/netpac.log")
 
@@ -204,7 +205,7 @@ def test_template_passes_forks_to_the_job(data):
 
 
 def test_graph_names_differ_for_similar_paths():
-    names = {netpac.graph_file_name(path) for path in ("a/b.yml", "a_b.yml", "a/b.yaml", "git/a/b.yml")}
+    names = {graph_file_name(path) for path in ("a/b.yml", "a_b.yml", "a/b.yaml", "git/a/b.yml")}
     assert len(names) == 4
     assert all(name.startswith(("a_b-", "git_a_b-")) for name in names)
 
@@ -215,7 +216,7 @@ def test_playbook_graph_is_drawn(client):
         response = log_in(client, "admin").post("/playbook_graph/site.yml")
     finally:
         netpac.app.config["WTF_CSRF_ENABLED"] = True
-    name = netpac.graph_file_name("site.yml")
+    name = graph_file_name("site.yml")
     assert response.status_code == 302 and location_path(response) == f"/playbook_graph/view/{name}"
     assert client.get(f"/playbook_graph/view/{name}").status_code == 200
     svg = client.get(f"/playbook_graph/raw/{name}.svg")

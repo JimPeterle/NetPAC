@@ -1,0 +1,182 @@
+"""Python scripts: file browser, view and run scripts, sync the Git repository."""
+
+import json
+import os
+import subprocess
+
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask_login import current_user, login_required
+
+from netpacapp.core.config import GIT_DIR, SCRIPTS_DIR
+from netpacapp.core.crypto import encryption
+from netpacapp.core.logs import exec_logger, logger, sanitize_log
+from netpacapp.core.paths import resolve_repo_path
+from netpacapp.services.git_sync import build_git_env, load_git_config
+from netpacapp.services.job_queue import enqueue_job
+from netpacapp.services.repo_files import file_entry, list_dir_entries, repo_file_entries, sort_entries
+from netpacapp.web.auth import audit, role_required
+from netpacapp.web.forms import load_secret_choices
+from validation import parse_var_count
+
+bp = Blueprint("scripts", __name__)
+
+
+@bp.route("/scripts")
+@login_required
+def index():
+    """Script overview with folders and all Python scripts."""
+
+    if not os.path.isdir(SCRIPTS_DIR):
+        logger.error(f"Script directory {SCRIPTS_DIR} does not exist")
+        flash(f"Script directory {SCRIPTS_DIR} does not exist — run maintenance/setup.sh again or create it", "warning")
+
+    entries = list_dir_entries(SCRIPTS_DIR, "", SCRIPTS_DIR, ('.py',))
+    if os.path.exists(GIT_DIR):
+        entries = sort_entries(entries + [file_entry(GIT_DIR, "git", "git", ('.py',))])
+
+    all_scripts = repo_file_entries(SCRIPTS_DIR, ('.py',))
+
+    return render_template("scripts.html", entries=entries, git_config=load_git_config(), current_path="", all_scripts=all_scripts)
+
+
+@bp.route("/scripts/", defaults={"subpath": ""})
+@bp.route("/scripts/<path:subpath>")
+@login_required
+def view(subpath):
+    """Shows a script folder or a script with the run form."""
+
+    base_dir, target = resolve_repo_path(subpath, SCRIPTS_DIR)
+
+    if target is None:
+        logger.warning(f"Path traversal attempt detected: {sanitize_log(subpath)}")
+        abort(403)
+
+    if not os.path.exists(target):
+        abort(404)
+
+    if os.path.isdir(target):
+        return render_template("scripts.html", entries=list_dir_entries(target, subpath, base_dir, ('.py',)), current_path=subpath, git_config=load_git_config())
+
+    try:
+        with open(target, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        return render_template("view_script.html", filename=subpath, content=content, secrets=load_secret_choices())
+
+    except Exception as e:
+        logger.error(f"Error reading script {sanitize_log(subpath)}: {sanitize_log(e)}")
+        return abort(500)
+
+
+@bp.route("/run_scripts/<path:subpath>", methods=["POST"])
+@login_required
+@role_required("operator")
+def run(subpath):
+    """Starts a Python script as a background job."""
+
+    _, target_path = resolve_repo_path(subpath, SCRIPTS_DIR)
+
+    if target_path is None:
+        logger.warning(f"Path traversal attempt detected: {sanitize_log(subpath)}")
+        abort(403)
+    
+    
+    safe_filename = subpath
+    
+    target = request.form.get("target", "").strip()
+    secret_1 = request.form.get("secret_1", "").strip()
+    secret_2 = request.form.get("secret_2", "").strip()
+    secret_3 = request.form.get("secret_3", "").strip()
+    var_count = parse_var_count(request.form.get("varCount"))
+    vars_dict = {"varCount": var_count}
+    for i in range(1, var_count + 1):
+        vars_dict[f"variable{i}"] = request.form.get(f"variable{i}", "").strip()
+
+    variables = json.dumps(vars_dict)
+
+    secrets_json = {
+        "secret_1": secret_1,
+        "secret_2": secret_2,
+        "secret_3": secret_3
+    }
+    
+    use_venv = request.form.get("use_venv") == "on"
+
+    try:
+        job_id = enqueue_job(safe_filename, current_user.id, target, variables, json.dumps(secrets_json), 'python',
+                             {"variables": variables, "use_venv": use_venv})
+    except Exception as e:
+        logger.error(f"Failed to queue job: {e}")
+        flash("Failed to queue the script", "danger")
+        return redirect(url_for("scripts.index"))
+
+    exec_logger.info(f"Script '{sanitize_log(safe_filename)}' queued as job #{job_id} by {current_user.id}")
+    audit("job.start", safe_filename, f"job #{job_id}")
+    flash(f"Script '{safe_filename}' queued (Job #{job_id})", "success")
+    return redirect(url_for("history.index", mode="python"))
+
+
+@bp.route("/scripts/sync", methods=["POST"])
+@login_required
+@role_required("operator")
+def sync():
+    """Clones or pulls the configured Git repository."""
+
+    git_config  = load_git_config()
+    repo_url    = git_config.get("repo_url", "")
+    branch      = git_config.get("branch", "main")
+    token_enc   = git_config.get("token_encrypted", "")
+    git_dir = GIT_DIR
+
+    if not repo_url:
+        flash("No Git repository has been configured. Please set it up in the settings first.", "warning")
+        return redirect(url_for("scripts.index"))
+    
+    token = ""
+    if token_enc and encryption.is_available():
+        try:
+            token = encryption.decrypt(token_enc)
+        except Exception as e:
+            logger.error(f"Error decrypting git token: {e}")
+            flash("Error decrypting git token", "danger")
+            return redirect(url_for("scripts.index"))
+
+    git_env = build_git_env(token)
+
+    try:
+        is_git_repo = os.path.isdir(os.path.join(git_dir, ".git"))
+
+        if is_git_repo:
+            subprocess.run(
+                ["/usr/bin/git", "remote", "set-url", "origin", repo_url],
+                capture_output=True, text=True, timeout=10,
+                cwd=git_dir, env=git_env
+            )
+            result = subprocess.run(
+                ["/usr/bin/git", "pull", "origin", branch],
+                capture_output=True, text=True, timeout=60,
+                cwd=git_dir, env=git_env
+            )
+        else:
+            result = subprocess.run(
+                ["/usr/bin/git", "clone", "--branch", branch, repo_url, git_dir],
+                capture_output=True, text=True, timeout=120, env=git_env
+            )
+
+        if result.returncode == 0:
+            logger.info(f"Git sync successful by {current_user.id}: {repo_url} @ {branch}")
+            audit("git.sync", repo_url, f"branch: {branch}")
+            flash("Git sync successful", "success")
+        else:
+            safe_stderr = result.stderr.replace(token, "***") if token else result.stderr
+            logger.error(f"Git sync failed for {current_user.id}: {safe_stderr}")
+            flash(f"Sync failed: {safe_stderr.strip()}", "danger")
+
+    except subprocess.TimeoutExpired:
+        flash("Git sync timed out", "danger")
+    except Exception as e:
+        safe_err = str(e).replace(token, "***") if token else str(e)
+        logger.error(f"Git sync error: {safe_err}")
+        flash(f"Error sync: {safe_err}", "danger")
+
+    return redirect(url_for("scripts.index"))

@@ -9,7 +9,7 @@
         <p class="page-subtitle">Script details and execution</p>
     </div>
     <div class="page-header-actions">
-        <a href="{{ url_for('scripts') }}" class="action-button action-button-secondary">
+        <a href="{{ url_for('scripts.index') }}" class="action-button action-button-secondary">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
             <span>Back</span>
         </a>
@@ -38,7 +38,7 @@
         <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
             <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Launch Script</h2>
         </div>
-        <form method="POST" action="{{ url_for('run_script', subpath=filename) }}" id="scriptForm">
+        <form method="POST" action="{{ url_for('scripts.run', subpath=filename) }}" id="scriptForm">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <div style="padding: 1.5rem;">
 
