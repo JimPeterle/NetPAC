@@ -939,7 +939,7 @@
             <p class="settings-description" style="margin-bottom: 20px;">
                 Backups are stored on the server under <code>/home/netpac/bin/netpac_backups/</code>.
             </p>
-            <form method="POST" action="{{ url_for('create_backup') }}">
+            <form method="POST" action="{{ url_for('backup.create') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                 <div class="form-group" style="margin-bottom: 20px;">
                     <label class="form-label">Backup Type</label>
@@ -986,7 +986,7 @@
                         </div>
                     </div>
                     <div style="display: flex; gap: 0.5rem; margin-left: 15px;">
-                        <a href="{{ url_for('download_backup', filename=backup['name']) }}" class="action-button action-button-secondary">
+                        <a href="{{ url_for('backup.download', filename=backup['name']) }}" class="action-button action-button-secondary">
                             <span>Download</span>
                         </a>
                         <button type="button" class="action-button action-button-danger" title="Restore this backup" onclick='openRestoreModal({{ backup['name']|tojson }})'>
@@ -1040,7 +1040,7 @@
                 Upload your own certificate (e.g. from Let's Encrypt or an internal CA) to replace the self-signed one used by default.
             </p>
 
-            <form method="POST" action="{{ url_for('upload_ssl_cert') }}" enctype="multipart/form-data">
+            <form method="POST" action="{{ url_for('ssl.upload') }}" enctype="multipart/form-data">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
 
                 <div class="form-group" style="margin-bottom: 16px;">
@@ -1099,7 +1099,7 @@
         </div>
         <div style="padding: 1rem 1.5rem; background: var(--bg-table-head); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem; border-radius: 0 0 12px 12px;">
             <button type="button" class="action-button action-button-secondary" onclick="closeDeleteBackupModal()">Cancel</button>
-            <form id="deleteBackupForm" method="POST" action="{{ url_for('delete_backup') }}" style="display: inline; margin: 0;">
+            <form id="deleteBackupForm" method="POST" action="{{ url_for('backup.delete') }}" style="display: inline; margin: 0;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="filename" id="deleteBackupFilename" value="">
                 <button type="submit" class="action-button action-button-danger">Delete</button>
@@ -1113,7 +1113,7 @@
         <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
             <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--danger);">⚠️ Restore Backup</h2>
         </div>
-        <form id="restoreForm" method="POST" action="{{ url_for('restore_backup') }}">
+        <form id="restoreForm" method="POST" action="{{ url_for('backup.restore') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="filename" id="restoreFilename" value="">
             <div style="padding: 1.5rem;">

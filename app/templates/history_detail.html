@@ -8,7 +8,7 @@
         <h1 class="page-title">History #{{ job.job_id }}</h1>
     </div>
     <div class="page-header-actions">
-        <a href="{{ url_for('history') }}" class="action-button action-button-secondary">
+        <a href="{{ url_for('history.index') }}" class="action-button action-button-secondary">
             <span class="button-icon">←</span>
             <span>Back to History</span>
         </a>
@@ -62,7 +62,7 @@
                 {% endif %}
             </span>
             {% if job.status in ['completed', 'failed', 'timeout', 'cancelled'] %}
-            <a href="{{ url_for('export_history_txt', job_id=job.job_id) }}" class="action-button action-button-danger" style="font-size: 0.875rem; padding: 0.4rem 0.9rem;">
+            <a href="{{ url_for('history.export_txt', job_id=job.job_id) }}" class="action-button action-button-danger" style="font-size: 0.875rem; padding: 0.4rem 0.9rem;">
                 Output export
             </a>
             {% endif %}
@@ -106,7 +106,7 @@
             {% if failed_hosts %}
             <span class="status-badge status-error">{{ failed_hosts|length }} failed / unreachable</span>
             {% if can('operator') %}
-            <form method="POST" action="{{ url_for('rerun_failed_hosts', job_id=job.job_id) }}" style="margin: 0;">
+            <form method="POST" action="{{ url_for('history.rerun_failed', job_id=job.job_id) }}" style="margin: 0;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="action-button action-button-primary">Re-run failed hosts</button>
             </form>
@@ -290,7 +290,7 @@
             <button type="button" class="action-button action-button-secondary" onclick="closeCancelModal()">
                 Back
             </button>
-            <form method="POST" action="{{ url_for('cancel_job', job_id=job.job_id) }}" style="display: inline; margin: 0;">
+            <form method="POST" action="{{ url_for('history.cancel', job_id=job.job_id) }}" style="display: inline; margin: 0;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="action-button action-button-danger">
                     Cancel Job
@@ -342,7 +342,7 @@
     let outputOffset = {{ (job.output or '')|length }};
 
     function pollJobStatus() {
-        fetch("{{ url_for('history_job_status', job_id=job.job_id) }}?offset=" + outputOffset)
+        fetch("{{ url_for('history.job_status', job_id=job.job_id) }}?offset=" + outputOffset)
             .then(r => {
                 if (!r.ok) throw new Error(`HTTP ${r.status}`);
                 return r.json();

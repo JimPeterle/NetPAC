@@ -83,7 +83,7 @@
                         {% for job in python_failed %}
                         <tr>
                             <td>
-                                <a href="{{ url_for('history_detail', job_id=job[0]) }}" style="color: var(--danger); font-size: 0.875rem;">{{ job[1] }}</a>
+                                <a href="{{ url_for('history.detail', job_id=job[0]) }}" style="color: var(--danger); font-size: 0.875rem;">{{ job[1] }}</a>
                                 <div style="font-size: 0.8rem; color: var(--text-muted);">{{ job[2].strftime('%Y-%m-%d %H:%M') if job[2] else '-' }}</div>
                             </td>
                         </tr>
@@ -167,7 +167,7 @@
                         {% for job in ansible_failed %}
                         <tr>
                             <td>
-                                <a href="{{ url_for('history_detail', job_id=job[0]) }}" style="color: var(--danger); font-size: 0.875rem;">{{ job[1] }}</a>
+                                <a href="{{ url_for('history.detail', job_id=job[0]) }}" style="color: var(--danger); font-size: 0.875rem;">{{ job[1] }}</a>
                                 <div style="font-size: 0.8rem; color: var(--text-muted);">{{ job[2].strftime('%Y-%m-%d %H:%M') if job[2] else '-' }}</div>
                             </td>
                         </tr>

@@ -13,7 +13,7 @@
         <button class="action-button action-button-secondary" onclick="location.reload()">
             <span>Refresh</span>
         </button>
-        <form method="GET" action="{{ url_for('history') }}" style="margin: 0;">
+        <form method="GET" action="{{ url_for('history.index') }}" style="margin: 0;">
             <input type="hidden" name="mode" value="{{ mode }}">
             <div class="search-container" style="margin-bottom: 0;">
                 <div style="position: relative;">
@@ -83,7 +83,7 @@
                             {% endif %}
                         </td>
                         <td>
-                            <a href="{{ url_for('history_detail', job_id=job.job_id) }}" class="action-button-small">
+                            <a href="{{ url_for('history.detail', job_id=job.job_id) }}" class="action-button-small">
                                 View Details
                             </a>
                         </td>
@@ -95,15 +95,15 @@
 
         <div class="pagination" style="display: flex; justify-content: center; align-items: center; gap: 0.75rem; padding: 1.25rem;">
             {% if page > 1 %}
-            <a href="{{ url_for('history', page=1, search=search, mode=mode) }}" class="action-button action-button-secondary">« First</a>
-            <a href="{{ url_for('history', page=page-1, search=search, mode=mode) }}" class="action-button action-button-secondary">‹ Prev</a>
+            <a href="{{ url_for('history.index', page=1, search=search, mode=mode) }}" class="action-button action-button-secondary">« First</a>
+            <a href="{{ url_for('history.index', page=page-1, search=search, mode=mode) }}" class="action-button action-button-secondary">‹ Prev</a>
             {% endif %}
 
             <span style="color: var(--text-muted); font-size: 0.875rem;">Page {{ page }} of {{ total_pages }}</span>
 
             {% if page < total_pages %}
-            <a href="{{ url_for('history', page=page+1, search=search, mode=mode) }}" class="action-button action-button-secondary">Next ›</a>
-            <a href="{{ url_for('history', page=total_pages, search=search, mode=mode) }}" class="action-button action-button-secondary">Last »</a>
+            <a href="{{ url_for('history.index', page=page+1, search=search, mode=mode) }}" class="action-button action-button-secondary">Next ›</a>
+            <a href="{{ url_for('history.index', page=total_pages, search=search, mode=mode) }}" class="action-button action-button-secondary">Last »</a>
             {% endif %}
         </div>
         {% else %}
