@@ -15,8 +15,8 @@
             <span>Add Group</span>
         </button>
         {% endif %}
-        <div class="search-container" style="position: relative;">
-            <svg style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--text-muted);" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><input type="text" id="searchInput" class="search-input" placeholder="Search groups..." style="padding-left: 32px;">
+        <div class="search-container relative">
+            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><input type="text" id="searchInput" class="search-input pl-32" placeholder="Search groups...">
         </div>
     </div>
 </div>
@@ -74,13 +74,13 @@
 </div>
 
 <div id="addGroupModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 9999; justify-content: center; align-items: center;">
-    <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 500px; width: 90%; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.3);">
-        <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
-            <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Add Group</h2>
+    <div class="dialog-box">
+        <div class="dialog-head">
+            <h2 class="dialog-title">Add Group</h2>
         </div>
         <form method="POST" action="{{ url_for('groups.add') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <div style="padding: 1.5rem;">
+            <div class="p-1_5rem">
                 <div class="form-group">
                     <label class="form-label">Group Name</label>
                     <input type="text" name="name" class="form-input" placeholder="e.g. NXOS or Access_Switches" 
@@ -92,7 +92,7 @@
                 <div class="form-group">
                     <label class="form-label">Ansible Group Variables (optional)</label>
                     <span class="form-hint" style="margin-bottom: 8px; display: block;">One variable per line — format: Key=Value</span>
-                    <textarea name="ansible_vars" class="form-input" rows="4" placeholder="ansible_network_os=cisco.nxos.nxos&#10;ansible_connection=network_cli" style="font-family: inherit; resize: vertical;"></textarea>
+                    <textarea name="ansible_vars" class="form-input textarea-plain" rows="4" placeholder="ansible_network_os=cisco.nxos.nxos&#10;ansible_connection=network_cli"></textarea>
                 </div>
             </div>
             <div style="padding: 1rem 1.5rem; background: var(--bg-table-head); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem; border-radius: 0 0 12px 12px;">
@@ -104,17 +104,17 @@
 </div>
 
 <div id="editGroupModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 9999; justify-content: center; align-items: center;">
-    <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 500px; width: 90%; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.3);">
-        <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
-            <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Edit Group: <span id="editGroupName"></span></h2>
+    <div class="dialog-box">
+        <div class="dialog-head">
+            <h2 class="dialog-title">Edit Group: <span id="editGroupName"></span></h2>
         </div>
         <form id="editGroupForm" method="POST">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <div style="padding: 1.5rem;">
+            <div class="p-1_5rem">
                 <div class="form-group">
                     <label class="form-label">Ansible Group Variables</label>
                     <span class="form-hint" style="margin-bottom: 8px; display: block;">One variable per line — format: Key=Value</span>
-                    <textarea name="ansible_vars" id="editAnsibleVars" class="form-input" rows="4" placeholder="ansible_network_os=cisco.nxos.nxos&#10;ansible_connection=network_cli" style="font-family: inherit; resize: vertical;"></textarea>
+                    <textarea name="ansible_vars" id="editAnsibleVars" class="form-input textarea-plain" rows="4" placeholder="ansible_network_os=cisco.nxos.nxos&#10;ansible_connection=network_cli"></textarea>
                 </div>
             </div>
             <div style="padding: 1rem 1.5rem; background: var(--bg-table-head); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem; border-radius: 0 0 12px 12px;">
@@ -126,13 +126,13 @@
 </div>
 
 <div id="deleteModalOverlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.5); z-index: 9999; justify-content: center; align-items: center;">
-    <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 500px; width: 90%; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);">
-        <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
-            <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Delete Group</h2>
+    <div class="dialog-box">
+        <div class="dialog-head">
+            <h2 class="dialog-title">Delete Group</h2>
         </div>
-        <div style="padding: 1.5rem;">
-            <p id="deleteMessage" style="margin-bottom: 1rem; color: var(--text-secondary);"></p>
-            <p style="color: var(--danger); font-weight: 500; margin: 0;">This will also remove the group from all assigned hosts!</p>
+        <div class="p-1_5rem">
+            <p id="deleteMessage" class="dialog-text"></p>
+            <p class="dialog-error">This will also remove the group from all assigned hosts!</p>
         </div>
         <div style="padding: 1rem 1.5rem; background: var(--bg-table-head); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem; border-radius: 0 0 12px 12px;">
             <button type="button" class="action-button action-button-secondary" onclick="closeDeleteModal()">Cancel</button>

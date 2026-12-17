@@ -10,7 +10,7 @@
     </div>
     <div class="page-header-actions">
         {% if venv_exists and can('operator') %}
-        <form method="POST" action="{{ url_for('venv.update_all') }}" style="margin: 0;" onsubmit="showSpinner(this)">
+        <form method="POST" action="{{ url_for('venv.update_all') }}" class="m-0" onsubmit="showSpinner(this)">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="action-button action-button-secondary">
                 Update All
@@ -27,7 +27,7 @@
 <div class="content-card">
     <div class="card-body" style="text-align: center; padding: 3rem;">
         <p style="color: var(--danger); font-weight: 600; margin-bottom: 1rem;">Virtual environment not found</p>
-        <p style="color: var(--text-muted);">Run <code style="background: var(--bg-table-head); padding: 2px 8px; border-radius: 4px; color: var(--accent);">python3 -m venv {{ venv_path }}</code> to create it.</p>
+        <p class="text-muted">Run <code style="background: var(--bg-table-head); padding: 2px 8px; border-radius: 4px; color: var(--accent);">python3 -m venv {{ venv_path }}</code> to create it.</p>
     </div>
 </div>
 {% else %}
@@ -37,7 +37,7 @@
         <h3 class="card-title">Installed Packages</h3>
         <span class="card-badge">{{ packages|length }} Packages</span>
     </div>
-    <div class="card-body" style="padding: 0;">
+    <div class="card-body p-0">
         {% if packages %}
         <div class="table-container">
             <table class="data-table">
@@ -53,20 +53,20 @@
                     <tr>
                         <td style="font-weight: 600; color: var(--accent);">{{ pkg.name }}</td>
                         <td style="color: var(--text-muted); font-size: 0.875rem;">{{ pkg.version }}</td>
-                        <td style="text-align: right;">
+                        <td class="text-right">
                             {% if can('operator') %}
                             <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
-                                <form method="POST" action="{{ url_for('venv.update') }}" style="margin: 0;">
+                                <form method="POST" action="{{ url_for('venv.update') }}" class="m-0">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <input type="hidden" name="package" value="{{ pkg.name }}">
-                                    <button type="submit" class="action-button action-button-secondary" style="font-size: 0.875rem; padding: 0.4rem 0.9rem;">
+                                    <button type="submit" class="action-button action-button-secondary btn-compact">
                                         Update
                                     </button>
                                 </form>
-                                <form method="POST" action="{{ url_for('venv.uninstall') }}" style="margin: 0;">
+                                <form method="POST" action="{{ url_for('venv.uninstall') }}" class="m-0">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <input type="hidden" name="package" value="{{ pkg.name }}">
-                                    <button type="button" class="action-button action-button-danger" style="font-size: 0.875rem; padding: 0.4rem 0.9rem;"
+                                    <button type="button" class="action-button action-button-danger btn-compact"
                                             data-package="{{ pkg.name }}"
                                             onclick="openDeleteModal(this.dataset.package)">
                                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
@@ -91,13 +91,13 @@
 {% endif %}
 
 <div id="installModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 9999; justify-content: center; align-items: center;">
-    <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 500px; width: 90%; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.3);">
-        <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
-            <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Install Package</h2>
+    <div class="dialog-box">
+        <div class="dialog-head">
+            <h2 class="dialog-title">Install Package</h2>
         </div>
         <form method="POST" action="{{ url_for('venv.install') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <div style="padding: 1.5rem;">
+            <div class="p-1_5rem">
                 <div class="form-group">
                     <label class="form-label">Package Name</label>
                     <input type="text" name="package" class="form-input" placeholder="e.g. matrix-nio or requests==2.31.0" required autofocus>
@@ -113,25 +113,19 @@
 </div>
 
 <div id="spinnerOverlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 99999; justify-content: center; align-items: center; flex-direction: column; gap: 1rem;">
-    <div style="width: 48px; height: 48px; border: 4px solid var(--border); border-top: 4px solid var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite;"></div>
-    <div id="spinnerText" style="color: #fff; font-size: 0.9rem; font-weight: 600; letter-spacing: 0.05em;">Installing...</div>
+    <div class="spinner-ring"></div>
+    <div id="spinnerText" class="spinner-text">Installing...</div>
 </div>
 
-<style>
-@keyframes spin {
-    0% { transform: rotate(0deg); }
-    100% { transform: rotate(360deg); }
-}
-</style>
 
 <div id="deleteModalOverlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 9999; justify-content: center; align-items: center;">
-    <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 500px; width: 90%; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.3);">
-        <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
-            <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Remove Package</h2>
+    <div class="dialog-box">
+        <div class="dialog-head">
+            <h2 class="dialog-title">Remove Package</h2>
         </div>
-        <div style="padding: 1.5rem;">
-            <p id="deleteMessage" style="margin-bottom: 1rem; color: var(--text-secondary);"></p>
-            <p style="color: var(--danger); font-weight: 500; margin: 0;">This action cannot be undone!</p>
+        <div class="p-1_5rem">
+            <p id="deleteMessage" class="dialog-text"></p>
+            <p class="dialog-error">This action cannot be undone!</p>
         </div>
         <div style="padding: 1rem 1.5rem; background: var(--bg-table-head); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem; border-radius: 0 0 12px 12px;">
             <button type="button" class="action-button action-button-secondary" onclick="closeDeleteModal()">Cancel</button>

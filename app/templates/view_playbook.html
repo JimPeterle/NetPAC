@@ -37,7 +37,7 @@
 </div>
 
 <div class="content-card">
-    <div class="card-body" style="padding: 0;">
+    <div class="card-body p-0">
         <div class="script-code-viewer">
             <pre><code class="language-yaml">{{ content }}</code></pre>
         </div>
@@ -45,13 +45,13 @@
 </div>
 
 <div id="runPlaybookModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: var(--bg-overlay); z-index: 9999; justify-content: center; align-items: center;">
-    <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 900px; width: 90%; max-height: 85vh; overflow-y: auto; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);">
-        <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
-            <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Run Playbook</h2>
+    <div class="dialog-box-wide">
+        <div class="dialog-head">
+            <h2 class="dialog-title">Run Playbook</h2>
         </div>
         <form method="POST" action="{{ url_for('playbooks.run', subpath=filename) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-            <div style="padding: 1.5rem;">
+            <div class="p-1_5rem">
 
                 <div class="run-playbook-grid">
                     <div class="form-group">
@@ -61,7 +61,7 @@
                             <button type="button" class="target-toggle-btn" id="targetNoBtn" onclick="setTargetRequired('no')">No</button>
                         </div>
                         <input type="hidden" name="targetRequired" id="targetRequiredInput" value="no">
-                        <div class="form-group" id="targetInputGroup" style="margin-top: 1rem;">
+                        <div class="form-group mt-1rem" id="targetInputGroup">
                             <input type="text" name="target" id="targetInput" class="form-input" placeholder="Group, hostname, or comma-separated list">
                         </div>
                     </div>
@@ -74,13 +74,13 @@
                             <option value="{{ secret.name }}">{{ secret.name }}{% if secret.type and secret.type != 'password' %} – {{ secret.type_label }}{% endif %}{% if secret.username %} ({{ secret.username }}){% endif %}</option>
                             {% endfor %}
                         </select>
-                        <select name="secret_2" class="form-input" style="margin-top: 0.5rem;">
+                        <select name="secret_2" class="form-input mt-0_5rem">
                             <option value="">None</option>
                             {% for secret in secrets %}
                             <option value="{{ secret.name }}">{{ secret.name }}{% if secret.type and secret.type != 'password' %} – {{ secret.type_label }}{% endif %}{% if secret.username %} ({{ secret.username }}){% endif %}</option>
                             {% endfor %}
                         </select>
-                        <select name="secret_3" class="form-input" style="margin-top: 0.5rem;">
+                        <select name="secret_3" class="form-input mt-0_5rem">
                             <option value="">None</option>
                             {% for secret in secrets %}
                             <option value="{{ secret.name }}">{{ secret.name }}{% if secret.type and secret.type != 'password' %} – {{ secret.type_label }}{% endif %}{% if secret.username %} ({{ secret.username }}){% endif %}</option>
@@ -99,18 +99,18 @@
                     <div class="form-group">
                         <label class="form-label">Extra Vars</label>
                         <span class="form-hint" style="margin-bottom: 8px; display: block;">One variable per line — format: Key=Value</span>
-                        <textarea name="extra_vars_raw" class="form-input" rows="6" placeholder="Version=12&#10;Env=prod&#10;Host=192.168.1.1" style="font-family: inherit; resize: vertical;"></textarea>
+                        <textarea name="extra_vars_raw" class="form-input textarea-plain" rows="6" placeholder="Version=12&#10;Env=prod&#10;Host=192.168.1.1"></textarea>
                     </div>
 
                     <div class="form-group">
                         <label class="form-label">Forks</label>
                         <span class="form-hint" style="margin-bottom: 8px; display: block;">How many hosts Ansible works on at the same time. Empty = default (5, or forks from an ansible.cfg next to the playbook).</span>
-                        <input type="number" name="forks" id="runForks" class="form-input" min="1" max="{{ max_forks }}" step="1" placeholder="Default" style="max-width: 10rem;">
+                        <input type="number" name="forks" id="runForks" class="form-input max-w-10rem" min="1" max="{{ max_forks }}" step="1" placeholder="Default">
                     </div>
                 </div>
 
             </div>
-            <div style="padding: 1rem 1.5rem; background: var(--bg-table-head); border-top: 1px solid var(--border); border-radius: 0 0 12px 12px;">
+            <div class="dialog-foot">
                 <div class="form-actions">
                     <button type="button" class="action-button action-button-secondary" onclick="closeRunPlaybookModal()">Cancel</button>
                     <button type="submit" class="action-button action-button-primary">Run Playbook</button>

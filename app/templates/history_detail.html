@@ -62,24 +62,24 @@
                 {% endif %}
             </span>
             {% if job.status in ['completed', 'failed', 'timeout', 'cancelled'] %}
-            <a href="{{ url_for('history.export_txt', job_id=job.job_id) }}" class="action-button action-button-danger" style="font-size: 0.875rem; padding: 0.4rem 0.9rem;">
+            <a href="{{ url_for('history.export_txt', job_id=job.job_id) }}" class="action-button action-button-danger btn-compact">
                 Output export
             </a>
             {% endif %}
         </div>
     </div>
 
-    <div class="card-body" style="padding: 0;">
+    <div class="card-body p-0">
         <div class="script-code-viewer">
             <pre id="liveOutputPre" style="{% if not job.output %}display:none;{% endif %}"><code id="liveOutputCode" class="nohighlight">{{ job.output or '' }}</code></pre>
 
             <div id="noOutputPlaceholder" style="{% if job.output %}display:none;{% endif %} padding: 3rem; text-align: center; color: #6b7280;">
                 {% if job.status == 'planned' %}
-                <p style="font-size: 1.125rem; margin-bottom: 0.5rem; font-weight: 500;">Queued</p>
-                <p style="font-size: 0.875rem;">Waiting for a free slot or until no other job is running on the same hosts</p>
+                <p class="section-heading">Queued</p>
+                <p class="text-sm">Waiting for a free slot or until no other job is running on the same hosts</p>
                 {% elif job.status == 'running' %}
-                <p style="font-size: 1.125rem; margin-bottom: 0.5rem; font-weight: 500;">{{ 'Playbook is running...' if job.job_type == 'ansible' else 'Script is running...' }}</p>
-                <p style="font-size: 0.875rem;">Output will appear here shortly</p>
+                <p class="section-heading">{{ 'Playbook is running...' if job.job_type == 'ansible' else 'Script is running...' }}</p>
+                <p class="text-sm">Output will appear here shortly</p>
                 {% else %}
                 <p style="font-size: 1.125rem; margin-bottom: 0.5rem;">No output available</p>
                 {% endif %}
@@ -106,7 +106,7 @@
             {% if failed_hosts %}
             <span class="status-badge status-error">{{ failed_hosts|length }} failed / unreachable</span>
             {% if can('operator') %}
-            <form method="POST" action="{{ url_for('history.rerun_failed', job_id=job.job_id) }}" style="margin: 0;">
+            <form method="POST" action="{{ url_for('history.rerun_failed', job_id=job.job_id) }}" class="m-0">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="action-button action-button-primary">Re-run failed hosts</button>
             </form>
@@ -114,7 +114,7 @@
             {% endif %}
         </div>
     </div>
-    <div class="card-body" style="padding: 0;">
+    <div class="card-body p-0">
         <div class="table-container">
             <table class="data-table">
                 <thead>
@@ -276,14 +276,14 @@
 
 {% if job.status in ('running', 'planned') %}
 <div id="cancelModalOverlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.5); z-index: 9999; justify-content: center; align-items: center;">
-    <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 500px; width: 90%; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);">
-        <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
-            <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Cancel Job</h2>
+    <div class="dialog-box">
+        <div class="dialog-head">
+            <h2 class="dialog-title">Cancel Job</h2>
         </div>
 
-        <div style="padding: 1.5rem;">
-            <p style="margin-bottom: 1rem; color: var(--text-secondary);">Do you really want to cancel job #{{ job.job_id }}?</p>
-            <p style="color: var(--danger); font-weight: 500; margin: 0;">{{ 'The job will be removed from the queue.' if job.status == 'planned' else 'The running process will be terminated!' }}</p>
+        <div class="p-1_5rem">
+            <p class="dialog-text">Do you really want to cancel job #{{ job.job_id }}?</p>
+            <p class="dialog-error">{{ 'The job will be removed from the queue.' if job.status == 'planned' else 'The running process will be terminated!' }}</p>
         </div>
 
         <div style="padding: 1rem 1.5rem; background: var(--bg-table-head); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem; border-radius: 0 0 12px 12px;">

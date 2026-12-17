@@ -24,7 +24,7 @@
         <h3 class="card-title">Templates</h3>
         <span class="card-badge">{{ templates|length }} Templates</span>
     </div>
-    <div class="card-body" style="padding: 0;">
+    <div class="card-body p-0">
         {% if templates %}
         <div class="table-container">
             <table class="data-table">
@@ -44,22 +44,22 @@
                         <td>
                             <div style="font-weight: 600; color: var(--text-primary);">{{ t.name }}</div>
                             {% if t.description %}
-                            <div style="font-size: 0.8rem; color: var(--text-muted);">{{ t.description }}</div>
+                            <div class="text-muted-xs">{{ t.description }}</div>
                             {% endif %}
                         </td>
                         <td><code style="background: var(--bg-table-head); color: var(--accent); padding: 0.25rem 0.5rem; border-radius: 4px; font-size: 0.875rem;">{{ t.playbook_path }}</code></td>
                         <td>
                             {{ t.target if t.target else '-' }}
-                            {% if t.forks %}<div style="font-size: 0.8rem; color: var(--text-muted);">Forks: {{ t.forks }}</div>{% endif %}
+                            {% if t.forks %}<div class="text-muted-xs">Forks: {{ t.forks }}</div>{% endif %}
                         </td>
                         <td>
-                            {% if t.secret_1 %}<div style="font-size: 0.875rem;">{{ t.secret_1 }}</div>{% endif %}
-                            {% if t.secret_2 %}<div style="font-size: 0.875rem;">{{ t.secret_2 }}</div>{% endif %}
-                            {% if t.secret_3 %}<div style="font-size: 0.875rem;">{{ t.secret_3 }}</div>{% endif %}
+                            {% if t.secret_1 %}<div class="text-sm">{{ t.secret_1 }}</div>{% endif %}
+                            {% if t.secret_2 %}<div class="text-sm">{{ t.secret_2 }}</div>{% endif %}
+                            {% if t.secret_3 %}<div class="text-sm">{{ t.secret_3 }}</div>{% endif %}
                             {% if not t.secret_1 and not t.secret_2 and not t.secret_3 %}-{% endif %}
                         </td>
                         <td style="color: var(--text-muted); font-size: 0.875rem;">{{ t.created_by }}</td>
-                        <td style="text-align: right;">
+                        <td class="text-right">
                             {% if can('operator') %}
                             <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
                                 <form method="POST" action="{{ url_for('templates.launch', template_id=t.template_id) }}" style="margin: 0; display: flex; gap: 0.5rem;"
@@ -70,11 +70,11 @@
                                         Dry Run
                                     </button>
                                     {% endif %}
-                                    <button type="submit" class="action-button action-button-success" style="font-size: 0.875rem; padding: 0.4rem 0.9rem;">
+                                    <button type="submit" class="action-button action-button-success btn-compact">
                                         Launch
                                     </button>
                                 </form>
-                                <button class="action-button action-button-secondary" style="font-size: 0.875rem; padding: 0.4rem 0.9rem;"
+                                <button class="action-button action-button-secondary btn-compact"
                                         data-id="{{ t.template_id }}"
                                         data-name="{{ t.name }}"
                                         data-description="{{ t.description or '' }}"
@@ -91,7 +91,7 @@
                                         onclick="openEditModal(this)">
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
                                 </button>
-                                <button class="action-button action-button-danger" style="font-size: 0.875rem; padding: 0.4rem 0.9rem;"
+                                <button class="action-button action-button-danger btn-compact"
                                         onclick='openDeleteModal({{ t.template_id }}, {{ t.name|tojson }}, {{ t.schedules|tojson }})'>
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
                                 </button>
@@ -116,8 +116,8 @@
 
 <div id="createModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 9999; justify-content: center; align-items: center; overflow-y: auto;">
     <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 600px; width: 90%; margin: 2rem auto; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.3);">
-        <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
-            <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">New Template</h2>
+        <div class="dialog-head">
+            <h2 class="dialog-title">New Template</h2>
         </div>
         <form method="POST" action="{{ url_for('templates.create') }}" id="createForm">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -136,18 +136,18 @@
 
                 <div class="form-group">
                     <label class="form-label">{{ file_label }} *</label>
-                    <div style="position: relative;">
-                        <input type="text" id="playbookSearch" class="form-input" placeholder="Search or select {{ file_label|lower }}..." autocomplete="off" readonly style="cursor: pointer;" onclick="togglePlaybookDropdown()">
+                    <div class="relative">
+                        <input type="text" id="playbookSearch" class="form-input cursor-pointer" placeholder="Search or select {{ file_label|lower }}..." autocomplete="off" readonly onclick="togglePlaybookDropdown()">
                         <input type="hidden" name="playbook_path" id="playbookPathHidden" required>
                         <div id="playbookDropdown" style="display: none; position: absolute; top: 100%; left: 0; right: 0; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-sm); z-index: 1000; max-height: 200px; overflow-y: auto; box-shadow: var(--shadow-md);">
-                            <div style="padding: 8px; position: relative;">
-                                <svg style="position: absolute; left: 16px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--text-muted);" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                                <input type="text" id="playbookFilter" class="form-input" placeholder="Search..." style="font-size: 0.875rem; padding: 6px 10px 6px 32px;" oninput="filterPlaybooks(this.value)" onclick="event.stopPropagation()">
+                            <div class="dropdown-search">
+                                <svg class="search-icon-wide" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                                <input type="text" id="playbookFilter" class="form-input search-input-sm" placeholder="Search..." oninput="filterPlaybooks(this.value)" onclick="event.stopPropagation()">
                             </div>
-                            <ul id="playbookList" style="list-style: none; margin: 0; padding: 0 4px 4px 4px;">
+                            <ul id="playbookList" class="dropdown-list">
                                 {% for pb in playbooks %}
                                 <li onclick='selectPlaybook({{ pb|tojson }})'
-                                    style="padding: 8px 12px; cursor: pointer; border-radius: 4px; font-size: 0.875rem; color: var(--text-primary);"
+                                    class="dropdown-item"
                                     onmouseover="this.style.background='var(--accent-dim)'"
                                     onmouseout="this.style.background=''"
                                     data-value="{{ pb }}">
@@ -167,7 +167,7 @@
                     <label class="form-label">Target *</label>
                     <input type="text" name="target" id="createTarget" class="form-input" placeholder="Group or Hostname" required>
                     <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: normal; cursor: pointer; margin-top: 8px;">
-                        <input type="checkbox" name="run_local" id="createRunLocal" onchange="toggleRunLocal('create')" style="width: 16px; height: 16px; accent-color: var(--accent);">
+                        <input type="checkbox" name="run_local" id="createRunLocal" onchange="toggleRunLocal('create')" class="checkbox">
                         Run on the NetPAC server (localhost)
                     </label>
                     {% endif %}
@@ -177,22 +177,22 @@
                 <div class="form-group">
                     <label class="form-label">Fixed Arguments</label>
                     <span class="form-hint" style="margin-bottom: 8px; display: block;">Always passed — one argument per line, available as sys.argv[1], sys.argv[2] … (max. {{ max_script_vars }})</span>
-                    <textarea name="script_args" id="createArgs" class="form-input" rows="3" placeholder="prod&#10;berlin" style="font-family: inherit; resize: vertical;"></textarea>
+                    <textarea name="script_args" id="createArgs" class="form-input textarea-plain" rows="3" placeholder="prod&#10;berlin"></textarea>
                 </div>
                 <div class="form-group" style="display: flex; align-items: center; gap: 0.75rem;">
-                    <input type="checkbox" name="use_venv" id="createVenv" style="width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer;">
-                    <label for="createVenv" class="form-label" style="margin: 0; cursor: pointer;">Run in virtual environment (venv)</label>
+                    <input type="checkbox" name="use_venv" id="createVenv" class="checkbox-pointer">
+                    <label for="createVenv" class="form-label label-plain">Run in virtual environment (venv)</label>
                 </div>
                 {% else %}
                 <div class="form-group">
                     <label class="form-label">Extra Vars</label>
                     <span class="form-hint" style="margin-bottom: 8px; display: block;">Always passed — one variable per line, format: Key=Value</span>
-                    <textarea name="extra_vars" class="form-input" rows="4" placeholder="Version=12&#10;Env=prod" style="font-family: inherit; resize: vertical;"></textarea>
+                    <textarea name="extra_vars" class="form-input textarea-plain" rows="4" placeholder="Version=12&#10;Env=prod"></textarea>
                 </div>
                 <div class="form-group">
                     <label class="form-label">Forks</label>
                     <span class="form-hint" style="margin-bottom: 8px; display: block;">How many hosts Ansible works on at the same time. Empty = default (5, or forks from an ansible.cfg next to the playbook).</span>
-                    <input type="number" name="forks" id="createForks" class="form-input" min="1" max="{{ max_forks }}" step="1" placeholder="Default" style="max-width: 10rem;">
+                    <input type="number" name="forks" id="createForks" class="form-input max-w-10rem" min="1" max="{{ max_forks }}" step="1" placeholder="Default">
                 </div>
                 {% endif %}
 
@@ -212,13 +212,13 @@
                         <option value="{{ s.name }}">{{ s.name }}{% if s.type and s.type != 'password' %} – {{ s.type_label }}{% endif %}{% if s.username %} ({{ s.username }}){% endif %}</option>
                         {% endfor %}
                     </select>
-                    <select name="secret_2" class="form-input" style="margin-top: 0.5rem;">
+                    <select name="secret_2" class="form-input mt-0_5rem">
                         <option value="">None</option>
                         {% for s in secrets %}
                         <option value="{{ s.name }}">{{ s.name }}{% if s.type and s.type != 'password' %} – {{ s.type_label }}{% endif %}{% if s.username %} ({{ s.username }}){% endif %}</option>
                         {% endfor %}
                     </select>
-                    <select name="secret_3" class="form-input" style="margin-top: 0.5rem;">
+                    <select name="secret_3" class="form-input mt-0_5rem">
                         <option value="">None</option>
                         {% for s in secrets %}
                         <option value="{{ s.name }}">{{ s.name }}{% if s.type and s.type != 'password' %} – {{ s.type_label }}{% endif %}{% if s.username %} ({{ s.username }}){% endif %}</option>
@@ -237,17 +237,17 @@
 
 <div id="deleteModalOverlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 9999; justify-content: center; align-items: center;">
     <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 500px; width: 90%; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.3);">
-        <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
-            <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Delete Template</h2>
+        <div class="dialog-head">
+            <h2 class="dialog-title">Delete Template</h2>
         </div>
-        <div style="padding: 1.5rem;">
-            <p id="deleteMessage" style="margin-bottom: 1rem; color: var(--text-secondary);"></p>
+        <div class="p-1_5rem">
+            <p id="deleteMessage" class="dialog-text"></p>
             <div id="deleteScheduleWarning" style="display: none; margin-bottom: 1rem; padding: 0.75rem 1rem; border: 1px solid var(--warning); border-radius: 8px; background: var(--warning-dim); color: var(--text-primary);">
                 <strong>This template is used by schedules.</strong>
                 They are deleted together with the template:
                 <span id="deleteScheduleList"></span>
             </div>
-            <p style="color: var(--danger); font-weight: 500; margin: 0;">This action cannot be undone!</p>
+            <p class="dialog-error">This action cannot be undone!</p>
         </div>
         <div style="padding: 1rem 1.5rem; background: var(--bg-table-head); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem; border-radius: 0 0 12px 12px;">
             <button type="button" class="action-button action-button-secondary" onclick="closeDeleteModal()">Cancel</button>
@@ -261,8 +261,8 @@
 
 <div id="editModalOverlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 9999; justify-content: center; align-items: center; overflow-y: auto;">
     <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 600px; width: 90%; margin: 2rem auto; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.3);">
-        <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
-            <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Edit Template</h2>
+        <div class="dialog-head">
+            <h2 class="dialog-title">Edit Template</h2>
         </div>
         <form id="editForm" method="POST">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -278,18 +278,18 @@
                 </div>
                 <div class="form-group">
                     <label class="form-label">{{ file_label }} *</label>
-                    <div style="position: relative;">
-                        <input type="text" id="editPlaybookSearch" class="form-input" autocomplete="off" readonly style="cursor: pointer;" onclick="toggleEditPlaybookDropdown()">
+                    <div class="relative">
+                        <input type="text" id="editPlaybookSearch" class="form-input cursor-pointer" autocomplete="off" readonly onclick="toggleEditPlaybookDropdown()">
                         <input type="hidden" name="playbook_path" id="editPlaybookPathHidden" required>
                         <div id="editPlaybookDropdown" style="display: none; position: absolute; top: 100%; left: 0; right: 0; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-sm); z-index: 1000; max-height: 200px; overflow-y: auto; box-shadow: var(--shadow-md);">
-                            <div style="padding: 8px; position: relative;">
-                                <svg style="position: absolute; left: 16px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--text-muted);" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                                <input type="text" id="editPlaybookFilter" class="form-input" placeholder="Search..." style="font-size: 0.875rem; padding: 6px 10px 6px 32px;" oninput="filterEditPlaybooks(this.value)" onclick="event.stopPropagation()">
+                            <div class="dropdown-search">
+                                <svg class="search-icon-wide" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                                <input type="text" id="editPlaybookFilter" class="form-input search-input-sm" placeholder="Search..." oninput="filterEditPlaybooks(this.value)" onclick="event.stopPropagation()">
                             </div>
-                            <ul id="editPlaybookList" style="list-style: none; margin: 0; padding: 0 4px 4px 4px;">
+                            <ul id="editPlaybookList" class="dropdown-list">
                                 {% for pb in playbooks %}
                                 <li onclick='selectEditPlaybook({{ pb|tojson }})'
-                                    style="padding: 8px 12px; cursor: pointer; border-radius: 4px; font-size: 0.875rem; color: var(--text-primary);"
+                                    class="dropdown-item"
                                     onmouseover="this.style.background='var(--accent-dim)'"
                                     onmouseout="this.style.background=''"
                                     data-value="{{ pb }}">
@@ -308,7 +308,7 @@
                     <label class="form-label">Target *</label>
                     <input type="text" name="target" id="editTarget" class="form-input" placeholder="Group or Hostname" required>
                     <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: normal; cursor: pointer; margin-top: 8px;">
-                        <input type="checkbox" name="run_local" id="editRunLocal" onchange="toggleRunLocal('edit')" style="width: 16px; height: 16px; accent-color: var(--accent);">
+                        <input type="checkbox" name="run_local" id="editRunLocal" onchange="toggleRunLocal('edit')" class="checkbox">
                         Run on the NetPAC server (localhost)
                     </label>
                     {% endif %}
@@ -317,22 +317,22 @@
                 <div class="form-group">
                     <label class="form-label">Fixed Arguments</label>
                     <span class="form-hint" style="margin-bottom: 8px; display: block;">Always passed — one argument per line, available as sys.argv[1], sys.argv[2] … (max. {{ max_script_vars }})</span>
-                    <textarea name="script_args" id="editArgs" class="form-input" rows="3" placeholder="prod&#10;berlin" style="font-family: inherit; resize: vertical;"></textarea>
+                    <textarea name="script_args" id="editArgs" class="form-input textarea-plain" rows="3" placeholder="prod&#10;berlin"></textarea>
                 </div>
                 <div class="form-group" style="display: flex; align-items: center; gap: 0.75rem;">
-                    <input type="checkbox" name="use_venv" id="editVenv" style="width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer;">
-                    <label for="editVenv" class="form-label" style="margin: 0; cursor: pointer;">Run in virtual environment (venv)</label>
+                    <input type="checkbox" name="use_venv" id="editVenv" class="checkbox-pointer">
+                    <label for="editVenv" class="form-label label-plain">Run in virtual environment (venv)</label>
                 </div>
                 {% else %}
                 <div class="form-group">
                     <label class="form-label">Extra Vars</label>
                     <span class="form-hint" style="margin-bottom: 8px; display: block;">Always passed — one variable per line, format: Key=Value</span>
-                    <textarea name="extra_vars" id="editExtraVars" class="form-input" rows="4" style="font-family: inherit; resize: vertical;"></textarea>
+                    <textarea name="extra_vars" id="editExtraVars" class="form-input textarea-plain" rows="4"></textarea>
                 </div>
                 <div class="form-group">
                     <label class="form-label">Forks</label>
                     <span class="form-hint" style="margin-bottom: 8px; display: block;">How many hosts Ansible works on at the same time. Empty = default (5, or forks from an ansible.cfg next to the playbook).</span>
-                    <input type="number" name="forks" id="editForks" class="form-input" min="1" max="{{ max_forks }}" step="1" placeholder="Default" style="max-width: 10rem;">
+                    <input type="number" name="forks" id="editForks" class="form-input max-w-10rem" min="1" max="{{ max_forks }}" step="1" placeholder="Default">
                 </div>
                 {% endif %}
                 <div class="form-group">
@@ -350,13 +350,13 @@
                         <option value="{{ s.name }}">{{ s.name }}{% if s.type and s.type != 'password' %} – {{ s.type_label }}{% endif %}{% if s.username %} ({{ s.username }}){% endif %}</option>
                         {% endfor %}
                     </select>
-                    <select name="secret_2" id="editSecret2" class="form-input" style="margin-top: 0.5rem;">
+                    <select name="secret_2" id="editSecret2" class="form-input mt-0_5rem">
                         <option value="">None</option>
                         {% for s in secrets %}
                         <option value="{{ s.name }}">{{ s.name }}{% if s.type and s.type != 'password' %} – {{ s.type_label }}{% endif %}{% if s.username %} ({{ s.username }}){% endif %}</option>
                         {% endfor %}
                     </select>
-                    <select name="secret_3" id="editSecret3" class="form-input" style="margin-top: 0.5rem;">
+                    <select name="secret_3" id="editSecret3" class="form-input mt-0_5rem">
                         <option value="">None</option>
                         {% for s in secrets %}
                         <option value="{{ s.name }}">{{ s.name }}{% if s.type and s.type != 'password' %} – {{ s.type_label }}{% endif %}{% if s.username %} ({{ s.username }}){% endif %}</option>
@@ -374,13 +374,13 @@
 
 <div id="launchModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: var(--bg-overlay); z-index: 9999; justify-content: center; align-items: center; overflow-y: auto;">
     <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 520px; width: 90%; margin: 2rem auto; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.3);">
-        <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
-            <h2 id="launchModalTitle" style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Launch</h2>
+        <div class="dialog-head">
+            <h2 id="launchModalTitle" class="dialog-title">Launch</h2>
         </div>
         <form id="launchForm" method="POST">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="dry_run" id="launchDryRun">
-            <div id="launchFields" style="padding: 1.5rem;"></div>
+            <div id="launchFields" class="p-1_5rem"></div>
             <div style="padding: 1rem 1.5rem; background: var(--bg-table-head); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem; border-radius: 0 0 12px 12px;">
                 <button type="button" class="action-button action-button-secondary" onclick="document.getElementById('launchModal').style.display='none'">Cancel</button>
                 <button type="submit" id="launchSubmitBtn" class="action-button action-button-primary">Launch</button>
