@@ -18,6 +18,7 @@ if os.environ.get("NETPAC_TEST_PAGES") != "1":
     pytest.skip("needs a database and config/secret.env (runs on GitHub Actions)", allow_module_level=True)
 
 import netpac
+from netpacapp.core.config import APP_VERSION
 from netpacapp.services import job_secrets
 from netpacapp.services.housekeeping import cleanup_job_history
 from netpacapp.services.job_queue import resolve_job_hosts
@@ -485,7 +486,7 @@ def test_metrics_endpoint_and_counters_survive_the_cleanup(client):
     response = metrics_text(client, token)
     assert response.status_code == 200 and response.mimetype == "text/plain"
     text = response.data.decode()
-    assert f'netpac_build_info{{version="{netpac.APP_VERSION}"}} 1' in text
+    assert f'netpac_build_info{{version="{APP_VERSION}"}} 1' in text
     assert "netpac_database_up 1" in text and 'netpac_service_up{service="executor"}' in text
 
     execute("""INSERT INTO history_jobs (script_name, user_id, status, output, started_at, finished_at, duration, job_type)

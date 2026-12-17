@@ -1,9 +1,9 @@
 # --------------------
 #   Import library
 # --------------------
-from flask import Flask, render_template, request, redirect, url_for, flash, session, make_response, send_from_directory
+from flask import render_template, request, redirect, url_for, flash, session, make_response, send_from_directory
 from flask import has_request_context, g
-from flask_login import LoginManager, login_user, login_required, logout_user, UserMixin, current_user
+from flask_login import login_user, login_required, logout_user, UserMixin, current_user
 from pyrad.client import Client, Timeout as RadiusTimeout
 from pyrad.dictionary import Dictionary
 import pyrad.packet
@@ -12,14 +12,10 @@ import os
 import subprocess
 import markdown
 from markupsafe import Markup
-from flask_bcrypt import Bcrypt
 from werkzeug.utils import secure_filename
 from werkzeug.exceptions import HTTPException
-from flask_limiter import Limiter
 from flask import abort
-from flask_wtf.csrf import CSRFProtect
 import uuid
-from werkzeug.middleware.proxy_fix import ProxyFix
 import re
 import threading
 import json
@@ -49,19 +45,19 @@ from secret_backends import (BACKEND_TYPES, VAULT_AUTH_METHODS, SECRET_SOURCES, 
 from metrics import (METRICS_CACHE_SECONDS, METRICS_ENABLED_SETTING, METRICS_TOKEN_SETTING, new_metrics_token,
                      metrics_token_valid, render as render_metrics)
 from retention import HISTORY_RETENTION_SETTING, parse_retention_days
-from validation import (MAX_SCRIPT_VARS, MAX_FORKS, validate_hostname, parse_var_count, validate_password, parse_extra_vars,
+from validation import (MAX_SCRIPT_VARS, MAX_USERNAME_LENGTH, validate_hostname, parse_var_count, validate_password, parse_extra_vars,
                         parse_forks, forks_info)
 from host_vars import (parse_host_vars, load_host_vars, host_vars_text, dump_vars, group_vars, merge_vars, show_value)
 from graph_builder import GraphError, build_playbook_dot
 from netbox_sync import (FILTER_KEYS, NetBoxError, clean_token, clean_url, parse_filter, parse_platform_map, format_platform_map,
                          netbox_vars, load_data)
-from redaction import history_variables, csv_safe, hide_sensitive
+from redaction import history_variables, csv_safe
 from survey import parse_template_fields
 from roles import ROLE_LEVELS, ROLE_LABELS, PROTECTED_ADMIN, ROLE_DENIED_MESSAGES, effective_role, role_at_least
 from api_rules import (TOKEN_DAYS, new_token, hash_token, bearer_token, token_expiry, may_use_api, may_create_token,
                        validate_token_name, vars_to_dict, clean_host, clean_group)
 from netpacapp.core.audit import AUDIT_RETENTION_DAYS, write_audit
-from netpacapp.core.config import (APP_VERSION, BACKUP_DIR, BASE_DIR, CONFIG_DIR, DATA_DIR, DB_CNF_FILE,
+from netpacapp.core.config import (APP_DIR, BACKUP_DIR, BASE_DIR, CONFIG_DIR, DATA_DIR, DB_CNF_FILE,
                                    DEFAULT_PASSWORD, GIT_DIR, IN_DOCKER, PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS,
                                    SCRIPTS_DIR, SSL_CERT_DIR, VENV_DIR, db_database, flask_key)
 from netpacapp.core.crypto import encryption
@@ -87,12 +83,8 @@ from netpacapp.services.scheduling import (SCHEDULE_JOB_COLUMNS, parse_schedule,
                                            register_schedule_job, schedule_owner_allowed, scheduler,
                                            start_scheduler_paused)
 from netpacapp.services.templates import build_template_job, load_template_fields, save_template_fields
-
-
-# --------------------
-#   Configuration variables
-# --------------------
-dir_path = os.path.dirname(os.path.realpath(__file__))
+from netpacapp.web.extensions import bcrypt, csrf, get_real_ip, limiter, login_manager
+from netpacapp.web.factory import create_app
 
 
 # --------------------
@@ -156,120 +148,11 @@ def consume_totp_code(cur, username, secret, code):
 
 
 # --------------------
-#   Flask parameter
+#   Flask application (configuration and extensions: netpacapp/web)
 # --------------------
-app = Flask(__name__)
-bcrypt = Bcrypt(app)
+app = create_app()
 DUMMY_PASSWORD_HASH = bcrypt.generate_password_hash(uuid.uuid4().hex).decode('utf-8')
-app.secret_key = flask_key
-app.config['ENV'] = 'production'
-app.config['DEBUG'] = False
-app.config['TESTING'] = False
-app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(minutes=30)
-app.config['SESSION_COOKIE_HTTPONLY'] = True  
-app.config['SESSION_COOKIE_SECURE'] = True     
-app.config['SESSION_COOKIE_SAMESITE'] = 'Lax' 
-app.jinja_env.filters['fromjson'] = json.loads
 
-
-# --------------------
-#   Local frontend libraries (static/vendor, see update_vendor.py)
-# --------------------
-def load_vendor_manifest():
-    """Loads the list of local frontend libraries from static/vendor/manifest.json."""
-
-    try:
-        with open(os.path.join(dir_path, "static", "vendor", "manifest.json"), "r", encoding="utf-8") as f:
-            return {name: lib for name, lib in json.load(f).items() if not name.startswith("_")}
-    except Exception as e:
-        logger.error(f"Could not load static/vendor/manifest.json: {e}")
-        return {}
-
-VENDOR_LIBS = load_vendor_manifest()
-
-
-_static_hashes = {}
-
-def static_file_hash(filename):
-    """Returns a short content hash of a static file for cache busting."""
-
-    if filename not in _static_hashes:
-        try:
-            with open(os.path.join(dir_path, "static", filename), "rb") as f:
-                _static_hashes[filename] = hashlib.sha256(f.read()).hexdigest()[:10]
-        except OSError as e:
-            logger.error(f"Could not hash static file {filename}: {e}")
-            _static_hashes[filename] = APP_VERSION
-    return _static_hashes[filename]
-
-
-@app.context_processor
-def inject_app_info():
-    """Provides version, static_file() and limits to all templates."""
-
-    def static_file(filename):
-        """Returns the URL of a static file with its cache-busting hash."""
-
-        return url_for("static", filename=filename, v=static_file_hash(filename))
-    def can(role):
-        """True if the logged-in user has at least the given role."""
-
-        return current_user.is_authenticated and current_user.has_role(role)
-
-    return {"app_version": APP_VERSION, "static_file": static_file, "can": can, "role_labels": ROLE_LABELS,
-            "max_script_vars": MAX_SCRIPT_VARS, "max_username_length": MAX_USERNAME_LENGTH, "max_forks": MAX_FORKS}
-
-
-app.add_template_filter(hide_sensitive, "hide_sensitive")
-
-
-@app.template_filter("filesize")
-def filesize_filter(size):
-    """Formats a byte count as B, KB or MB."""
-
-    if size is None:
-        return ""
-    for unit in ("B", "KB"):
-        if size < 1024:
-            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
-        size /= 1024
-    return f"{size:.1f} MB"
-
-
-@app.context_processor
-def inject_vendor():
-    """Provides vendor() to all templates."""
-
-    def vendor(name, key):
-        """Returns the URL of a file from a local frontend library."""
-
-        lib = VENDOR_LIBS.get(name)
-        if not lib or key not in lib.get("files", {}):
-            logger.error(f"Unknown vendor file: {name}/{key}")
-            return ""
-        return url_for("static", filename=f"vendor/{name}-{lib['version']}/{lib['files'][key]}")
-    return {"vendor": vendor}
-csrf = CSRFProtect(app)
-
-app.wsgi_app = ProxyFix(
-    app.wsgi_app,
-    x_for=1,
-    x_proto=1,
-    x_host=0,
-    x_prefix=0
-)
-
-def get_real_ip():
-    """Returns the client IP (behind nginx, resolved by ProxyFix)."""
-
-    return sanitize_log(request.remote_addr or "")
-
-limiter = Limiter(
-    app=app,
-    key_func=get_real_ip,
-    default_limits=[],
-    storage_uri="memory://"
-)
 
 # --------------------
 #   Define Radius
@@ -503,22 +386,10 @@ def service_down_message(service, age):
 # --------------------
 #   Input validation
 # --------------------
-MAX_USERNAME_LENGTH = 100
-
 PIP_INSTALL_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._\-\[\],<>=!~]*\Z')
 PIP_NAME_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._\-]*\Z')
 COLLECTION_INSTALL_RE = re.compile(r'^[A-Za-z0-9_]+\.[A-Za-z0-9_]+(:[A-Za-z0-9._<>=!*,\-]+)?\Z')
 COLLECTION_NAME_RE = re.compile(r'^[A-Za-z0-9_]+\.[A-Za-z0-9_]+\Z')
-
-
-# --------------------
-#   Loginmanager
-# --------------------
-login_manager = LoginManager()
-login_manager.init_app(app)
-login_manager.login_view = "login"
-login_manager.login_message = "Please log in to access this page."
-login_manager.login_message_category = "warning"
 
 
 # --------------------
@@ -961,7 +832,7 @@ def dashboard():
     def load_md(filename):
         """Loads a Markdown file from static/ as HTML."""
 
-        path = os.path.join(dir_path, "static", filename)
+        path = os.path.join(APP_DIR, "static", filename)
         try:
             with open(path, "r") as f:
                 return markdown.markdown(f.read(), extensions=['fenced_code', 'tables'])

@@ -162,10 +162,20 @@ def test_background_services_dont_load_the_web_application(entry):
 
 
 def test_services_package_has_no_web_code():
-    package = APP_DIR / "netpacapp"
-    for path in package.rglob("*.py"):
+    # netpacapp/web is the web interface; core and services are shared with the background services
+    paths = [path for folder in ("core", "services") for path in (APP_DIR / "netpacapp" / folder).rglob("*.py")]
+    assert paths
+    for path in paths:
         _, external = reachable_modules(path)
         assert not external & WEB_PACKAGES, f"{path.relative_to(APP_DIR)} loads {sorted(external & WEB_PACKAGES)}"
+        assert "netpac" not in {m.split(".")[0] for m in imports_of(path)}, f"{path.relative_to(APP_DIR)} imports netpac"
+
+
+def test_web_package_does_not_import_netpac():
+    # netpac.py builds on netpacapp/web (create_app, extensions); the other way round would be an import cycle
+    paths = list((APP_DIR / "netpacapp" / "web").rglob("*.py"))
+    assert paths
+    for path in paths:
         assert "netpac" not in {m.split(".")[0] for m in imports_of(path)}, f"{path.relative_to(APP_DIR)} imports netpac"
 
 

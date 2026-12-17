@@ -3,6 +3,8 @@ import re
 
 MAX_SCRIPT_VARS = 10
 
+MAX_USERNAME_LENGTH = 100
+
 MAX_FORKS = 100
 
 FORKS_RE = re.compile(r"^[0-9]{1,3}\Z")
