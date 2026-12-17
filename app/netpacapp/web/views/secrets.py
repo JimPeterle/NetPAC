@@ -123,7 +123,7 @@ def index():
 
     if not encryption.is_available():
         flash("The Secrets feature is not available. ENCRYPTION_KEY is missing or invalid.", "danger")
-        return redirect(url_for("dashboard"))
+        return redirect(url_for("dashboard.index"))
     
     conn = get_db()
     cur = conn.cursor()
@@ -153,7 +153,7 @@ def index():
     except Exception as e:
         logger.error(f"Error loading secrets: {e}")
         flash("Error loading secrets", "danger")
-        return redirect(url_for("dashboard"))
+        return redirect(url_for("dashboard.index"))
     finally:
         cur.close()
         conn.close()

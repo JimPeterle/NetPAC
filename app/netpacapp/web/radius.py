@@ -94,3 +94,8 @@ def get_radius_secret():
     except Exception as e:
         logger.error(f"Failed to decrypt RADIUS secret: {e}")
         return None
+
+
+if not RADIUS_ENFORCE_MA and not RADIUS_CAN_VERIFY_MA:
+    logger.warning("The installed pyrad version can't verify the Message-Authenticator of RADIUS replies "
+                   "(BlastRADIUS, CVE-2024-3596). Update pyrad to close this.")

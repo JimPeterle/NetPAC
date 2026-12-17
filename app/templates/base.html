@@ -34,7 +34,7 @@
     <div class="sidebar" id="sidebar" style="{% if session.get('default_pw_warning') %}padding-top: 36px;{% endif %}">
         <div class="sidebar-header">
             <div style="display: flex; flex-direction: column; gap: 2px;">
-                <a href="{{ url_for('dashboard') }}" class="sidebar-title-link" title="Dashboard">
+                <a href="{{ url_for('dashboard.index') }}" class="sidebar-title-link" title="Dashboard">
                     <span class="sidebar-title" data-text="NetPAC V{{ app_version }}">NetPAC V{{ app_version }}</span>
                 </a>
             </div>
@@ -53,7 +53,7 @@
         
         <nav class="sidebar-nav">
             <div class="sidebar-section"><span class="sidebar-text">Overview</span></div>
-            <a href="{{ url_for('dashboard') }}" class="sidebar-link {% if request.endpoint == 'dashboard' %}active{% endif %}" title="Dashboard">
+            <a href="{{ url_for('dashboard.index') }}" class="sidebar-link {% if request.endpoint == 'dashboard.index' %}active{% endif %}" title="Dashboard">
                 <svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
                 <span class="sidebar-text">Dashboard</span>
             </a>
@@ -128,7 +128,7 @@
                         <span id="themeLabel">Dark Mode</span>
                     </a>
                     <a href="#" onclick="document.getElementById('logoutForm').submit(); return false;">Logout</a>
-                    <form id="logoutForm" method="POST" action="{{ url_for('logout') }}" style="display: none;">
+                    <form id="logoutForm" method="POST" action="{{ url_for('auth.logout') }}" style="display: none;">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     </form>
                 </div>

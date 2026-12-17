@@ -35,7 +35,8 @@ from netpacapp.web.views.playbooks import graph_file_name
 LOG_FILE = Path("/var/log/netpac/netpac.log")
 
 # Endpoints that are no page of the logged-in area
-NOT_A_PAGE = {"static", "login", "totp_setup", "totp_verify", "favicon", "apple_touch_icon", "metrics.scrape"}
+NOT_A_PAGE = {"static", "auth.login", "auth.totp_setup", "auth.totp_verify", "icons.favicon", "icons.apple_touch_icon",
+              "metrics.scrape"}
 
 # Every GET page without URL parameters, so new pages are tested automatically
 PAGES = sorted(rule.rule for rule in netpac.app.url_map.iter_rules()

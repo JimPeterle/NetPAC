@@ -34,6 +34,7 @@ def load_host_group_names(cur, group_id=None):
     return {row[0]: row[1] for row in cur.fetchall()}
 
 
+# Columns of the host list: 0 id, 1 hostname, 2 description, 3 active, 4 type, 5 host vars, 6 NetBox data, 7 missing in NetBox
 HOST_LIST_COLUMNS = "h.host_id, h.hostname, h.description, h.is_active, h.type, h.host_vars, h.netbox_data, h.netbox_missing"
 
 

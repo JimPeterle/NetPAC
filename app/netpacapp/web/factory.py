@@ -11,9 +11,9 @@ from netpacapp.web.templating import init_templating
 
 
 def create_app():
-    """Returns a configured Flask app with the blueprints; the remaining routes are added by netpac.py."""
+    """Returns the configured Flask app with all routes; netpac.py runs the migrations and the scheduler."""
 
-    # root_path: templates/ and static/ stay in app/, next to netpac.py
+    # root_path: templates/ and static/ are in app/
     app = Flask("netpac", root_path=APP_DIR)
     app.secret_key = flask_key
     app.config['ENV'] = 'production'
@@ -36,17 +36,19 @@ def create_app():
 
 
 def register_blueprints(app):
-    """Adds the user loader and the areas that already live in netpacapp/web/views (the rest is still in netpac.py)."""
+    """Adds the user loader, one blueprint per area (netpacapp/web/views), the error page and the request checks."""
 
     # imported here, after the extensions are set up
     from netpacapp.web.auth import load_user
-    from netpacapp.web.views import (ansible_collections, audit_log, backup, groups, health, history, hosts,
-                                     job_templates, metrics, notifications, playbooks, schedule, scripts,
-                                     secret_backends, secrets, settings, ssl_cert, users, venv)
+    from netpacapp.web.hooks import init_hooks
+    from netpacapp.web.views import (ansible_collections, api, audit_log, backup, dashboard, groups, health, history,
+                                     hosts, icons, job_templates, login, metrics, notifications, playbooks, schedule,
+                                     scripts, secret_backends, secrets, settings, ssl_cert, users, venv)
 
     login_manager.user_loader(load_user)
 
-    for module in (ansible_collections, audit_log, backup, groups, health, history, hosts, job_templates, metrics,
-                   notifications, playbooks, schedule, scripts, secret_backends, secrets, settings, ssl_cert, users,
-                   venv):
+    for module in (ansible_collections, api, audit_log, backup, dashboard, groups, health, history, hosts, icons,
+                   job_templates, login, metrics, notifications, playbooks, schedule, scripts, secret_backends,
+                   secrets, settings, ssl_cert, users, venv):
         app.register_blueprint(module.bp)
+    init_hooks(app)

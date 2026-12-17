@@ -76,7 +76,7 @@
                 </button>
             </form>
 
-            <form method="POST" action="{{ url_for('totp_abort') }}" style="margin-top: 0.75rem;">
+            <form method="POST" action="{{ url_for('auth.totp_abort') }}" style="margin-top: 0.75rem;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
                 <button type="submit" class="login-button login-button-secondary">
                     <span class="button-text">Cancel</span>

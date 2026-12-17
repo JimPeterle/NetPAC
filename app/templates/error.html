@@ -35,7 +35,7 @@
             </p>
 
             <div class="error-actions">
-                <form method="POST" action="{{ url_for('logout') }}" style="margin: 0; display: inline;">
+                <form method="POST" action="{{ url_for('auth.logout') }}" style="margin: 0; display: inline;">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="error-button error-button-primary" style="cursor: pointer; border: none;">Logout</button>
                 </form>

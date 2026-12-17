@@ -5,10 +5,12 @@ import pytest
 from route_scan import find_routes
 
 # Routes without login: login steps, icons and the Prometheus metrics (with their own token)
-PUBLIC_ROUTES = {"login", "totp_setup", "totp_verify", "totp_abort", "favicon", "apple_touch_icon", "metrics.scrape"}
+PUBLIC_ROUTES = {"auth.login", "auth.totp_setup", "auth.totp_verify", "auth.totp_abort", "icons.favicon",
+                 "icons.apple_touch_icon", "metrics.scrape"}
 
 # POST routes every logged-in user may use (own password, own settings, logout)
-POST_WITHOUT_ROLE = {"login", "totp_setup", "totp_verify", "totp_abort", "settings.index", "users.change_password", "logout"}
+POST_WITHOUT_ROLE = {"auth.login", "auth.totp_setup", "auth.totp_verify", "auth.totp_abort", "settings.index",
+                     "users.change_password", "auth.logout"}
 
 # The API may only touch hosts and groups
 API_PATH_PREFIXES = ("/api/v1/hosts", "/api/v1/groups")
