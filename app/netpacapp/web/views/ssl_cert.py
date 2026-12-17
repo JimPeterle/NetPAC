@@ -24,7 +24,7 @@ def upload():
 
     if not cert_file or not key_file or cert_file.filename == '' or key_file.filename == '':
         flash("Both certificate and key file are required", "danger")
-        return redirect(url_for("settings", tab="ssl"))
+        return redirect(url_for("settings.index", tab="ssl"))
 
     cert_data = cert_file.read()
     key_data = key_file.read()
@@ -36,13 +36,13 @@ def upload():
         key = load_pem_private_key(key_data, password=None)
     except Exception as e:
         flash(f"Invalid certificate or key file: {e}", "danger")
-        return redirect(url_for("settings", tab="ssl"))
+        return redirect(url_for("settings.index", tab="ssl"))
 
     cert_pub = cert.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
     key_pub = key.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
     if cert_pub != key_pub:
         flash("The private key does not belong to this certificate — nothing was changed", "danger")
-        return redirect(url_for("settings", tab="ssl"))
+        return redirect(url_for("settings.index", tab="ssl"))
 
     os.makedirs(SSL_CERT_DIR, exist_ok=True)
 
@@ -72,4 +72,4 @@ def upload():
         logger.error(f"SSL upload error: {e}")
         flash(f"Error saving certificate: {str(e)}", "danger")
 
-    return redirect(url_for("settings", tab="ssl"))
+    return redirect(url_for("settings.index", tab="ssl"))

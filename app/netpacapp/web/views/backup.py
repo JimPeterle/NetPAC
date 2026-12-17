@@ -35,14 +35,14 @@ def create():
 
     if backup_type not in ("hosts", "full"):
         flash("Invalid backup type", "danger")
-        return redirect(url_for("settings", tab="backup"))
+        return redirect(url_for("settings.index", tab="backup"))
 
     ensure_backup_dir()
 
     if not os.path.exists(DB_CNF_FILE):
         flash("Database credentials file not found. Backup cannot be created.", "danger")
         logger.error(f"Backup failed: {DB_CNF_FILE} does not exist")
-        return redirect(url_for("settings", tab="backup"))
+        return redirect(url_for("settings.index", tab="backup"))
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
 
@@ -66,7 +66,7 @@ def create():
     audit("backup.create", filename, backup_type)
     flash(f"Backup '{filename}' is being created in the background — refresh in a moment to see it in the list", "success")
 
-    return redirect(url_for("settings", tab="backup"))
+    return redirect(url_for("settings.index", tab="backup"))
 
 
 @bp.route("/settings/backup/download/<filename>")
@@ -117,7 +117,7 @@ def delete():
         logger.error(f"Error deleting backup: {e}")
         flash("Error deleting backup", "danger")
 
-    return redirect(url_for("settings", tab="backup"))
+    return redirect(url_for("settings.index", tab="backup"))
 
 
 @bp.route("/settings/backup/restore", methods=["POST"])
@@ -140,7 +140,7 @@ def restore():
 
     if not os.path.exists(file_path):
         flash("Backup file not found", "danger")
-        return redirect(url_for("settings", tab="backup"))
+        return redirect(url_for("settings.index", tab="backup"))
 
     conn = get_db()
     cur = conn.cursor()
@@ -151,24 +151,24 @@ def restore():
 
     if not row:
         flash("User not found", "danger")
-        return redirect(url_for("settings", tab="backup"))
+        return redirect(url_for("settings.index", tab="backup"))
 
     stored_hash, totp_secret, totp_confirmed, method = row
 
     if method != 'local':
         flash("Restore requires local admin authentication with password + TOTP", "danger")
-        return redirect(url_for("settings", tab="backup"))
+        return redirect(url_for("settings.index", tab="backup"))
 
     if not bcrypt.check_password_hash(stored_hash, password):
         logger.warning(f"Failed restore attempt by {current_user.id}: wrong password")
         audit("backup.restore_failed", safe_filename, "wrong password")
         flash("Incorrect password", "danger")
-        return redirect(url_for("settings", tab="backup"))
+        return redirect(url_for("settings.index", tab="backup"))
 
     totp_secret, _ = decrypt_totp_secret(totp_secret)
     if not totp_secret or not totp_confirmed:
         flash("TOTP is not set up or not confirmed for this account — cannot verify restore", "danger")
-        return redirect(url_for("settings", tab="backup"))
+        return redirect(url_for("settings.index", tab="backup"))
 
     conn = get_db()
     cur = conn.cursor()
@@ -183,7 +183,7 @@ def restore():
         logger.warning(f"Failed restore attempt by {current_user.id}: wrong TOTP code")
         audit("backup.restore_failed", safe_filename, "wrong TOTP code")
         flash("Incorrect or already used TOTP code — wait for the next code", "danger")
-        return redirect(url_for("settings", tab="backup"))
+        return redirect(url_for("settings.index", tab="backup"))
 
     is_hosts_backup = "hosts_backup" in safe_filename
     tables = ["hosts", "host_groups", "host_group_membership"] if is_hosts_backup else None
@@ -210,14 +210,14 @@ def restore():
                 os.remove(safety_path)
             logger.error(f"Safety backup failed before restore: {safety_result.stderr}")
             flash("Safety backup failed — restore aborted for safety", "danger")
-            return redirect(url_for("settings", tab="backup"))
+            return redirect(url_for("settings.index", tab="backup"))
 
         logger.info(f"Safety backup created before restore: {safety_filename}")
 
     except Exception as e:
         logger.error(f"Safety backup error: {e}")
         flash(f"Safety backup error: {str(e)} — restore aborted", "danger")
-        return redirect(url_for("settings", tab="backup"))
+        return redirect(url_for("settings.index", tab="backup"))
 
     def import_sql(path):
         """Imports an SQL file; returns (ok, error)."""
@@ -243,7 +243,7 @@ def restore():
         audit("backup.restore", safe_filename)
         flash(f"Restore from '{safe_filename}' completed successfully. Please restart NetPAC manually: "
               + ("docker compose restart" if IN_DOCKER else "sudo systemctl restart netpac-web netpac-scheduler netpac-executor"), "success")
-        return redirect(url_for("settings", tab="backup"))
+        return redirect(url_for("settings.index", tab="backup"))
 
     logger.error(f"Restore from {safe_filename} failed: {error} — rolling back to {safety_filename}")
 
@@ -257,4 +257,4 @@ def restore():
         flash(f"Restore failed: {error}. Automatic rollback also failed: {rollback_error}. "
               f"Restore '{safety_filename}' manually via SSH.", "danger")
 
-    return redirect(url_for("settings", tab="backup"))
+    return redirect(url_for("settings.index", tab="backup"))

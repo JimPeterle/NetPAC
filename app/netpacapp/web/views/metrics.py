@@ -66,7 +66,7 @@ def save_settings():
     except Exception as e:
         logger.error(f"Error saving metrics settings: {e}")
         flash("Error saving the metrics settings", "danger")
-    return redirect(url_for("settings", tab="metrics"))
+    return redirect(url_for("settings.index", tab="metrics"))
 
 
 @bp.route("/settings/metrics/token", methods=["POST"])
@@ -84,7 +84,7 @@ def create_token():
     except Exception as e:
         logger.error(f"Error creating metrics token: {e}")
         flash("Error creating the metrics token", "danger")
-    return redirect(url_for("settings", tab="metrics"))
+    return redirect(url_for("settings.index", tab="metrics"))
 
 
 @bp.route("/settings/metrics/download/<kind>")

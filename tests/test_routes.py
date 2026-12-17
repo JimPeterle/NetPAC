@@ -8,7 +8,7 @@ from route_scan import find_routes
 PUBLIC_ROUTES = {"login", "totp_setup", "totp_verify", "totp_abort", "favicon", "apple_touch_icon", "metrics.scrape"}
 
 # POST routes every logged-in user may use (own password, own settings, logout)
-POST_WITHOUT_ROLE = {"login", "totp_setup", "totp_verify", "totp_abort", "settings", "change_password", "logout"}
+POST_WITHOUT_ROLE = {"login", "totp_setup", "totp_verify", "totp_abort", "settings.index", "users.change_password", "logout"}
 
 # The API may only touch hosts and groups
 API_PATH_PREFIXES = ("/api/v1/hosts", "/api/v1/groups")
