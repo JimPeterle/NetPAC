@@ -9,12 +9,14 @@ if os.environ.get("NETPAC_TEST_PAGES") != "1":
 
 import netpac
 from api_rules import new_token
+from netpacapp.core.db import get_db
+from netpacapp.web.extensions import limiter
 
 
 def execute(sql, params=None):
     """Runs one statement in the NetPAC database and returns the affected rows."""
 
-    conn = netpac.get_db()
+    conn = get_db()
     try:
         with conn.cursor() as cur:
             cur.execute(sql, params)
@@ -39,7 +41,7 @@ def add_token(username, days_valid=30):
 @pytest.fixture(scope="module")
 def client():
     netpac.app.config.update(TESTING=True)
-    netpac.limiter.enabled = False
+    limiter.enabled = False
     add_user("otto", "operator")
     add_user("vera_api", "viewer")
     add_user("boss", "admin")

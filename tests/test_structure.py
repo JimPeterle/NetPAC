@@ -165,6 +165,26 @@ def test_request_endpoint_comparison_names_a_route(file, endpoint):
     assert endpoint in ENDPOINTS, f"{file}: request.endpoint is compared with '{endpoint}', which names no route"
 
 
+TESTS_DIR = Path(__file__).resolve().parent
+
+
+def netpac_attributes_in_tests():
+    """(test file, name) for every netpac.<name> in the tests; the database tests only run on GitHub Actions."""
+
+    found = set()
+    for path in TESTS_DIR.glob("test_*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "netpac":
+                found.add((path.name, node.attr))
+    return sorted(found)
+
+
+@pytest.mark.parametrize("file, name", netpac_attributes_in_tests())
+def test_names_tests_use_from_netpac_exist(file, name):
+    # Moving code out of netpac.py removes its imports too; this finds it without a database
+    assert name in defined_names(APP_DIR / "netpac.py"), f"{file} uses netpac.{name}, which netpac.py no longer has"
+
+
 @pytest.mark.parametrize("entry", ENTRY_POINTS)
 def test_entry_point_imports_exist(entry):
     tree = ast.parse((APP_DIR / entry).read_text())

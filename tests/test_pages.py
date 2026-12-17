@@ -18,13 +18,17 @@ if os.environ.get("NETPAC_TEST_PAGES") != "1":
     pytest.skip("needs a database and config/secret.env (runs on GitHub Actions)", allow_module_level=True)
 
 import netpac
-from netpacapp.core.config import APP_VERSION
+from netpacapp.core.config import APP_VERSION, PLAYBOOKS_DIR, SCRIPTS_DIR
+from netpacapp.core.crypto import encryption
+from netpacapp.core.db import get_db, set_app_setting
 from netpacapp.services import job_secrets
-from netpacapp.services.housekeeping import cleanup_job_history
+from netpacapp.services.housekeeping import cleanup_job_history, get_history_retention_days
 from netpacapp.services.job_queue import resolve_job_hosts
 from netpacapp.services.netbox import load_inventory_vars
 from netpacapp.services.scheduling import load_jobs_from_db
+from netpacapp.services.templates import build_template_job
 from netpacapp.web.auth import auth_fingerprint, load_auth_row
+from netpacapp.web.extensions import limiter
 from netpacapp.web.views import metrics as metrics_view
 from netpacapp.web.views.playbooks import graph_file_name
 
@@ -55,7 +59,7 @@ r1                         : ok=1    changed=0    unreachable=0    failed=0    s
 def execute(sql, params=None):
     """Runs one statement in the NetPAC database and returns the new row id."""
 
-    conn = netpac.get_db()
+    conn = get_db()
     try:
         with conn.cursor() as cur:
             cur.execute(sql, params)
@@ -68,8 +72,8 @@ def execute(sql, params=None):
 def data():
     """Fills the database with one of everything, so the pages render real rows and not only empty lists."""
 
-    Path(netpac.SCRIPTS_DIR, "hello.py").write_text('import os\nprint("Hello", os.environ.get("NETPAC_VAR_NAME"))\n')
-    Path(netpac.PLAYBOOKS_DIR, "site.yml").write_text(
+    Path(SCRIPTS_DIR, "hello.py").write_text('import os\nprint("Hello", os.environ.get("NETPAC_VAR_NAME"))\n')
+    Path(PLAYBOOKS_DIR, "site.yml").write_text(
         "- hosts: all\n  gather_facts: false\n  tasks:\n    - name: Ping\n      ansible.builtin.ping:\n")
 
     group = execute("INSERT INTO host_groups (name, ansible_vars) VALUES ('core', 'ntp_server=10.0.0.1')")
@@ -108,14 +112,14 @@ def data():
 @pytest.fixture
 def client(data):
     netpac.app.config.update(TESTING=True, SESSION_COOKIE_SECURE=False)
-    netpac.limiter.enabled = False
+    limiter.enabled = False
     return netpac.app.test_client()
 
 
 def log_in(client, username):
     """Logs a user in by writing the session like the login (password + TOTP) does."""
 
-    conn = netpac.get_db()
+    conn = get_db()
     try:
         with conn.cursor() as cur:
             password_hash, totp_secret, _ = load_auth_row(cur, username)
@@ -193,10 +197,10 @@ def test_template_passes_forks_to_the_job(data):
         INSERT INTO playbook_templates (name, playbook_path, job_type, target, forks, created_by)
         VALUES ('Forks', 'site.yml', 'ansible', 'core', 20, 'admin')
     """)
-    conn = netpac.get_db()
+    conn = get_db()
     try:
         with conn.cursor() as cur:
-            job, error = netpac.build_template_job(cur, template_id)
+            job, error = build_template_job(cur, template_id)
     finally:
         conn.close()
     assert error is None
@@ -230,7 +234,7 @@ def test_playbook_graph_is_drawn(client):
     ("http://localhost/no/such/page", "/hosts"),
 ])
 def test_back_link_only_leads_to_netpac_pages(client, data, referrer, target):
-    conn = netpac.get_db()
+    conn = get_db()
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT host_id FROM hosts WHERE hostname = 'r1'")
@@ -278,7 +282,7 @@ def netbox_url():
         INSERT INTO netbox_settings (id, url, encrypted_token, verify_tls, include_devices, include_vms, filter_status)
         VALUES (1, %s, %s, 1, 1, 0, 'active')
         ON DUPLICATE KEY UPDATE url = VALUES(url), encrypted_token = VALUES(encrypted_token)
-    """, (url, netpac.encryption.encrypt("netbox-test-token")))
+    """, (url, encryption.encrypt("netbox-test-token")))
     yield url
     server.shutdown()
 
@@ -292,7 +296,7 @@ def netbox_device(device_id, name):
 def execute_rows(sql, params=None):
     """Runs a query in the NetPAC database and returns all rows."""
 
-    conn = netpac.get_db()
+    conn = get_db()
     try:
         with conn.cursor() as cur:
             cur.execute(sql, params)
@@ -310,7 +314,7 @@ def post(client, path, form=None):
 
 
 def host_row(hostname):
-    conn = netpac.get_db()
+    conn = get_db()
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT type, description, host_vars, netbox_missing FROM hosts WHERE hostname = %s", (hostname,))
@@ -351,7 +355,7 @@ def test_netbox_sync(client, netbox_url):
     assert host_row("nb-sw01") is not None
 
     # Variables from NetBox and the host's own variables reach the inventory
-    conn = netpac.get_db()
+    conn = get_db()
     try:
         with conn.cursor() as cur:
             inventory = load_inventory_vars(cur, ["nb-sw01"])
@@ -363,7 +367,7 @@ def test_netbox_sync(client, netbox_url):
     FakeNetBox.DEVICES = [netbox_device(1, "nb-sw01")]
     post(client, "/hosts/netbox_sync")
     assert host_row("nb-sw02")[3] == 1
-    conn = netpac.get_db()
+    conn = get_db()
     try:
         with conn.cursor() as cur:
             with pytest.raises(ValueError):
@@ -392,14 +396,14 @@ def test_changed_netbox_url_removes_the_saved_token(client, netbox_url):
 def test_history_retention_is_saved_and_used(client):
     response = post(client, "/settings/retention", {"history_retention_days": "30"})
     assert response.status_code == 302
-    assert netpac.get_history_retention_days() == 30
+    assert get_history_retention_days() == 30
     assert b'value="30"' in log_in(client, "admin").get("/settings?tab=logs").data
 
     post(client, "/settings/retention", {"history_retention_days": "3"})
-    assert netpac.get_history_retention_days() == 30
+    assert get_history_retention_days() == 30
 
     post(client, "/settings/retention", {"history_retention_days": "0"})
-    assert netpac.get_history_retention_days() == 0
+    assert get_history_retention_days() == 0
     assert cleanup_job_history() == 0
     execute("DELETE FROM app_settings WHERE name = 'history_retention_days'")
 
@@ -438,7 +442,7 @@ def test_external_secret_is_read_when_a_job_starts(client, monkeypatch):
 
     monkeypatch.setattr(job_secrets, "make_client", lambda backend, credential: FakeSecretClient())
     env, temp_files = {}, []
-    conn = netpac.get_db()
+    conn = get_db()
     try:
         with conn.cursor() as cur:
             job_secrets.prepare_job_secrets(cur, ["vault-core"], env, temp_files, job_id=None)
@@ -456,7 +460,7 @@ def test_external_secret_is_read_when_a_job_starts(client, monkeypatch):
     post(client, f"/secrets/edit/{secret_id}", {"name": "vault-core", "secret_type": "password", "username": "admin",
                                                 "source": "local", "password": "local-pw"})
     source, reference, encrypted_pw = execute_rows("SELECT source, reference, encrypted_password FROM secrets WHERE id = %s", (secret_id,))[0]
-    assert source == "local" and reference is None and netpac.encryption.decrypt(encrypted_pw) == "local-pw"
+    assert source == "local" and reference is None and encryption.decrypt(encrypted_pw) == "local-pw"
 
     post(client, f"/secrets/delete/{secret_id}")
     post(client, f"/settings/secret_backends/delete/{backend_id}")
@@ -495,7 +499,7 @@ def test_metrics_endpoint_and_counters_survive_the_cleanup(client):
     execute("""INSERT INTO history_jobs (script_name, user_id, status, output, started_at, finished_at, duration, job_type)
                VALUES ('old.yml', 'admin', 'failed', '', NOW() - INTERVAL 400 DAY, NOW() - INTERVAL 400 DAY, 7, 'ansible')""")
     before = jobs_total(metrics_text(client, token).data.decode(), "ansible", "failed")
-    netpac.set_app_setting("history_retention_days", 30)
+    set_app_setting("history_retention_days", 30)
     try:
         assert cleanup_job_history() >= 1
     finally:
