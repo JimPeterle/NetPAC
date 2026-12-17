@@ -18,7 +18,8 @@ APP_DIR = Path(__file__).resolve().parent.parent / "app"
 TEMPLATES_DIR = APP_DIR / "templates"
 ENTRY_POINTS = ["netpac_executor.py", "netpac_scheduler.py"]
 WEB_PACKAGES = {"flask", "flask_login", "flask_wtf", "flask_limiter", "flask_bcrypt", "werkzeug"}
-URL_FOR_RE = re.compile(r"""url_for\(\s*['"]([A-Za-z_][\w.]*)['"]""")
+# url_for('x') and safe_back_url('x') (its fallback page) both name an endpoint
+URL_FOR_RE = re.compile(r"""(?:url_for|safe_back_url)\(\s*(?:fallback=)?['"]([A-Za-z_][\w.]*)['"]""")
 
 
 def python_files():

@@ -17,8 +17,7 @@
 ## Code layout
 
 The web interface lives in `app/netpacapp/web/`: `create_app()` builds the Flask app, and each area
-has a blueprint in `netpacapp/web/views/` (so far health, metrics and audit log). The other routes are
-still in `app/netpac.py` and move to blueprints one area at a time. Everything the background services need
+has a blueprint in `netpacapp/web/views/`. Routes that haven't moved yet are still in `app/netpac.py`. Everything the background services need
 lives in `app/netpacapp/core/` and `app/netpacapp/services/`, which don't use Flask:
 
 | Module | Content |
@@ -26,12 +25,13 @@ lives in `app/netpacapp/core/` and `app/netpacapp/services/`, which don't use Fl
 | `netpacapp/core/config.py` | Paths, `APP_VERSION` and the values from `config/secret.env` |
 | `netpacapp/core/logs.py` | `netpac.log`, `scheduler.log`, `execution.log` |
 | `netpacapp/core/db.py` | Database connection, startup migrations, `app_settings` |
-| `netpacapp/core/crypto.py`, `audit.py`, `paths.py`, `environment.py` | Encryption, audit log, safe paths, environments of child processes |
+| `netpacapp/core/crypto.py`, `audit.py`, `paths.py`, `environment.py`, `totp.py` | Encryption, audit log, safe paths, environments of child processes, TOTP secrets and codes |
 | `netpacapp/services/executor.py`, `job_runner.py`, `job_queue.py`, `job_secrets.py` | Job queue, running scripts and playbooks, secrets for jobs |
 | `netpacapp/services/scheduling.py`, `housekeeping.py`, `heartbeat.py` | Schedules, daily cleanup, service heartbeats |
 | `netpacapp/services/notifications.py`, `netbox.py`, `templates.py`, `monitoring.py`, `backup.py`, `git_sync.py` | Notifications, NetBox sync, job templates, metrics, backups, Git settings |
 | `netpacapp/web/factory.py`, `extensions.py`, `templating.py` | Web interface only: `create_app()` (Flask configuration, ProxyFix, blueprints), login manager, CSRF, rate limiter, bcrypt, template filters and helpers |
 | `netpacapp/web/auth.py` | User object, `role_required`, `audit()` with user and IP of the request, session fingerprint |
+| `netpacapp/web/forms.py` | Form helpers used by several areas (secret choices, playbook target) |
 | `netpacapp/web/views/*.py` | One blueprint per area; endpoints are named `<area>.<function>`, e.g. `url_for('health.index')` |
 | `netpacapp/services/repo_files.py` | Lists the files of the scripts and playbooks folders and the Git checkout |
 

@@ -108,7 +108,7 @@
                         <td>
                             {% if can('operator') %}
                             <div style="display: flex; justify-content: flex-end; align-items: center; gap: 0.5rem;">
-                                <form method="POST" action="{{ url_for('toggle_schedule', cron_id=job[0]) }}" style="margin:0;">
+                                <form method="POST" action="{{ url_for('schedule.toggle', cron_id=job[0]) }}" style="margin:0;">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <label class="ios-toggle">
                                         <input type="checkbox" {% if job[5] %}checked{% endif %} onchange="this.form.submit()">
@@ -159,7 +159,7 @@
             <button class="modal-close" onclick="document.getElementById('addCronModal').style.display='none'">&times;</button>
         </div>
         
-        <form method="POST" action="{{ url_for('add_schedule') }}" class="modal-form" id="scheduleForm">
+        <form method="POST" action="{{ url_for('schedule.add') }}" class="modal-form" id="scheduleForm">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="job_type" id="jobTypeHidden" value="python">
 
@@ -417,7 +417,7 @@
         }
     };
 
-    const addScheduleUrl = {{ url_for('add_schedule')|tojson }};
+    const addScheduleUrl = {{ url_for('schedule.add')|tojson }};
 
     function setScheduleTime(hour, minute) {
         const hh = String(hour).padStart(2, '0');

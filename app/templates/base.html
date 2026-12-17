@@ -79,16 +79,16 @@
                 <svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><polyline points="14 3 14 8 19 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
                 <span class="sidebar-text">Templates</span>
             </a>
-            <a href="{{ url_for('schedule') }}" class="sidebar-link {% if request.endpoint == 'schedule' %}active{% endif %}" title="Schedule">
+            <a href="{{ url_for('schedule.index') }}" class="sidebar-link {% if request.endpoint == 'schedule.index' %}active{% endif %}" title="Schedule">
                 <svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="1.5"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
                 <span class="sidebar-text">Schedule</span>
             </a>
-            <a href="#" onclick="navigateWithMode('{{ url_for('history') }}'); return false;" class="sidebar-link {% if request.endpoint in ['history', 'history_detail'] %}active{% endif %}" title="History">
+            <a href="#" onclick="navigateWithMode('{{ url_for('history.index') }}'); return false;" class="sidebar-link {% if request.endpoint in ['history.index', 'history.detail'] %}active{% endif %}" title="History">
                 <svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><polyline points="3 3 3 8 8 8"/><polyline points="12 7 12 12 15 14"/></svg>
                 <span class="sidebar-text">History</span>
             </a>
             <div class="sidebar-section"><span class="sidebar-text">Configuration</span></div>
-            <a href="{{ url_for('secrets') }}" class="sidebar-link {% if request.endpoint in ['secrets', 'create_secret', 'edit_secret'] %}active{% endif %}" title="Secrets">
+            <a href="{{ url_for('secrets.index') }}" class="sidebar-link {% if request.endpoint in ['secrets.index', 'secrets.create', 'secrets.edit'] %}active{% endif %}" title="Secrets">
                 <svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><line x1="10.8" y1="12.2" x2="20" y2="3"/><line x1="17" y1="6" x2="20" y2="9"/><line x1="14.5" y1="8.5" x2="16.5" y2="10.5"/></svg>
                 <span class="sidebar-text">Secrets</span>
             </a>

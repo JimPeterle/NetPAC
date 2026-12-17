@@ -40,9 +40,9 @@ def register_blueprints(app):
 
     # imported here, after the extensions are set up
     from netpacapp.web.auth import load_user
-    from netpacapp.web.views import audit_log, health, metrics
+    from netpacapp.web.views import audit_log, backup, health, history, metrics, schedule, secrets, ssl_cert
 
     login_manager.user_loader(load_user)
 
-    for module in (audit_log, health, metrics):
+    for module in (audit_log, backup, health, history, metrics, schedule, secrets, ssl_cert):
         app.register_blueprint(module.bp)
