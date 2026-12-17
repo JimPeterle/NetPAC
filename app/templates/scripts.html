@@ -11,7 +11,7 @@
     </div>
     <div class="page-header-actions">
         {% if git_config.repo_url and can('operator') %}
-        <form action="{{ url_for('sync_scripts') }}" method="POST" style="display:inline; margin:0;">
+        <form action="{{ url_for('scripts.sync') }}" method="POST" style="display:inline; margin:0;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <button type="submit" class="action-button action-button-secondary"
                     title="Git Pull: {{ git_config.repo_url }} @ {{ git_config.branch }}">
@@ -30,7 +30,7 @@
         <div>
             {% if current_path %}
             <div style="font-size: 0.875rem; color: var(--text-muted, #64748b); margin-bottom: 0.25rem;">
-                <a href="{{ url_for('scripts') }}" style="color: var(--text-muted, #64748b);">Scripts</a>
+                <a href="{{ url_for('scripts.index') }}" style="color: var(--text-muted, #64748b);">Scripts</a>
                 {% set ns = namespace(accumulated='') %}
                 {% for part in current_path.split('/') %}
                     {% set ns.accumulated = ns.accumulated + '/' + part if ns.accumulated else part %}
@@ -48,7 +48,7 @@
         {% if entries %}
             <ul class="script-list" id="scriptList">
                 {% if current_path %}
-                {{ back_row(url_for('scripts') if '/' not in current_path else '/scripts/' ~ current_path.rsplit('/', 1)[0]) }}
+                {{ back_row(url_for('scripts.index') if '/' not in current_path else '/scripts/' ~ current_path.rsplit('/', 1)[0]) }}
                 {% endif %}
                 {% for entry in entries %}
                 {{ file_row('/scripts/' ~ entry.path, entry, 'Python script') }}

@@ -17,20 +17,20 @@
         <button class="action-button action-button-primary" onclick="openModalAnimated('runPlaybookModal')">
             <span>Run Playbook</span>
         </button>
-        <form method="POST" action="{{ url_for('playbook_graph', subpath=filename) }}" style="display: inline; margin: 0;">
+        <form method="POST" action="{{ url_for('playbooks.graph', subpath=filename) }}" style="display: inline; margin: 0;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <button type="submit" class="action-button action-button-secondary">
                 <span>Graph</span>
             </button>
         </form>
-        <form method="POST" action="{{ url_for('playbook_syntax_check', subpath=filename) }}" style="display: inline; margin: 0;">
+        <form method="POST" action="{{ url_for('playbooks.syntax_check', subpath=filename) }}" style="display: inline; margin: 0;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <button type="submit" class="action-button action-button-secondary">
                 <span>Syntax Check</span>
             </button>
         </form>
         {% endif %}
-        <a href="{{ url_for('browse_playbooks', subpath=filename.rsplit('/', 1)[0] if '/' in filename else '') }}" class="action-button action-button-secondary">
+        <a href="{{ url_for('playbooks.browse', subpath=filename.rsplit('/', 1)[0] if '/' in filename else '') }}" class="action-button action-button-secondary">
             <span>← Back</span>
         </a>
     </div>
@@ -49,7 +49,7 @@
         <div style="padding: 1.5rem; border-bottom: 1px solid var(--border);">
             <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Run Playbook</h2>
         </div>
-        <form method="POST" action="{{ url_for('run_playbook', subpath=filename) }}">
+        <form method="POST" action="{{ url_for('playbooks.run', subpath=filename) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <div style="padding: 1.5rem;">
 

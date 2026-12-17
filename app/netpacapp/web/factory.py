@@ -40,9 +40,11 @@ def register_blueprints(app):
 
     # imported here, after the extensions are set up
     from netpacapp.web.auth import load_user
-    from netpacapp.web.views import audit_log, backup, health, history, metrics, schedule, secrets, ssl_cert
+    from netpacapp.web.views import (ansible_collections, audit_log, backup, health, history, job_templates, metrics,
+                                     playbooks, schedule, scripts, secrets, ssl_cert, venv)
 
     login_manager.user_loader(load_user)
 
-    for module in (audit_log, backup, health, history, metrics, schedule, secrets, ssl_cert):
+    for module in (ansible_collections, audit_log, backup, health, history, job_templates, metrics,
+                   playbooks, schedule, scripts, secrets, ssl_cert, venv):
         app.register_blueprint(module.bp)

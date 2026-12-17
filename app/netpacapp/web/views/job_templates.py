@@ -1,0 +1,263 @@
+"""Job templates (script or playbook with fixed settings and survey fields): list, create, edit, delete and launch."""
+
+from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask_login import current_user, login_required
+
+from netpacapp.core.config import PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS, SCRIPTS_DIR
+from netpacapp.core.db import get_db
+from netpacapp.core.logs import exec_logger, logger, sanitize_log
+from netpacapp.services.job_queue import enqueue_job
+from netpacapp.services.repo_files import list_repo_files
+from netpacapp.services.scheduling import scheduler
+from netpacapp.services.templates import build_template_job, load_template_fields, save_template_fields
+from netpacapp.web.auth import audit, role_required
+from netpacapp.web.forms import load_secret_choices, parse_playbook_target
+from survey import parse_template_fields
+from validation import MAX_SCRIPT_VARS, parse_forks
+
+bp = Blueprint("templates", __name__)
+
+
+@bp.route("/playbook_templates")
+@login_required
+def index():
+    """Lists the templates of the current mode (Python scripts or Ansible playbooks)."""
+
+    mode = request.args.get("mode", "python")
+    if mode not in ("python", "ansible"):
+        mode = "python"
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT template_id, name, description, playbook_path, target, extra_vars, secret_1, secret_2, secret_3,
+                   created_at, created_by, script_args, use_venv, forks
+            FROM playbook_templates WHERE COALESCE(job_type, 'ansible') = %s ORDER BY name
+        """, (mode,))
+        rows = cur.fetchall()
+        templates = [dict(zip(['template_id', 'name', 'description', 'playbook_path', 'target', 'extra_vars', 'secret_1',
+                               'secret_2', 'secret_3', 'created_at', 'created_by', 'script_args', 'use_venv', 'forks'], row)) for row in rows]
+        cur.execute("SELECT template_id, job_id, schedule_expression FROM schedule_jobs WHERE template_id IS NOT NULL")
+        schedules_by_template = {}
+        for template_id, job_id, expression in cur.fetchall():
+            schedules_by_template.setdefault(template_id, []).append(f"#{job_id} ({expression})")
+        for template in templates:
+            template['fields'] = load_template_fields(cur, template['template_id'])
+            template['schedules'] = schedules_by_template.get(template['template_id'], [])
+    finally:
+        cur.close()
+        conn.close()
+
+    files = list_repo_files(SCRIPTS_DIR, ('.py',)) if mode == "python" else list_repo_files(PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS)
+    return render_template("playbook_templates.html", templates=templates, mode=mode,
+                           playbooks=files, secrets=load_secret_choices())
+
+
+def parse_template_form(form):
+    """Reads type, target, fixed values and venv of the template form; returns (data, error)."""
+
+    job_type = form.get("job_type", "ansible")
+    if job_type not in ("python", "ansible"):
+        return None, "Invalid template type"
+    if job_type == "ansible":
+        target, error = parse_playbook_target(form)
+        if error:
+            return None, error
+        forks, error = parse_forks(form.get("forks"))
+        if error:
+            return None, error
+        return {"job_type": job_type, "target": target, "extra_vars": form.get("extra_vars", "").strip(),
+                "script_args": None, "use_venv": 0, "forks": forks}, None
+    script_args = "\n".join(line.strip() for line in form.get("script_args", "").splitlines() if line.strip())
+    if len(script_args.splitlines()) > MAX_SCRIPT_VARS:
+        return None, f"At most {MAX_SCRIPT_VARS} arguments are allowed"
+    return {"job_type": job_type, "target": form.get("target", "").strip(), "extra_vars": "",
+            "script_args": script_args, "use_venv": 1 if form.get("use_venv") == "on" else 0, "forks": None}, None
+
+
+@bp.route("/playbook_templates/create", methods=["POST"])
+@login_required
+@role_required("operator")
+def create():
+    """Creates a script or playbook template."""
+
+    name = request.form.get("name", "").strip()
+    description = request.form.get("description", "").strip()
+    playbook_path = request.form.get("playbook_path", "").strip()
+    secret_1 = request.form.get("secret_1", "").strip()
+    secret_2 = request.form.get("secret_2", "").strip()
+    secret_3 = request.form.get("secret_3", "").strip()
+
+    data, error = parse_template_form(request.form)
+    mode = data["job_type"] if data else "ansible"
+    if not error and (not name or not playbook_path):
+        error = "Name and " + ("script" if mode == "python" else "playbook") + " are required"
+    if error:
+        flash(error, "danger")
+        return redirect(url_for("templates.index", mode=mode))
+    target, extra_vars = data["target"], data["extra_vars"]
+
+    fields, error = parse_template_fields(request.form.get("fields_json"))
+    if error:
+        flash(error, "danger")
+        return redirect(url_for("templates.index", mode=mode))
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        conn.begin()
+        cur.execute("""
+            INSERT INTO playbook_templates
+            (name, description, playbook_path, job_type, target, extra_vars, script_args, use_venv, forks,
+             secret_1, secret_2, secret_3, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """, (name, description, playbook_path, mode, target, extra_vars, data["script_args"], data["use_venv"], data["forks"],
+              secret_1, secret_2, secret_3, current_user.id))
+        save_template_fields(cur, cur.lastrowid, fields)
+        conn.commit()
+        logger.info(f"Template '{sanitize_log(name)}' ({sanitize_log(playbook_path)}) created by {current_user.id}")
+        audit("template.create", name, f"playbook: {playbook_path}")
+        flash(f"Template '{name}' created", "success")
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"Failed to create template: {e}")
+        flash("Failed to create template", "danger")
+    finally:
+        cur.close()
+        conn.close()
+
+    return redirect(url_for("templates.index", mode=mode))
+
+
+@bp.route("/playbook_templates/edit/<int:template_id>", methods=["POST"])
+@login_required
+@role_required("operator")
+def edit(template_id):
+    """Updates a script or playbook template."""
+
+    name = request.form.get("name", "").strip()
+    description = request.form.get("description", "").strip()
+    playbook_path = request.form.get("playbook_path", "").strip()
+    secret_1 = request.form.get("secret_1", "").strip()
+    secret_2 = request.form.get("secret_2", "").strip()
+    secret_3 = request.form.get("secret_3", "").strip()
+
+    data, error = parse_template_form(request.form)
+    mode = data["job_type"] if data else "ansible"
+    if not error and (not name or not playbook_path):
+        error = "Name and " + ("script" if mode == "python" else "playbook") + " are required"
+    if error:
+        flash(error, "danger")
+        return redirect(url_for("templates.index", mode=mode))
+    target, extra_vars = data["target"], data["extra_vars"]
+
+    fields, error = parse_template_fields(request.form.get("fields_json"))
+    if error:
+        flash(error, "danger")
+        return redirect(url_for("templates.index", mode=mode))
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        conn.begin()
+        cur.execute("""
+            UPDATE playbook_templates
+            SET name=%s, description=%s, playbook_path=%s, job_type=%s, target=%s,
+                extra_vars=%s, script_args=%s, use_venv=%s, forks=%s, secret_1=%s, secret_2=%s, secret_3=%s
+            WHERE template_id=%s
+        """, (name, description, playbook_path, mode, target, extra_vars, data["script_args"], data["use_venv"], data["forks"],
+              secret_1, secret_2, secret_3, template_id))
+        save_template_fields(cur, template_id, fields)
+        conn.commit()
+        logger.info(f"Template {sanitize_log(template_id)} ('{sanitize_log(name)}') updated by {current_user.id}")
+        audit("template.update", name, f"playbook: {playbook_path}")
+        flash(f"Template '{name}' updated", "success")
+        cur.execute("SELECT COUNT(*) FROM schedule_jobs WHERE template_id = %s", (template_id,))
+        linked = cur.fetchone()[0]
+        if linked:
+            _, problem = build_template_job(cur, template_id)
+            if problem:
+                flash(f"{linked} schedule(s) use this template and will be skipped: {problem}", "warning")
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"Failed to update template {sanitize_log(template_id)}: {sanitize_log(e)}")
+        flash("Failed to update template", "danger")
+    finally:
+        cur.close()
+        conn.close()
+
+    return redirect(url_for("templates.index", mode=mode))
+
+
+@bp.route("/playbook_templates/delete/<int:template_id>", methods=["POST"])
+@login_required
+@role_required("operator")
+def delete(template_id):
+    """Deletes a playbook template and the schedules that run it."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT job_id FROM schedule_jobs WHERE template_id = %s", (template_id,))
+        schedule_ids = [row[0] for row in cur.fetchall()]
+        cur.execute("DELETE FROM schedule_jobs WHERE template_id = %s", (template_id,))
+        cur.execute("DELETE FROM playbook_templates WHERE template_id = %s", (template_id,))
+        conn.commit()
+        for schedule_id in schedule_ids:
+            try:
+                scheduler.remove_job(str(schedule_id))
+            except Exception:
+                # the schedule is not registered (any more), nothing to remove
+                pass
+        logger.info(f"Template {sanitize_log(template_id)} deleted by {current_user.id}" + (f" with schedules {sanitize_log(schedule_ids)}" if schedule_ids else ""))
+        audit("template.delete", f"#{template_id}", f"{len(schedule_ids)} schedule(s) deleted" if schedule_ids else None)
+        flash("Template deleted" + (f" together with {len(schedule_ids)} schedule(s)" if schedule_ids else ""), "success")
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"Failed to delete template: {e}")
+        flash("Failed to delete template", "danger")
+    finally:
+        cur.close()
+        conn.close()
+
+    return redirect(url_for("templates.index"))
+
+
+@bp.route("/playbook_templates/launch/<int:template_id>", methods=["POST"])
+@login_required
+@role_required("operator")
+def launch(template_id):
+    """Starts a script or playbook from a template as a background job."""
+
+    dry_run = request.form.get("dry_run") == "on"
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        job, error = build_template_job(cur, template_id, request.form)
+        cur.execute("SELECT job_type FROM playbook_templates WHERE template_id = %s", (template_id,))
+        row = cur.fetchone()
+    finally:
+        cur.close()
+        conn.close()
+
+    mode = row[0] if row and row[0] else "ansible"
+    if error:
+        flash(error, "danger")
+        return redirect(url_for("templates.index", mode=mode))
+    dry_run = dry_run and job["job_type"] == "ansible"
+
+    try:
+        job_id = enqueue_job(job["script_name"], current_user.id, job["target"], job["variables"], job["secrets_json"],
+                             job["job_type"], job["payload"], dry_run)
+    except Exception as e:
+        logger.error(f"Failed to queue template job: {e}")
+        flash("Failed to launch template", "danger")
+        return redirect(url_for("templates.index", mode=mode))
+
+    name = job["name"]
+    exec_logger.info(f"Template '{sanitize_log(name)}' queued as job #{job_id} by {current_user.id}" + (" (dry run)" if dry_run else ""))
+    audit("template.launch", name, f"job #{job_id}" + (" (dry run)" if dry_run else ""))
+    flash(f"Template '{name}' queued {'(Dry Run) ' if dry_run else ''}(Job #{job_id})", "success")
+    return redirect(url_for("history.index", mode=job["job_type"]))
