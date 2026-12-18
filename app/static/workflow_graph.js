@@ -1,7 +1,8 @@
 /* Workflow graph: draws the steps as tiles with curved connections, for the editor and the live view of a run.
 
    new WorkflowGraph(element, { nodes, edges, templates, editable, onSelect, onChange, onPick, onMessage })
-   nodes: { key: { name, template_id, run_if, x, y } }, edges: [{ from, to, on }], on = success | failure | always */
+   nodes: { key: { name, kind, template_id, instructions, timeout_hours, run_if, x, y } }, kind = template | approval,
+   edges: [{ from, to, on }], on = success | failure | always */
 
 const WF_TILE = 100;
 const WF_GRID = 20;
@@ -9,9 +10,10 @@ const WF_COLUMN = 220;
 const WF_ROW = 180;
 const WF_PORTS = { always: 22, success: 50, failure: 78 };
 const WF_CONDITIONS = { success: 'On success', failure: 'On failure', always: 'Always' };
+const WF_APPROVAL_CONDITIONS = { success: 'Approved', failure: 'Rejected', always: 'Always' };
 const WF_FAILED = ['failed', 'timeout', 'cancelled'];
 const WF_STATUS = {
-    waiting: 'Waiting', queued: 'Queued', running: 'Running', completed: 'Completed', failed: 'Failed',
+    waiting: 'Waiting', queued: 'Queued', running: 'Running', approval: 'Waiting for approval', completed: 'Completed', failed: 'Failed',
     timeout: 'Timeout', cancelled: 'Cancelled', skipped: 'Skipped',
 };
 
@@ -19,6 +21,7 @@ const WF_STATUS = {
 const WF_ICONS = {
     python: '<polyline points="8 7 3 12 8 17"/><polyline points="16 7 21 12 16 17"/><line x1="14" y1="4" x2="10" y2="20"/>',
     ansible: '<circle cx="12" cy="12" r="9"/><polygon points="10 8.5 15.5 12 10 15.5 10 8.5"/>',
+    approval: '<circle cx="9" cy="7" r="4"/><path d="M2.5 21v-2a5 5 0 0 1 5-5h3"/><polyline points="13.5 17.5 16.5 20.5 22 14.5"/>',
     missing: '<path d="M12 3 2 20h20z"/><line x1="12" y1="10" x2="12" y2="14"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
     start: '<polygon points="13 2 4 14 11 14 10 22 20 9 13 9 13 2"/>',
     completed: '<polyline points="5 12.5 10 17.5 19 7"/>',
@@ -44,6 +47,10 @@ function wfElement(tag, className, text) {
     if (className) element.className = className;
     if (text !== undefined) element.textContent = text;
     return element;
+}
+
+function wfConditions(node) {
+    return node.kind === 'approval' ? WF_APPROVAL_CONDITIONS : WF_CONDITIONS;
 }
 
 class WorkflowGraph {
@@ -198,8 +205,10 @@ class WorkflowGraph {
             // Enter or Space; mouse and touch are handled by pointerDown
             if (event.detail === 0) this.select({ kind: 'node', id: key });
         });
-        const icon = wfElement('span', `wf-icon wf-icon-${template ? template.type : 'missing'}`);
-        icon.appendChild(wfIcon(template ? template.type : 'missing', 42));
+        const isApproval = node.kind === 'approval';
+        const type = isApproval ? 'approval' : template ? template.type : 'missing';
+        const icon = wfElement('span', `wf-icon wf-icon-${type}`);
+        icon.appendChild(wfIcon(type, 42));
         tile.appendChild(icon);
         if (!this.inputs(key).length) {
             const start = wfElement('span', 'wf-start-mark');
@@ -210,14 +219,14 @@ class WorkflowGraph {
         if (status) {
             const badge = wfElement('span', 'wf-badge');
             badge.title = WF_STATUS[status];
-            badge.appendChild(wfIcon({ queued: 'waiting', timeout: 'failed', cancelled: 'failed' }[status] || status, 14));
+            badge.appendChild(wfIcon({ queued: 'waiting', approval: 'waiting', timeout: 'failed', cancelled: 'failed' }[status] || status, 14));
             tile.appendChild(badge);
         }
         element.appendChild(tile);
 
         if (!this.statuses || this.inputs(key).length) element.appendChild(wfElement('span', 'wf-port wf-port-in'));
         if (this.editable) {
-            Object.entries(WF_CONDITIONS).forEach(([on, label]) => {
+            Object.entries(wfConditions(node)).forEach(([on, label]) => {
                 const port = wfElement('span', `wf-port wf-port-out wf-on-${on}`);
                 port.dataset.on = on;
                 port.style.top = `${WF_PORTS[on]}px`;
@@ -230,6 +239,7 @@ class WorkflowGraph {
         const label = wfElement('div', 'wf-label');
         label.appendChild(wfElement('div', 'wf-name', node.name));
         let detail = template ? template.target || template.file : 'Template deleted';
+        if (isApproval) detail = node.timeout_hours ? `Approval within ${node.timeout_hours} h` : 'Approval';
         if (status) detail = WF_STATUS[status];
         label.appendChild(wfElement('div', 'wf-detail', detail));
         element.appendChild(label);
@@ -257,10 +267,10 @@ class WorkflowGraph {
     edgeState(edge) {
         // In a run: was this connection followed, is it out of the question, or still open?
         const status = this.statuses && this.statuses[edge.from] && this.statuses[edge.from].status;
-        if (!status || ['waiting', 'queued', 'running'].includes(status)) return '';
+        if (!status || ['waiting', 'queued', 'running', 'approval'].includes(status)) return '';
         const followed = status === 'completed' ? edge.on !== 'failure' : WF_FAILED.includes(status) && edge.on !== 'success';
         if (!followed) return 'wf-edge-unused';
-        return ['queued', 'running'].includes(this.statuses[edge.to].status) ? 'wf-edge-active' : 'wf-edge-followed';
+        return ['queued', 'running', 'approval'].includes(this.statuses[edge.to].status) ? 'wf-edge-active' : 'wf-edge-followed';
     }
 
     renderEdges() {
@@ -278,7 +288,7 @@ class WorkflowGraph {
             group.append(WorkflowGraph.svgPath('wf-hit', path), line);
             paths.push(group);
 
-            const chip = wfElement('button', `wf-chip wf-on-${edge.on}`, WF_CONDITIONS[edge.on]);
+            const chip = wfElement('button', `wf-chip wf-on-${edge.on}`, wfConditions(this.nodes[edge.from])[edge.on]);
             chip.type = 'button';
             chip.dataset.edge = id;
             chip.disabled = !this.editable;
@@ -491,6 +501,7 @@ class WorkflowGraph {
     }
 
     addNode(templateId, position) {
+        // templateId null: an approval step
         // position: { x, y } and/or { from, on } of the step it follows
         const before = this.snapshot();
         const previous = position && position.from && this.nodes[position.from];
@@ -514,10 +525,14 @@ class WorkflowGraph {
         while (this.nodes[`n${number}`]) number += 1;
         const key = `n${number}`;
         const names = Object.values(this.nodes).map((n) => n.name);
-        const base = this.templates[templateId].name;
+        const isApproval = templateId === null;
+        const base = isApproval ? 'Approval' : this.templates[templateId].name;
         let name = base;
         for (let i = 2; names.includes(name); i += 1) name = `${base} ${i}`;
-        this.nodes[key] = { name, template_id: templateId, run_if: 'any', x, y };
+        this.nodes[key] = {
+            name, kind: isApproval ? 'approval' : 'template', template_id: templateId, instructions: '', timeout_hours: 0,
+            run_if: 'any', x, y,
+        };
         if (previous) this.edges.push({ from: position.from, to: key, on: position.on });
         this.selected = { kind: 'node', id: key };
         this.changed(before);

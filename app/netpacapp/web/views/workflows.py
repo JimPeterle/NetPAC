@@ -1,4 +1,4 @@
-"""Workflows: list, graph editor, start, live view of a run and cancel."""
+"""Workflows: list, graph editor, start, live view of a run, approvals and cancel."""
 
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -7,9 +7,9 @@ from netpacapp.core.db import get_db
 from netpacapp.core.logs import exec_logger, logger, sanitize_log
 from netpacapp.services.scheduling import scheduler
 from netpacapp.services.workflow_rules import parse_graph
-from netpacapp.services.workflows import (cancel_workflow_run, delete_workflow, load_recent_runs, load_run,
-                                          load_step_templates, load_workflow, load_workflow_list, save_workflow,
-                                          start_workflow)
+from netpacapp.services.workflows import (cancel_workflow_run, decide_approval, delete_workflow, load_recent_runs,
+                                          load_run, load_step_templates, load_workflow, load_workflow_list,
+                                          save_workflow, start_workflow)
 from netpacapp.web.auth import audit, role_required
 
 bp = Blueprint("workflows", __name__)
@@ -174,7 +174,7 @@ def run_state(run_data):
 
     return {"status": run_data["status"],
             "finished_at": run_data["finished_at"].strftime("%Y-%m-%d %H:%M:%S") if run_data["finished_at"] else None,
-            "nodes": {key: {name: node[name] for name in ("status", "job_id", "message", "duration", "values")}
+            "nodes": {key: {name: node[name] for name in ("status", "job_id", "message", "duration", "values", "approval_since")}
                       for key, node in run_data["nodes"].items()}}
 
 
@@ -204,4 +204,30 @@ def cancel(run_id):
         flash(f"Workflow run #{run_id} cancelled — running jobs stop within a few seconds", "success")
     else:
         flash(f"Workflow run #{run_id} is not running anymore", "warning")
+    return redirect(url_for("workflows.run", run_id=run_id))
+
+
+@bp.route("/workflows/runs/<int:run_id>/steps/<node_key>/decide", methods=["POST"])
+@login_required
+@role_required("operator")
+def decide(run_id, node_key):
+    """Approves or rejects a step that waits for a person."""
+
+    decision = request.form.get("decision")
+    if decision not in ("approve", "reject"):
+        abort(400)
+    approved = decision == "approve"
+    try:
+        name = decide_approval(run_id, node_key, approved, current_user.id, request.form.get("comment", "").strip())
+    except Exception as e:
+        logger.error(f"Failed to decide on workflow run {sanitize_log(run_id)}: {sanitize_log(e)}")
+        flash("The decision could not be saved, please try again", "danger")
+        return redirect(url_for("workflows.run", run_id=run_id))
+    if name is None:
+        flash("This step is not waiting for an approval anymore", "warning")
+    else:
+        word = "approved" if approved else "rejected"
+        exec_logger.info(f"Workflow run #{sanitize_log(run_id)}, step '{sanitize_log(name)}' {word} by {current_user.id}")
+        audit(f"workflow.{decision}", f"run #{run_id}", name)
+        flash(f"Step '{name}' {word}", "success")
     return redirect(url_for("workflows.run", run_id=run_id))

@@ -2817,6 +2817,10 @@ a.group-chip:hover { border-color: var(--accent); }
     color: var(--danger);
 }
 
+.wf-icon-approval {
+    color: var(--success);
+}
+
 .wf-icon-missing {
     color: var(--warning);
 }
@@ -2941,6 +2945,7 @@ a.group-chip:hover { border-color: var(--accent); }
     --wf-status: var(--danger);
 }
 
+.wf-st-approval,
 .wf-st-timeout {
     --wf-status: var(--warning);
 }
@@ -3143,6 +3148,26 @@ a.group-chip:hover { border-color: var(--accent); }
     color: var(--danger);
     font-size: 0.875rem;
     overflow-wrap: anywhere;
+}
+
+.wf-step-message-ok {
+    color: var(--text-muted);
+}
+
+.wf-instructions {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.wf-decision {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.wf-decision-buttons {
+    display: flex;
+    gap: 8px;
 }
 
 .wf-picker {

@@ -1,4 +1,4 @@
-"""E-mail and Matrix notifications when a job or a workflow has finished."""
+"""E-mail and Matrix notifications when a job or a workflow has finished or a workflow waits for approval."""
 
 import json
 import re
@@ -15,9 +15,13 @@ from markupsafe import Markup
 from netpacapp.core.crypto import encryption
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import exec_logger, logger, sanitize_log
+from netpacapp.services.workflow_rules import topological_order
 
 
 NOTIFY_STATUSES = ('completed', 'failed', 'timeout', 'cancelled')
+
+# What a rule can be set to (columns on_<event>); 'approval': a workflow waits for a person
+NOTIFY_EVENTS = (*NOTIFY_STATUSES, 'approval')
 
 NOTIFY_STATUS_ICONS = {'completed': '✅', 'failed': '❌', 'timeout': '⏱️', 'cancelled': '⛔'}
 
@@ -331,12 +335,12 @@ def _notify_workflow_finished_worker(run_id):
                     "WHERE run_id = %s AND notified_at IS NULL AND status <> 'running'", (run_id,))
         if cur.rowcount != 1:
             return
-        cur.execute("SELECT name, user_id, status, started_at, finished_at FROM workflow_runs WHERE run_id = %s", (run_id,))
-        run = dict(zip(('name', 'user_id', 'status', 'started_at', 'finished_at'), cur.fetchone()))
-        # in the order the steps were started; skipped steps have no job and come last
-        cur.execute("SELECT name, status, job_id, message FROM workflow_run_nodes "
-                    "WHERE run_id = %s ORDER BY job_id IS NULL, job_id, node_key", (run_id,))
-        steps = cur.fetchall()
+        cur.execute("SELECT name, user_id, status, started_at, finished_at, edges FROM workflow_runs WHERE run_id = %s", (run_id,))
+        run = dict(zip(('name', 'user_id', 'status', 'started_at', 'finished_at', 'edges'), cur.fetchone()))
+        cur.execute("SELECT node_key, name, status, job_id, message FROM workflow_run_nodes "
+                    "WHERE run_id = %s ORDER BY node_key", (run_id,))
+        nodes = {row[0]: row[1:] for row in cur.fetchall()}
+        steps = [nodes[key] for key in topological_order(nodes, json.loads(run['edges']))]
         wanted = " OR ".join(f"on_{status} = 1" for status in workflow_notify_statuses(run['status'], [s[1] for s in steps]))
         cur.execute(f"SELECT rule_id, name, channel, target FROM notification_rules "
                     f"WHERE is_active = 1 AND workflows = 1 AND ({wanted})")
@@ -356,3 +360,59 @@ def notify_workflow_finished(run_id):
     """Starts sending the notifications for a finished workflow in the background."""
 
     threading.Thread(target=_notify_workflow_finished_worker, args=(run_id,), daemon=True).start()
+
+
+def build_approval_notification(cfg, run_id, run_name, user_id, step_name, instructions, timeout_hours):
+    """Builds subject, plain text and HTML for a workflow step that waits for a person."""
+
+    fields = [("Workflow", run_name), ("Started by", user_id), ("Step", step_name)]
+    if timeout_hours:
+        fields.append(("Decide within", f"{timeout_hours} hour(s)"))
+    link = f"{cfg['base_url'].rstrip('/')}/workflows/runs/{run_id}" if cfg['base_url'] else None
+
+    lines = [f"NetPAC workflow run #{run_id} is waiting for approval", ""]
+    lines += [f"{label + ':':<14} {value}" for label, value in fields]
+    html = [f"<b>✋ NetPAC workflow run #{run_id} is waiting for approval</b><br>"]
+    html += [f"<b>{label}:</b> {Markup.escape(value)}<br>" for label, value in fields]
+    if instructions:
+        lines += ["", instructions]
+        html.append("<br>" + "<br>".join(str(Markup.escape(line)) for line in instructions.splitlines()) + "<br>")
+    if link:
+        lines += ["", f"Approve or reject: {link}"]
+        html.append(f'<a href="{Markup.escape(link)}">Approve or reject</a>')
+    subject = f"[NetPAC] ✋ approval needed – {step_name}, workflow {run_name} (run #{run_id})"
+    return " ".join(subject.split()), "\n".join(lines), "".join(html)
+
+
+def _notify_approval_needed_worker(run_id, node_key):
+    """Sends the notifications for a step that has just started to wait for approval."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT r.name, r.user_id, n.name, n.instructions, n.timeout_hours
+            FROM workflow_run_nodes n JOIN workflow_runs r ON r.run_id = n.run_id
+            WHERE n.run_id = %s AND n.node_key = %s AND n.status = 'approval'
+        """, (run_id, node_key))
+        step = cur.fetchone()
+        if not step:
+            return
+        cur.execute("SELECT rule_id, name, channel, target FROM notification_rules "
+                    "WHERE is_active = 1 AND workflows = 1 AND on_approval = 1")
+        rules = cur.fetchall()
+    except Exception as e:
+        exec_logger.error(f"Notification lookup for the approval in workflow run {run_id} failed: {e}")
+        return
+    finally:
+        cur.close()
+        conn.close()
+
+    send_to_rules(rules, f"approval in workflow run {run_id}", lambda cfg: build_approval_notification(cfg, run_id, *step),
+                  f"netpac-approval-{run_id}-{node_key}")
+
+
+def notify_approval_needed(run_id, node_key):
+    """Starts sending the notifications for a step that waits for approval in the background."""
+
+    threading.Thread(target=_notify_approval_needed_worker, args=(run_id, node_key), daemon=True).start()

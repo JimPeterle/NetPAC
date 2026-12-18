@@ -201,6 +201,20 @@ with a rollback if the update fails. Operators build it under **Workflows** in a
 *On failure* connection. Changing a workflow doesn't affect runs that have already started. Old runs are deleted
 together with the job history.
 
+### Approval steps
+
+The step **Approval** (under *Control* in **Add step**) stops a workflow until a person decides, e.g. backup →
+approval → update:
+
+- Every operator can approve or reject, with an optional comment, on the page of the run. The instructions of the
+  step are shown there. The decision is stored with the run and in the audit log (`workflow.approve`, `workflow.reject`).
+- The points on the right mean *Approved* (green), *Rejected* (red) and *Always* (grey). If the step is rejected and
+  has no *Rejected* connection, the workflow fails.
+- With a **time limit**, a step without a decision ends as *timeout* and continues like a rejected one. Without a time
+  limit it waits until someone decides or cancels the workflow.
+- Notification rules with *waiting for approval* send a message with a link when a step starts to wait.
+- Schedules skip a workflow while its previous run is waiting. For scheduled workflows, set a time limit.
+
 ### Passing values to the next steps
 
 Values of a step are available in all steps after it, as extra vars in playbooks and as environment variables
@@ -261,6 +275,9 @@ Rules with **Workflows** selected send one message at the end of a workflow, wit
 of one message per step. A failed step counts as *failed* even if an *On failure* connection handled it: a rule for
 *failed* also reports a workflow whose rollback succeeded. Rules without **Workflows** (also all rules created
 before this option existed) treat the steps of a workflow like any other job.
+
+The status *waiting for approval* only applies to rules with **Workflows**. The message contains the instructions of
+the approval step and, if the base URL is set, a link to the page where operators approve or reject.
 
 ## TLS certificate
 

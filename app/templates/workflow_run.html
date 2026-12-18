@@ -34,7 +34,8 @@
 (() => {
     const RUN_BADGES = { running: 'status-running', completed: 'status-success', failed: 'status-error', cancelled: 'status-cancelled' };
     const STEP_BADGES = { queued: 'status-queued', running: 'status-running', completed: 'status-success', failed: 'status-error',
-                          timeout: 'status-warning' };
+                          timeout: 'status-warning', approval: 'status-warning' };
+    const CAN_DECIDE = {{ can('operator')|tojson }};
     const panel = document.getElementById('wfPanel');
     let state = {{ state|tojson }};
     let shown = null;
@@ -65,13 +66,22 @@
         const status = wfElement('div');
         status.appendChild(wfElement('span', `status-badge ${STEP_BADGES[step.status] || 'status-cancelled'}`, WF_STATUS[step.status]));
         body.appendChild(status);
-        if (step.message) body.appendChild(wfElement('p', 'wf-step-message', step.message));
+        if (step.message) {
+            body.appendChild(wfElement('p', `wf-step-message${step.status === 'completed' ? ' wf-step-message-ok' : ''}`, step.message));
+        }
         const template = graph.templates[node.template_id];
         const info = wfElement('div', 'wf-info');
         const add = (label, value) => info.append(wfElement('span', '', label), wfElement('span', '', value));
-        add('Template', template ? template.name : 'deleted');
+        if (node.kind === 'approval') {
+            if (node.instructions) body.appendChild(wfElement('p', 'wf-instructions', node.instructions));
+            if (step.approval_since) add('Waiting since', step.approval_since);
+            add('Time limit', node.timeout_hours ? `${node.timeout_hours} h` : 'none');
+        } else {
+            add('Template', template ? template.name : 'deleted');
+        }
         if (step.duration !== null) add('Duration', `${step.duration} s`);
         body.appendChild(info);
+        if (step.status === 'approval' && CAN_DECIDE) body.appendChild(decisionForm(selected.id));
         if (step.job_id) {
             const link = wfElement('a', 'action-button action-button-secondary', `Open job #${step.job_id}`);
             link.href = `/history/${step.job_id}`;
@@ -88,10 +98,41 @@
         panel.replaceChildren(head, body);
     }
 
+    function decisionForm(key) {
+        const form = wfElement('form', 'wf-decision');
+        form.method = 'POST';
+        form.action = {{ url_for('workflows.run', run_id=run.run_id)|tojson }} + `/steps/${encodeURIComponent(key)}/decide`;
+        const token = wfElement('input');
+        token.type = 'hidden';
+        token.name = 'csrf_token';
+        token.value = {{ csrf_token()|tojson }};
+        const field = wfElement('label', 'wf-field');
+        const comment = wfElement('textarea', 'form-input');
+        comment.name = 'comment';
+        comment.rows = 3;
+        comment.maxLength = 500;
+        field.append(wfElement('span', 'form-label', 'Comment (optional)'), comment);
+        const buttons = wfElement('div', 'wf-decision-buttons');
+        [['approve', 'Approve', 'success'], ['reject', 'Reject', 'danger']].forEach(([value, label, color]) => {
+            const button = wfElement('button', `action-button action-button-${color}`, label);
+            button.type = 'submit';
+            button.name = 'decision';
+            button.value = value;
+            buttons.appendChild(button);
+        });
+        form.append(token, field, buttons);
+        return form;
+    }
+
+    function waitingStep() {
+        return Object.keys(state.nodes).find((key) => state.nodes[key].status === 'approval');
+    }
+
     function show() {
         const badge = document.getElementById('wfRunStatus');
-        badge.className = `status-badge ${RUN_BADGES[state.status]}`;
-        badge.textContent = state.status;
+        const waiting = state.status === 'running' && waitingStep();
+        badge.className = `status-badge ${waiting ? 'status-warning' : RUN_BADGES[state.status]}`;
+        badge.textContent = waiting ? 'waiting for approval' : state.status;
         document.getElementById('wfFinished').textContent = state.finished_at ? ` – ${state.finished_at}` : '';
         const cancelForm = document.getElementById('wfCancelForm');
         if (cancelForm) cancelForm.hidden = state.status !== 'running';
@@ -120,6 +161,8 @@
         if (event.key === 'Escape') graph.select(null);
     });
     show();
+    // Whoever opens the link of the notification can decide at once
+    if (CAN_DECIDE && state.status === 'running' && waitingStep()) graph.select({ kind: 'node', id: waitingStep() });
     if (state.status === 'running') setTimeout(refresh, 2000);
 })();
 </script>

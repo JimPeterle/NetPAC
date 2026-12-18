@@ -2,7 +2,7 @@
 
 {% block title %}Workflows - NetPAC{% endblock %}
 
-{% macro run_badge(status) %}<span class="status-badge {{ {'running': 'status-running', 'completed': 'status-success', 'failed': 'status-error'}.get(status, 'status-cancelled') }}">{{ status }}</span>{% endmacro %}
+{% macro run_badge(status) %}<span class="status-badge {{ {'running': 'status-running', 'completed': 'status-success', 'failed': 'status-error', 'approval': 'status-warning'}.get(status, 'status-cancelled') }}">{{ 'waiting for approval' if status == 'approval' else status }}</span>{% endmacro %}
 
 {% block content %}
 <div class="page-header">

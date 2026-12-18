@@ -25,7 +25,7 @@ from netpacapp.services.metrics import METRICS_ENABLED_SETTING, METRICS_TOKEN_SE
 from netpacapp.services.monitoring import get_ssl_info
 from netpacapp.services.netbox import load_netbox_settings
 from netpacapp.services.netbox_sync import FILTER_KEYS, clean_token, clean_url, format_platform_map, parse_filter, parse_platform_map
-from netpacapp.services.notifications import NOTIFY_STATUSES, load_notification_settings
+from netpacapp.services.notifications import NOTIFY_EVENTS, load_notification_settings
 from netpacapp.services.retention import HISTORY_RETENTION_SETTING, parse_retention_days
 from netpacapp.services.secret_backends import BACKEND_TYPES, VAULT_AUTH_METHODS
 from netpacapp.web.api_rules import TOKEN_DAYS, may_use_api
@@ -150,7 +150,7 @@ def index():
                         user_method=user_method, users=users, backups=backup_files,
                         active_tab=active_tab, radius_config=radius_config, ssl_info=ssl_info_data,
                         notification_config=notification_config, notification_rules=notification_rules,
-                        notify_statuses=NOTIFY_STATUSES, is_admin=is_admin, roles=list(ROLE_LEVELS),
+                        notify_statuses=NOTIFY_EVENTS, is_admin=is_admin, roles=list(ROLE_LEVELS),
                         protected_admin=PROTECTED_ADMIN, can_use_api=can_use_api, api_tokens=api_tokens,
                         api_token_users=api_token_users, api_token_days=TOKEN_DAYS,
                         new_api_token=session.pop("new_api_token", None),

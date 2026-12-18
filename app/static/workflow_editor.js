@@ -104,8 +104,38 @@
         else showEdge(selected.id);
     }
 
+    function approvalFields(key) {
+        const node = graph.nodes[key];
+        const instructions = wfElement('textarea', 'form-input');
+        instructions.rows = 4;
+        instructions.maxLength = 2000;
+        instructions.value = node.instructions;
+        instructions.placeholder = 'e.g. Check the backup, then approve the update';
+        instructions.disabled = !page.editable;
+        instructions.addEventListener('change', () => {
+            graph.update(() => { graph.nodes[key].instructions = instructions.value.trim(); });
+        });
+        const hours = wfElement('input', 'form-input');
+        hours.type = 'number';
+        hours.min = 0;
+        hours.max = 8760;
+        hours.value = node.timeout_hours || '';
+        hours.placeholder = 'No limit';
+        hours.disabled = !page.editable;
+        hours.addEventListener('change', () => {
+            const value = Math.min(8760, Math.max(0, Math.round(Number(hours.value)) || 0));
+            hours.value = value || '';
+            graph.update(() => { graph.nodes[key].timeout_hours = value; });
+        });
+        return [field('Instructions', instructions, 'Shown to the person who decides, also in the notification'),
+                field('Time limit in hours', hours, 'Without a decision the step then ends like a rejection. Empty: waits without limit'),
+                wfElement('p', 'form-hint', 'Every operator can approve or reject. Connect "Rejected" to steps that should run then; '
+                    + 'without such a connection the workflow fails.')];
+    }
+
     function showNode(key) {
         const node = graph.nodes[key];
+        const isApproval = node.kind === 'approval';
         const template = page.templates[node.template_id];
         const name = wfElement('input', 'form-input');
         name.value = node.name;
@@ -132,8 +162,8 @@
             showNode(key);
         });
 
-        const content = [field('Name', name), field('Template', select)];
-        if (template) {
+        const content = [field('Name', name), ...(isApproval ? approvalFields(key) : [field('Template', select)])];
+        if (template && !isApproval) {
             const info = wfElement('div', 'wf-info');
             info.append(wfElement('span', '', template.type === 'python' ? 'Script' : 'Playbook'), wfElement('code', '', template.file),
                         wfElement('span', '', 'Target'), wfElement('span', '', template.target || '–'));
@@ -149,17 +179,24 @@
                          wfElement('p', 'form-hint', 'In both cases the step waits until all steps before it have ended.'));
         }
         if (page.editable) content.push(deleteButton('Delete step'));
-        openPanel('Step', ...content);
+        openPanel(isApproval ? 'Approval' : 'Step', ...content);
     }
 
     function showEdge(id) {
         const edge = graph.findEdge(id);
         const path = wfElement('p', 'wf-edge-path', `${graph.nodes[edge.from].name} → ${graph.nodes[edge.to].name}`);
-        openPanel('Connection', path, choice('wfOn', [
+        const options = graph.nodes[edge.from].kind === 'approval' ? [
+            ['success', 'Approved', 'The step before was approved'],
+            ['failure', 'Rejected', 'It was rejected or nobody decided in time'],
+            ['always', 'Always', 'No matter what was decided'],
+        ] : [
             ['success', 'On success', 'The step before completed'],
             ['failure', 'On failure', 'It failed, timed out or was cancelled'],
             ['always', 'Always', 'No matter how it ended'],
-        ], edge.on, (value) => graph.update(() => { graph.findEdge(id).on = value; })), deleteButton('Delete connection'));
+        ];
+        openPanel('Connection', path,
+                  choice('wfOn', options, edge.on, (value) => graph.update(() => { graph.findEdge(id).on = value; })),
+                  deleteButton('Delete connection'));
     }
 
     /* ---------- step picker ---------- */
@@ -169,13 +206,27 @@
             .sort(([, a], [, b]) => a.name.localeCompare(b.name));
     }
 
+    const APPROVAL_HINT = 'Wait until a person approves or rejects';
+
+    function pickerItem(type, name, hint, onPick) {
+        const button = wfElement('button', 'wf-picker-item');
+        button.type = 'button';
+        const icon = wfElement('span', `wf-icon wf-icon-${type}`);
+        icon.appendChild(wfIcon(type, 22));
+        const words = wfElement('span', 'wf-picker-text');
+        words.append(wfElement('strong', '', name), wfElement('span', 'form-hint', hint));
+        button.append(icon, words);
+        button.addEventListener('click', onPick);
+        return button;
+    }
+
     function showPicker(position) {
         graph.selected = null;
         graph.render();
         const search = wfElement('input', 'form-input');
         search.type = 'search';
-        search.placeholder = 'Search templates…';
-        search.setAttribute('aria-label', 'Search templates');
+        search.placeholder = 'Search steps…';
+        search.setAttribute('aria-label', 'Search steps');
         const list = wfElement('div', 'wf-picker');
         const fill = () => {
             const text = search.value.trim().toLowerCase();
@@ -185,21 +236,17 @@
                     `${item.name} ${item.file} ${item.target} ${item.description}`.toLowerCase().includes(text));
                 if (found.length) entries.push(wfElement('div', 'wf-picker-group', label));
                 found.forEach(([id, item]) => {
-                    const button = wfElement('button', 'wf-picker-item');
-                    button.type = 'button';
-                    const icon = wfElement('span', `wf-icon wf-icon-${type}`);
-                    icon.appendChild(wfIcon(type, 22));
-                    const words = wfElement('span', 'wf-picker-text');
-                    words.append(wfElement('strong', '', item.name),
-                                 wfElement('span', 'form-hint', item.description || [item.file, item.target].filter(Boolean).join(' · ')));
-                    button.append(icon, words);
-                    button.addEventListener('click', () => graph.addNode(Number(id), position));
-                    entries.push(button);
+                    entries.push(pickerItem(type, item.name, item.description || [item.file, item.target].filter(Boolean).join(' · '),
+                                            () => graph.addNode(Number(id), position)));
                 });
             });
             if (!entries.length) {
                 entries.push(wfElement('p', 'form-hint', Object.keys(page.templates).length
                     ? 'No template found' : 'There are no templates yet. Create one under Templates first.'));
+            }
+            if (`approval ${APPROVAL_HINT}`.toLowerCase().includes(text)) {
+                entries.push(wfElement('div', 'wf-picker-group', 'Control'),
+                             pickerItem('approval', 'Approval', APPROVAL_HINT, () => graph.addNode(null, position)));
             }
             list.replaceChildren(...entries);
         };
@@ -209,7 +256,7 @@
             if (event.key === 'Enter' && first) first.click();
         });
         fill();
-        const title = position && position.from ? `${WF_CONDITIONS[position.on]}: add step` : 'Add step';
+        const title = position && position.from ? `${wfConditions(graph.nodes[position.from])[position.on]}: add step` : 'Add step';
         openPanel(title, search, list);
         search.focus();
     }

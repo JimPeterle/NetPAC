@@ -17,6 +17,13 @@ MAX_DESCRIPTION_LENGTH = 2000
 
 MAX_POSITION = 1_000_000
 
+# A template step runs a job, an approval step waits until a person approves or rejects it
+NODE_KINDS = ("template", "approval")
+
+MAX_INSTRUCTIONS_LENGTH = 2000
+
+MAX_APPROVAL_HOURS = 24 * 365
+
 NODE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,36}\Z")
 
 FINAL_STATUSES = ("completed", "failed", "timeout", "cancelled", "skipped")
@@ -40,8 +47,13 @@ def parse_graph(data):
             key, position = item["key"], {axis: int(item[axis]) for axis in ("x", "y")}
             if not isinstance(key, str) or key in nodes or max(map(abs, position.values())) > MAX_POSITION:
                 raise ValueError
-            nodes[key] = {"name": str(item.get("name") or "").strip()[:MAX_NAME_LENGTH],
-                          "template_id": int(item["template_id"] or 0), "run_if": item.get("run_if"), **position}
+            kind = item.get("kind", "template")
+            is_approval = kind == "approval"
+            nodes[key] = {"name": str(item.get("name") or "").strip()[:MAX_NAME_LENGTH], "kind": kind,
+                          "template_id": None if is_approval else int(item["template_id"] or 0),
+                          "instructions": str(item.get("instructions") or "").strip()[:MAX_INSTRUCTIONS_LENGTH] if is_approval else "",
+                          "timeout_hours": int(item.get("timeout_hours") or 0) if is_approval else 0,
+                          "run_if": item.get("run_if"), **position}
         except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
             return None, "A step could not be read"
         if not nodes[key]["name"]:
@@ -89,6 +101,10 @@ def check_graph(nodes, edges):
             return "Invalid step id"
         if node.get("run_if") not in RUN_IF_MODES:
             return "Invalid setting for a step with several inputs"
+        if node.get("kind", "template") not in NODE_KINDS:
+            return "Invalid kind of step"
+        if not 0 <= node.get("timeout_hours", 0) <= MAX_APPROVAL_HOURS:
+            return f"An approval can wait at most {MAX_APPROVAL_HOURS} hours"
     seen = set()
     for edge in edges:
         pair = (edge["from"], edge["to"])
