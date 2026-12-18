@@ -7,7 +7,7 @@ from flask import Blueprint, abort, flash, make_response, redirect, request, sen
 from flask_login import login_required
 
 from netpacapp.core.config import BASE_DIR
-from netpacapp.core.db import get_app_setting, set_app_setting
+from netpacapp.core.db import delete_app_setting, get_app_setting, set_app_setting
 from netpacapp.core.logs import logger
 from netpacapp.services.metrics import (METRICS_CACHE_SECONDS, METRICS_ENABLED_SETTING, METRICS_TOKEN_SETTING, new_metrics_token,
                      metrics_token_valid, render as render_metrics)
@@ -84,6 +84,26 @@ def create_token():
     except Exception as e:
         logger.error(f"Error creating metrics token: {e}")
         flash("Error creating the metrics token", "danger")
+    return redirect(url_for("settings.index", tab="metrics"))
+
+
+@bp.route("/settings/metrics/token/delete", methods=["POST"])
+@login_required
+@role_required("admin", tab="metrics")
+def delete_token():
+    """Deletes the metrics token without creating a new one (admin only)."""
+
+    try:
+        deleted = delete_app_setting(METRICS_TOKEN_SETTING)
+        session.pop("new_metrics_token", None)
+        if deleted:
+            audit("settings.metrics_token", details="token deleted")
+            flash("Metrics token deleted — it no longer works", "success")
+        else:
+            flash("There is no metrics token to delete", "warning")
+    except Exception as e:
+        logger.error(f"Error deleting metrics token: {e}")
+        flash("Error deleting the metrics token", "danger")
     return redirect(url_for("settings.index", tab="metrics"))
 
 

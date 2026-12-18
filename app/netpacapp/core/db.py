@@ -48,6 +48,20 @@ def set_app_setting(name, value):
         conn.close()
 
 
+def delete_app_setting(name):
+    """Removes a value from the app_settings table; returns False if it wasn't set."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        deleted = cur.execute("DELETE FROM app_settings WHERE name = %s", (name,))
+        conn.commit()
+        return deleted > 0
+    finally:
+        cur.close()
+        conn.close()
+
+
 def run_startup_migrations():
     """Applies pending database migrations (with a backup first); stops the process if that fails.
 

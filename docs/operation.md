@@ -79,7 +79,7 @@ doesn't store or show this data over time: you need your own Prometheus (or a co
 VictoriaMetrics, Grafana Alloy, Zabbix or Checkmk) and, for dashboards, your own Grafana.
 
 1. **Settings → Metrics**: enable the endpoint and create a token. The token can only read the metrics
-   and is shown once; a new token replaces the old one.
+   and is shown once (only a hash is stored); a new token replaces the old one, **Delete token** removes it.
 2. Save the token on the Prometheus server, e.g. in `/etc/prometheus/netpac_token`, and add the
    scrape job shown on the page (`authorization.credentials_file`). With a self-signed certificate,
    copy it to the Prometheus server and set `tls_config.ca_file`.
