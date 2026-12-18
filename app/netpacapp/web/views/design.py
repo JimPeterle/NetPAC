@@ -1,7 +1,7 @@
 """Preview of the new design: /design/new switches it on in this browser, /design/old switches it off.
 
 No page links to it. The preview consists of this file, static/design-new.css, static/design-new.js, the templates
-_design*.html and dashboard_new.html, and tests/test_design.py. The other files use it through new_design() in Python and
+_design*.html, *_new.html, and tests/test_design.py. The other files use it through new_design() in Python and
 {% if new_design %} in templates, "design" in web/factory.py and the tests named test_new_design_… in test_pages.py.
 """
 
@@ -67,7 +67,7 @@ def search():
             cur.execute(f"{sql} LIMIT {SEARCH_LIMIT}", params)
             return cur.fetchall()
 
-        hosts = [{"name": name, "hint": description or "", "url": url_for("hosts.detail", hostname=name)} for name, description in rows(
+        hosts = [{"name": name, "hint": description or "", "url": url_for("hosts.index", host=name)} for name, description in rows(
             "SELECT hostname, description FROM hosts WHERE hostname LIKE %s ESCAPE '!' OR description LIKE %s ESCAPE '!' "
             "ORDER BY hostname", like, like)]
         groups = [{"name": name, "hint": "", "url": url_for("hosts.by_group", group_id=group_id)} for group_id, name in rows(

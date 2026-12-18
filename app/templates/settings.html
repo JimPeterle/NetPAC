@@ -14,9 +14,16 @@
     </div>
 </div>
 
+{% if new_design %}<div class="settings-split">{% endif %}
+
 {{ settings_tabs(active_tab) }}
 
-<div id="tabUser" style="{{ 'display: none;' if active_tab != 'user' else '' }}">
+{% if new_design %}<div class="settings-content">{% endif %}
+
+{# the new design shows the account, the API tokens and the users as pages of their own #}
+{% set parts = [active_tab] if new_design else ['user', 'tokens', 'users'] %}
+<div id="tabUser" style="{{ 'display: none;' if active_tab not in ('user', 'tokens', 'users') else '' }}">
+    {% if 'user' in parts %}
     {% if user_method == 'local' %}
     <div class="content-card mt-0">
         <div class="card-header">
@@ -54,7 +61,9 @@
     </div>
     {% endif %}
 
-    {% if is_admin or can_use_api %}
+    {% endif %}
+
+    {% if 'tokens' in parts and (is_admin or can_use_api) %}
     <div class="content-card mt-1_5rem">
         <div class="card-header">
             <h3 class="card-title">API tokens</h3>
@@ -159,7 +168,7 @@
     </div>
     {% endif %}
 
-    {% if is_admin %}
+    {% if 'users' in parts and is_admin %}
     <div class="content-card mt-1_5rem">
         <div class="card-header">
             <h3 class="card-title">Users and roles</h3>
@@ -1126,6 +1135,8 @@
     </div>
 </div>
 {% endif %}
+
+{% if new_design %}</div></div>{% endif %}
 
 <div id="deleteModalOverlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: var(--bg-overlay); z-index: 9999; justify-content: center; align-items: center;">
     <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 500px; width: 90%; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);">

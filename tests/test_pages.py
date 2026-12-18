@@ -33,9 +33,11 @@ from netpacapp.services.templates import build_template_job
 from netpacapp.services.workflows import advance_workflows, cancel_workflow_run, save_workflow, start_workflow
 from netpacapp.web.auth import auth_fingerprint, load_auth_row
 from netpacapp.web.extensions import limiter
+from netpacapp.web.views import history as history_view
 from netpacapp.web.views import login
 from netpacapp.web.views import metrics as metrics_view
 from netpacapp.web.views import settings as settings_view
+from netpacapp.web.views.hosts import load_host_jobs
 from netpacapp.web.views.playbooks import graph_file_name
 
 LOG_FILE = Path("/var/log/netpac/netpac.log")
@@ -883,7 +885,92 @@ def test_new_design_search(preview):
 
 def test_new_design_history_shows_both_types(preview):
     log_in(preview, "admin")
-    page = preview.get("/history").data.decode()
-    assert "hello.py" in page and "site.yml" in page
-    page = preview.get("/history?mode=python").data.decode()
+    page = preview.get("/history?part=list").data.decode()
+    assert "hello.py" in page and "site.yml" in page and "<html" not in page
+    page = preview.get("/history?part=list&mode=python").data.decode()
     assert "hello.py" in page and "site.yml" not in page
+
+
+def test_new_design_history_shows_list_and_job(preview, data):
+    log_in(preview, "vera")
+    job_id = data["python_job"]
+    page = preview.get(f"/history/{job_id}").data.decode()
+    assert "ValueError" in page, "output of the job"
+    assert "site.yml" in page, "the other jobs are in the list"
+    assert f'History #{job_id} - NetPAC' in page and page.count('aria-current="true"') == 2, "the job and the filter"
+    assert preview.get("/history/999999").status_code == 404
+    page = preview.get("/history?search=no-such-job").data.decode()
+    assert "No jobs match" in page and "No job selected" in page
+
+
+def test_new_design_history_opens_the_page_of_the_job(preview, data, monkeypatch):
+    monkeypatch.setattr(history_view, "JOBS_PER_PAGE", 1)
+    log_in(preview, "vera")
+    job_id = data["python_job"]
+    position = execute_rows("SELECT COUNT(*) FROM history_jobs WHERE job_id > %s", (job_id,))[0][0] + 1
+    page = preview.get(f"/history/{job_id}").data.decode()
+    assert f"Page {position} of" in page and 'class="jobs-item active"' in page
+
+
+def test_new_design_host_panel(preview):
+    log_in(preview, "vera")
+    panel = preview.get("/host/r1?part=panel").data.decode()
+    assert "<html" not in panel and "Core router" in panel and "core" in panel
+    assert "ntp_server" in panel, "variables of the group"
+    assert "hello.py" in panel and "site.yml" in panel, "both jobs ran on the host"
+    assert "data-row-action" not in panel, "viewers can't change the host"
+    assert "data-row-action" in log_in(preview, "admin").get("/host/r1?part=panel").data.decode()
+    assert preview.get("/host/no-such-host?part=panel").status_code == 404
+    assert 'id="hostPanel"' in preview.get("/hosts").data.decode()
+
+
+def test_jobs_of_a_host_with_several_hosts_per_job():
+    job_id = execute("INSERT INTO history_jobs (script_name, user_id, target, status, started_at, job_type, resolved_hosts) "
+                     "VALUES ('many.yml', 'admin', 'core', 'completed', NOW(), 'ansible', %s)", ("r10\nr2\nr20",))
+    try:
+        assert [job["job_id"] for job in load_host_jobs("r2")] == [job_id]
+        assert [job["job_id"] for job in load_host_jobs("r20")] == [job_id]
+        assert load_host_jobs("r") == [] and load_host_jobs("r200") == []
+    finally:
+        execute("DELETE FROM history_jobs WHERE job_id = %s", (job_id,))
+
+
+def test_host_panel_only_exists_in_the_new_design(client):
+    log_in(client, "admin")
+    assert "<html" in client.get("/host/r1?part=panel").data.decode()
+    assert 'id="hostPanel"' not in client.get("/hosts").data.decode()
+
+
+def settings_menu(page):
+    """Returns the pages in the settings menu of the new design."""
+
+    return re.findall(r'class="settings-nav-link[^>]*>([^<]+)<', page)
+
+
+def test_new_design_settings_menu(preview):
+    execute("INSERT INTO user (name, password, method, role) VALUES ('oskar', NULL, 'local', 'operator')")
+    try:
+        menus = {name: settings_menu(log_in(preview, name).get("/settings").data.decode()) for name in ("vera", "oskar", "admin")}
+        assert menus["vera"] == ["My account"]
+        assert menus["oskar"] == ["My account", "API tokens", "NetBox"]
+        assert len(menus["admin"]) == 13 and "Audit" in menus["admin"]
+        page = log_in(preview, "oskar").get("/settings?tab=users").data.decode()
+        assert "Users and roles" not in page and "Change Password" in page, "operators get their account instead"
+    finally:
+        execute("DELETE FROM user WHERE name = 'oskar'")
+
+
+def test_new_design_settings_pages(preview):
+    log_in(preview, "admin")
+    titles = {"user": "Change Password", "users": "Users and roles", "tokens": "Tokens are deleted when"}
+    for tab, title in titles.items():
+        page = preview.get(f"/settings?tab={tab}").data.decode()
+        assert [key for key, text in titles.items() if text in page] == [tab], title
+
+
+@pytest.mark.parametrize("tab", ["users", "tokens"])
+def test_old_design_shows_users_and_tokens_in_one_tab(client, tab):
+    page = log_in(client, "admin").get(f"/settings?tab={tab}").data.decode()
+    assert "Users and roles" in page and "Tokens are deleted when" in page and "Change Password" in page
+    assert settings_menu(page) == []
+    assert '<div id="tabUser" style="">' in page, "the tab is open"

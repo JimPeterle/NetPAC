@@ -15,7 +15,11 @@
     </div>
 </div>
 
+{% if new_design %}<div class="settings-split">{% endif %}
+
 {{ settings_tabs('audit', links=True) }}
+
+{% if new_design %}<div class="settings-content">{% endif %}
 
 <div class="content-card">
     <div class="card-body">
@@ -122,5 +126,7 @@
         {% endif %}
     </div>
 </div>
+
+{% if new_design %}</div></div>{% endif %}
 
 {% endblock %}

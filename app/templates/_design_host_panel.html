@@ -1,0 +1,80 @@
+{# Details of a host at the right of the host list in the new design; loaded by hosts_new.html #}
+{% set labels = {'planned': 'Queued', 'running': 'Running', 'completed': 'Completed', 'failed': 'Failed', 'timeout': 'Timeout', 'cancelled': 'Cancelled'} %}
+<header class="panel-head">
+    <div class="panel-title">
+        <h2>{{ host.hostname }}</h2>
+        <button type="button" class="panel-close" data-close title="Close (Esc)" aria-label="Close">✕</button>
+    </div>
+    <p class="dash-muted m-0">
+        <span class="host-status-dot{{ '' if host.is_active else ' inactive' }}"></span>
+        {{ 'Active' if host.is_active else 'Inactive' }} ·
+        {% if host.type == 'netbox' %}{{ 'Not in NetBox' if host.missing else 'NetBox' }}{% else %}NetPAC{% endif %}
+        {%- if host.description %} · {{ host.description }}{% endif %}
+    </p>
+    <div class="panel-actions">
+        {% if can('operator') %}
+        <button type="button" class="action-button action-button-secondary" data-row-action="edit">Edit</button>
+        <button type="button" class="action-button action-button-secondary" data-row-action="toggle">{{ 'Deactivate' if host.is_active else 'Activate' }}</button>
+        {% if host.type != 'netbox' or host.missing %}
+        <button type="button" class="action-button action-button-danger" data-row-action="delete">Delete</button>
+        {% endif %}
+        {% endif %}
+        <a href="{{ url_for('hosts.detail', hostname=host.hostname) }}" class="action-button action-button-secondary">Open page</a>
+    </div>
+</header>
+
+<section class="panel-section">
+    <h3>Groups</h3>
+    {% for group_id, name in groups %}
+    <a class="group-chip" href="{{ url_for('hosts.by_group', group_id=group_id) }}">{{ name }}</a>
+    {% else %}
+    <span class="dash-muted">No groups</span>
+    {% endfor %}
+</section>
+
+{% if netbox %}
+<section class="panel-section">
+    <h3>NetBox</h3>
+    <dl class="netbox-details m-0">
+        <dt>Type</dt><dd>{{ 'Virtual machine' if netbox.kind == 'vm' else 'Device' }}</dd>
+        {% for label, value in [('Status', netbox.status), ('Site', netbox.site), ('Role', netbox.role), ('Platform', netbox.platform), ('OOB IP', netbox.oob_ip), ('Primary IP', netbox.primary_ip)] if value %}
+        <dt>{{ label }}</dt><dd>{{ value }}</dd>
+        {% endfor %}
+        {% if netbox.url and (netbox.url.startswith('https://') or netbox.url.startswith('http://')) %}
+        <dt>NetBox</dt><dd><a href="{{ netbox.url }}" target="_blank" rel="noopener noreferrer">Open in NetBox</a></dd>
+        {% endif %}
+    </dl>
+    {% if host.missing %}<p class="form-hint">No longer in NetBox (or no longer matches the filter). Jobs skip this host.</p>{% endif %}
+</section>
+{% endif %}
+
+<section class="panel-section">
+    <div class="panel-section-head">
+        <h3>Variables</h3>
+        {% if can('operator') %}<a href="{{ url_for('hosts.detail', hostname=host.hostname, _anchor='hostVarsEditor') }}" class="dash-more">Edit variables</a>{% endif %}
+    </div>
+    {% for item in effective %}
+    <div class="panel-var">
+        <div><span class="panel-var-name">{{ item.name }}</span> <span class="dash-muted">{{ item.source }}</span></div>
+        <code class="var-value">{{ item.value }}</code>
+    </div>
+    {% else %}
+    <span class="dash-muted">No variables</span>
+    {% endfor %}
+</section>
+
+<section class="panel-section">
+    <h3>Latest jobs</h3>
+    {% for job in jobs %}
+    <a href="{{ url_for('history.detail', job_id=job.job_id) }}" class="jobs-item">
+        <span class="jobs-dot jobs-dot-{{ job.status }}"></span>
+        <span class="jobs-main">
+            <span class="jobs-name">{{ job.name }}</span>
+            <span class="jobs-meta">{{ labels.get(job.status, job.status) }}</span>
+        </span>
+        <span class="jobs-time">{{ job.started_at.strftime('%Y-%m-%d %H:%M') if job.started_at else '' }}<br>#{{ job.job_id }}</span>
+    </a>
+    {% else %}
+    <span class="dash-muted">No job has run on this host yet</span>
+    {% endfor %}
+</section>
