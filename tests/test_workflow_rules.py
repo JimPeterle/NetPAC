@@ -115,7 +115,8 @@ def editor_data(**changes):
 def test_graph_from_the_editor():
     workflow, error = parse_graph(editor_data())
     assert error is None and workflow["name"] == "Update" and workflow["edges"] == []
-    assert workflow["nodes"] == {"n1": {"name": "Backup", "template_id": 3, "run_if": "any", "x": 20, "y": -40}}
+    assert workflow["nodes"] == {"n1": {"name": "Backup", "kind": "template", "template_id": 3, "instructions": "",
+                                        "timeout_hours": 0, "run_if": "any", "x": 20, "y": -40}}
 
 
 NODE = editor_data()["nodes"][0]
@@ -141,3 +142,26 @@ NODE = editor_data()["nodes"][0]
 def test_invalid_data_from_the_editor(data, problem):
     workflow, error = parse_graph(data)
     assert workflow is None and problem in error
+
+
+def approval_data(**changes):
+    return editor_data(nodes=[{"key": "n1", "name": "Go?", "kind": "approval", "template_id": None, "run_if": "any",
+                               "x": 0, "y": 0, **changes}], edges=[])
+
+
+def test_parse_approval_step():
+    workflow, error = parse_graph(approval_data(instructions=" Check it ", timeout_hours="24", template_id=3))
+    assert error is None
+    node = workflow["nodes"]["n1"]
+    assert (node["kind"], node["template_id"], node["instructions"], node["timeout_hours"]) == ("approval", None, "Check it", 24)
+    assert "at most" in parse_graph(approval_data(timeout_hours=-1))[1]
+    assert "at most" in parse_graph(approval_data(timeout_hours=10**6))[1]
+    assert "could not be read" in parse_graph(approval_data(timeout_hours="soon"))[1]
+    assert "Invalid kind" in parse_graph(approval_data(kind="other"))[1]
+
+
+def test_waiting_approval_keeps_the_run_open():
+    nodes = {"a": {"run_if": "any"}, "b": {"run_if": "any"}}
+    edges = [{"from": "a", "to": "b", "on": "success"}]
+    statuses = {"a": "approval", "b": "waiting"}
+    assert next_steps(nodes, edges, statuses) == ([], []) and run_result(edges, statuses) is None

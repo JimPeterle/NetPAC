@@ -10,7 +10,7 @@ from netpacapp.core.crypto import encryption
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.services.notifications import (NOTIFY_CHANNELS, NOTIFY_EMAIL_RE, NOTIFY_JOB_TYPES,
-                                              NOTIFY_MATRIX_ROOM_RE, NOTIFY_SMTP_SECURITY, NOTIFY_STATUSES,
+                                              NOTIFY_MATRIX_ROOM_RE, NOTIFY_SMTP_SECURITY, NOTIFY_EVENTS,
                                               load_notification_settings, send_notification)
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.extensions import limiter
@@ -26,11 +26,11 @@ def load_notification_rules():
     try:
         cur.execute("""
             SELECT rule_id, name, channel, target, on_completed, on_failed, on_timeout, on_cancelled,
-                   job_type, workflows, is_active, created_by
+                   on_approval, job_type, workflows, is_active, created_by
             FROM notification_rules ORDER BY name
         """)
         keys = ['rule_id', 'name', 'channel', 'target', 'on_completed', 'on_failed', 'on_timeout',
-                'on_cancelled', 'job_type', 'workflows', 'is_active', 'created_by']
+                'on_cancelled', 'on_approval', 'job_type', 'workflows', 'is_active', 'created_by']
         return [dict(zip(keys, row)) for row in cur.fetchall()]
     except Exception as e:
         logger.error(f"Could not load notification rules: {e}")
@@ -50,7 +50,9 @@ def parse_notification_rule_form():
     type_ansible = bool(request.form.get("type_ansible"))
     job_type = "all" if type_python and type_ansible else "python" if type_python else "ansible" if type_ansible else "none"
     workflows = 1 if request.form.get("type_workflow") else 0
-    statuses = {s: 1 if request.form.get(f"on_{s}") else 0 for s in NOTIFY_STATUSES}
+    statuses = {s: 1 if request.form.get(f"on_{s}") else 0 for s in NOTIFY_EVENTS}
+    # only workflows can wait for an approval
+    statuses["approval"] = statuses["approval"] if workflows else 0
     is_active = 1 if request.form.get("is_active") else 0
 
     if not name or len(name) > 100:
@@ -167,12 +169,12 @@ def create_rule():
     try:
         cur.execute("""
             INSERT INTO notification_rules
-                (name, channel, target, on_completed, on_failed, on_timeout, on_cancelled, job_type, workflows,
-                 is_active, created_by)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                (name, channel, target, on_completed, on_failed, on_timeout, on_cancelled, on_approval,
+                 job_type, workflows, is_active, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (data['name'], data['channel'], data['target'], data['on_completed'], data['on_failed'],
-              data['on_timeout'], data['on_cancelled'], data['job_type'], data['workflows'], data['is_active'],
-              current_user.id))
+              data['on_timeout'], data['on_cancelled'], data['on_approval'], data['job_type'], data['workflows'],
+              data['is_active'], current_user.id))
         conn.commit()
         logger.info(f"Notification rule '{sanitize_log(data['name'])}' created by {current_user.id}")
         audit("notification.rule_create", data["name"], f"{data['channel']}: {data['target']}")
@@ -210,10 +212,10 @@ def edit_rule(rule_id):
         cur.execute("""
             UPDATE notification_rules
             SET name = %s, channel = %s, target = %s, on_completed = %s, on_failed = %s,
-                on_timeout = %s, on_cancelled = %s, job_type = %s, workflows = %s, is_active = %s
+                on_timeout = %s, on_cancelled = %s, on_approval = %s, job_type = %s, workflows = %s, is_active = %s
             WHERE rule_id = %s
         """, (data['name'], data['channel'], data['target'], data['on_completed'], data['on_failed'],
-              data['on_timeout'], data['on_cancelled'], data['job_type'], data['workflows'],
+              data['on_timeout'], data['on_cancelled'], data['on_approval'], data['job_type'], data['workflows'],
               data['is_active'], rule_id))
         conn.commit()
         logger.info(f"Notification rule {sanitize_log(rule_id)} ('{sanitize_log(data['name'])}') updated by {current_user.id}")

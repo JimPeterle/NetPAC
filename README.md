@@ -31,7 +31,7 @@ encrypted credentials and user roles.
 - Run Python scripts and Ansible playbooks against a host, a group or locally
 - Live output with Ansible colours, result per host, re-run of failed hosts
 - Templates for scripts and playbooks with survey fields; dry run, syntax check and playbook graph
-- Workflows: connect templates in a graph editor, with steps on success or failure, values passed on and live status
+- Workflows: connect templates in a graph editor, with steps on success or failure, approval steps, values passed on and live status
 - Schedules with cron expressions for scripts, playbooks, templates and workflows
 - Job queue: a host is used by one job at a time, timeout after 4 hours, cancel at any time
 

@@ -1,4 +1,4 @@
-"""Workflows: saving graphs, starting and cancelling runs, and the executor step that starts the next jobs."""
+"""Workflows: saving graphs, starting and cancelling runs, approvals, and the executor step that starts the next jobs."""
 
 import json
 
@@ -9,15 +9,18 @@ from netpacapp.core.logs import exec_logger, sanitize_log
 from netpacapp.core.redaction import REDACTED_VALUE, SENSITIVE_VAR_RE
 from netpacapp.services.job_queue import decode_payload, insert_job
 from netpacapp.services.job_runner import JOB_CANCELLED_NOTE
-from netpacapp.services.notifications import notify_job_finished, notify_workflow_finished
+from netpacapp.services.notifications import notify_approval_needed, notify_job_finished, notify_workflow_finished
 from netpacapp.services.templates import build_template_job
 from netpacapp.services.workflow_rules import FINAL_STATUSES, check_graph, collect_inputs, next_steps, run_result
+
+MAX_COMMENT_LENGTH = 500
 
 
 def save_workflow(workflow_id, name, description, nodes, edges, user_id):
     """Creates (workflow_id None) or replaces a workflow; returns (workflow id, error).
 
-    nodes: {key: {"name", "template_id", "run_if", "x", "y"}}, edges: [{"from", "to", "on"}].
+    nodes: {key: {"name", "template_id", "run_if", "x", "y"}}, edges: [{"from", "to", "on"}]. An approval step has
+    "kind": "approval", "instructions" and "timeout_hours" (0: waits without limit) instead of a template.
     """
 
     if not name:
@@ -33,7 +36,7 @@ def save_workflow(workflow_id, name, description, nodes, edges, user_id):
         cur.execute("SELECT template_id FROM playbook_templates")
         templates = {row[0] for row in cur.fetchall()}
         for node in nodes.values():
-            if node["template_id"] not in templates:
+            if node.get("kind") != "approval" and node["template_id"] not in templates:
                 conn.rollback()
                 return None, f"The template of step '{node['name']}' doesn't exist"
         if workflow_id is None:
@@ -51,9 +54,11 @@ def save_workflow(workflow_id, name, description, nodes, edges, user_id):
             cur.execute("DELETE FROM workflow_edges WHERE workflow_id = %s", (workflow_id,))
         for key, node in nodes.items():
             cur.execute("""
-                INSERT INTO workflow_nodes (workflow_id, node_key, name, template_id, run_if, pos_x, pos_y)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-            """, (workflow_id, key, node["name"], node["template_id"], node["run_if"], node["x"], node["y"]))
+                INSERT INTO workflow_nodes
+                    (workflow_id, node_key, name, kind, template_id, instructions, timeout_hours, run_if, pos_x, pos_y)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (workflow_id, key, node["name"], node.get("kind", "template"), node["template_id"],
+                  node.get("instructions", ""), node.get("timeout_hours", 0), node["run_if"], node["x"], node["y"]))
         for edge in edges:
             cur.execute("INSERT INTO workflow_edges (workflow_id, from_key, to_key, run_on) VALUES (%s, %s, %s, %s)",
                         (workflow_id, edge["from"], edge["to"], edge["on"]))
@@ -76,10 +81,11 @@ def load_workflow(cur, workflow_id):
         return None
     workflow = {"workflow_id": workflow_id, "name": row[0], "description": row[1] or ""}
     cur.execute("""
-        SELECT node_key, name, template_id, run_if, pos_x, pos_y
+        SELECT node_key, name, kind, template_id, instructions, timeout_hours, run_if, pos_x, pos_y
         FROM workflow_nodes WHERE workflow_id = %s ORDER BY node_key
     """, (workflow_id,))
-    workflow["nodes"] = {r[0]: {"name": r[1], "template_id": r[2], "run_if": r[3], "x": r[4], "y": r[5]}
+    workflow["nodes"] = {r[0]: {"name": r[1], "kind": r[2], "template_id": r[3], "instructions": r[4] or "",
+                                "timeout_hours": r[5], "run_if": r[6], "x": r[7], "y": r[8]}
                          for r in cur.fetchall()}
     cur.execute("SELECT from_key, to_key, run_on FROM workflow_edges WHERE workflow_id = %s ORDER BY from_key, to_key",
                 (workflow_id,))
@@ -109,13 +115,18 @@ def delete_workflow(workflow_id):
         conn.close()
 
 
+# A running workflow that waits for a person is shown as 'approval' in the lists
+SHOWN_STATUS = """CASE WHEN r.status = 'running' AND EXISTS
+    (SELECT 1 FROM workflow_run_nodes a WHERE a.run_id = r.run_id AND a.status = 'approval') THEN 'approval' ELSE r.status END"""
+
+
 def load_workflow_list(cur):
     """Returns all workflows with their number of steps, last run and schedules."""
 
-    cur.execute("""
+    cur.execute(f"""
         SELECT w.workflow_id, w.name, w.description, w.created_by,
                (SELECT COUNT(*) FROM workflow_nodes n WHERE n.workflow_id = w.workflow_id),
-               r.run_id, r.status, r.started_at
+               r.run_id, {SHOWN_STATUS}, r.started_at
         FROM workflows w
         LEFT JOIN workflow_runs r ON r.run_id = (SELECT MAX(l.run_id) FROM workflow_runs l WHERE l.workflow_id = w.workflow_id)
         ORDER BY w.name, w.workflow_id
@@ -133,9 +144,9 @@ def load_workflow_list(cur):
 def load_recent_runs(cur, limit=50):
     """Returns the newest workflow runs."""
 
-    cur.execute("""
-        SELECT run_id, workflow_id, name, user_id, status, started_at, finished_at
-        FROM workflow_runs ORDER BY run_id DESC LIMIT %s
+    cur.execute(f"""
+        SELECT r.run_id, r.workflow_id, r.name, r.user_id, {SHOWN_STATUS}, r.started_at, r.finished_at
+        FROM workflow_runs r ORDER BY r.run_id DESC LIMIT %s
     """, (limit,))
     keys = ("run_id", "workflow_id", "name", "user_id", "status", "started_at", "finished_at")
     return [dict(zip(keys, row)) for row in cur.fetchall()]
@@ -153,7 +164,7 @@ def load_run(cur, run_id):
            "edges": json.loads(row[4]), "started_at": row[5], "finished_at": row[6], "nodes": {}}
     cur.execute("""
         SELECT n.node_key, n.name, n.template_id, n.run_if, n.pos_x, n.pos_y, n.status, n.job_id, n.message, n.outputs,
-               j.job_id, j.status, j.duration
+               j.job_id, j.status, j.duration, n.kind, n.instructions, n.timeout_hours, n.approval_since
         FROM workflow_run_nodes n LEFT JOIN history_jobs j ON j.job_id = n.job_id
         WHERE n.run_id = %s ORDER BY n.node_key
     """, (run_id,))
@@ -167,7 +178,8 @@ def load_run(cur, run_id):
             values = {}
         run["nodes"][r[0]] = {
             "name": r[1], "template_id": r[2], "run_if": r[3], "x": r[4], "y": r[5], "status": status, "job_id": r[10],
-            "message": r[8], "duration": r[12],
+            "message": r[8], "duration": r[12], "kind": r[13], "instructions": r[14] or "", "timeout_hours": r[15],
+            "approval_since": r[16].strftime("%Y-%m-%d %H:%M:%S") if r[16] else None,
             "values": {k: (REDACTED_VALUE if SENSITIVE_VAR_RE.search(k) else v) for k, v in values.items()}}
     return run
 
@@ -193,6 +205,8 @@ def start_problem(cur, workflow):
     # Later steps can get missing survey values from earlier ones, so only the first steps are checked completely
     with_input = {edge["to"] for edge in edges}
     for key, node in nodes.items():
+        if node["kind"] == "approval":
+            continue
         if node["template_id"] is None:
             return f"The template of step '{node['name']}' was deleted"
         if key not in with_input:
@@ -230,9 +244,11 @@ def start_workflow(workflow_id, user_id):
         run_id = cur.lastrowid
         for key, node in nodes.items():
             cur.execute("""
-                INSERT INTO workflow_run_nodes (run_id, node_key, name, template_id, run_if, pos_x, pos_y)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-            """, (run_id, key, node["name"], node["template_id"], node["run_if"], node["x"], node["y"]))
+                INSERT INTO workflow_run_nodes
+                    (run_id, node_key, name, kind, template_id, instructions, timeout_hours, run_if, pos_x, pos_y)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (run_id, key, node["name"], node["kind"], node["template_id"], node["instructions"],
+                  node["timeout_hours"], node["run_if"], node["x"], node["y"]))
         conn.commit()
         return run_id, None
     finally:
@@ -266,8 +282,8 @@ def cancel_workflow_run(run_id):
             """, (JOB_CANCELLED_NOTE, job_id))
             if cur.rowcount == 1:
                 cancelled.append(job_id)
-        cur.execute("UPDATE workflow_run_nodes SET status = 'cancelled' WHERE run_id = %s AND status IN ('waiting', 'running')",
-                    (run_id,))
+        cur.execute("UPDATE workflow_run_nodes SET status = 'cancelled' "
+                    "WHERE run_id = %s AND status IN ('waiting', 'running', 'approval')", (run_id,))
         cur.execute("UPDATE workflow_runs SET status = 'cancelled', finished_at = NOW() WHERE run_id = %s", (run_id,))
         conn.commit()
     finally:
@@ -278,6 +294,37 @@ def cancel_workflow_run(run_id):
         notify_job_finished(job_id)
     notify_workflow_finished(run_id)
     return True
+
+
+def decide_approval(run_id, key, approved, user_id, comment=""):
+    """Approves or rejects a waiting step; returns its name, or None if it isn't waiting (any more).
+
+    An approved step counts as completed, a rejected one as failed; the executor then starts the next steps.
+    """
+
+    status, word = ("completed", "Approved") if approved else ("failed", "Rejected")
+    message = f"{word} by {user_id}" + (f": {comment[:MAX_COMMENT_LENGTH]}" if comment else "")
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        conn.begin()
+        # Same lock as advance_run() and cancel: only one of decision, deadline and cancel wins
+        cur.execute("SELECT run_id FROM workflow_runs WHERE run_id = %s AND status = 'running' FOR UPDATE", (run_id,))
+        if not cur.fetchone():
+            return None
+        cur.execute("SELECT name FROM workflow_run_nodes WHERE run_id = %s AND node_key = %s AND status = 'approval' FOR UPDATE",
+                    (run_id, key))
+        row = cur.fetchone()
+        if not row:
+            return None
+        cur.execute("UPDATE workflow_run_nodes SET status = %s, message = %s WHERE run_id = %s AND node_key = %s",
+                    (status, message, run_id, key))
+        conn.commit()
+        return row[0]
+    finally:
+        # closing without commit releases the lock
+        cur.close()
+        conn.close()
 
 
 def step_job(cur, template_id, inputs, run_id, run_name):
@@ -298,8 +345,13 @@ def step_job(cur, template_id, inputs, run_id, run_name):
 
 
 def start_step(cur, run_id, run_name, user_id, key, node, inputs):
-    """Queues the job of a step; returns the new status of the step."""
+    """Queues the job of a step or asks for its approval; returns the new status of the step."""
 
+    if node["kind"] == "approval":
+        cur.execute("UPDATE workflow_run_nodes SET status = 'approval', approval_since = NOW() "
+                    "WHERE run_id = %s AND node_key = %s", (run_id, key))
+        exec_logger.info(f"Workflow run #{run_id} waits for approval of step '{sanitize_log(node['name'])}'")
+        return "approval"
     try:
         job, error = step_job(cur, node["template_id"], inputs, run_id, run_name)
     except pymysql.MySQLError:
@@ -332,20 +384,26 @@ def advance_run(conn, cur, run_id):
     run_name, user_id, edges = row[0], row[1], json.loads(row[2])
 
     cur.execute("""
-        SELECT n.node_key, n.name, n.template_id, n.run_if, n.status, n.outputs, j.status
+        SELECT n.node_key, n.name, n.template_id, n.run_if, n.status, n.outputs, j.status, n.kind, n.timeout_hours,
+               TIMESTAMPDIFF(SECOND, n.approval_since, NOW())
         FROM workflow_run_nodes n LEFT JOIN history_jobs j ON j.job_id = n.job_id
         WHERE n.run_id = %s ORDER BY n.node_key
     """, (run_id,))
     nodes, statuses, outputs = {}, {}, {}
-    for key, name, template_id, run_if, status, raw_outputs, job_status in cur.fetchall():
+    for key, name, template_id, run_if, status, raw_outputs, job_status, kind, timeout_hours, waited in cur.fetchall():
         if status == "running" and (job_status is None or job_status in FINAL_STATUSES):
             status = job_status or "failed"
             cur.execute("UPDATE workflow_run_nodes SET status = %s, message = %s WHERE run_id = %s AND node_key = %s",
                         (status, None if job_status else "The job no longer exists", run_id, key))
-        nodes[key] = {"name": name, "template_id": template_id, "run_if": run_if}
+        elif status == "approval" and timeout_hours and waited >= timeout_hours * 3600:
+            status = "timeout"
+            cur.execute("UPDATE workflow_run_nodes SET status = %s, message = %s WHERE run_id = %s AND node_key = %s",
+                        (status, f"No decision within {timeout_hours} hour(s)", run_id, key))
+        nodes[key] = {"name": name, "kind": kind, "template_id": template_id, "run_if": run_if}
         statuses[key] = status
         outputs[key] = raw_outputs
 
+    asked = []
     while True:
         start, skip = next_steps(nodes, edges, statuses)
         if not start and not skip:
@@ -358,11 +416,15 @@ def advance_run(conn, cur, run_id):
         for key in start:
             inputs = collect_inputs(nodes, edges, key, values)
             statuses[key] = start_step(cur, run_id, run_name, user_id, key, nodes[key], inputs)
+            if statuses[key] == "approval":
+                asked.append(key)
 
     result = run_result(edges, statuses)
     if result:
         cur.execute("UPDATE workflow_runs SET status = %s, finished_at = NOW() WHERE run_id = %s", (result, run_id))
     conn.commit()
+    for key in asked:
+        notify_approval_needed(run_id, key)
     if result:
         exec_logger.info(f"Workflow run #{run_id} ('{sanitize_log(run_name)}') finished: {result}")
         notify_workflow_finished(run_id)

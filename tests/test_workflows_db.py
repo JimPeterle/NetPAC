@@ -13,11 +13,11 @@ from netpacapp.core.config import SCRIPTS_DIR
 from netpacapp.core.db import get_db, run_startup_migrations, set_app_setting
 from netpacapp.services import notifications
 from netpacapp.services.housekeeping import cleanup_job_history
-from netpacapp.services.job_queue import decode_payload
+from netpacapp.services.job_queue import decode_payload, encode_payload
 from netpacapp.services.job_runner import execute_script_background
 from netpacapp.services.retention import HISTORY_RETENTION_SETTING
-from netpacapp.services.workflows import (advance_workflows, cancel_workflow_run, load_workflow, save_workflow,
-                                          start_workflow)
+from netpacapp.services.workflows import (advance_workflows, cancel_workflow_run, decide_approval, load_workflow,
+                                          save_workflow, start_workflow)
 
 
 def execute(sql, params=None):
@@ -48,7 +48,15 @@ def template():
 
 
 def node(template_id, name="step", run_if="any"):
-    return {"name": name, "template_id": template_id, "run_if": run_if, "x": 10, "y": 20}
+    return {"name": name, "kind": "template", "template_id": template_id, "instructions": "", "timeout_hours": 0,
+            "run_if": run_if, "x": 10, "y": 20}
+
+
+def approval(hours=0):
+    """An approval step."""
+
+    return {"name": "Go?", "kind": "approval", "template_id": None, "instructions": "Check <it>", "timeout_hours": hours,
+            "run_if": "any", "x": 10, "y": 20}
 
 
 def edge(start, end, condition="success"):
@@ -90,6 +98,7 @@ def test_save_and_load(template):
     workflow_id, error = save_workflow(None, "saved", "text", nodes, edges, "admin")
     assert error is None
     nodes["c"] = node(template, "third")
+    nodes["d"] = approval(24)
     assert save_workflow(workflow_id, "renamed", "", nodes, edges, "admin") == (workflow_id, None)
     conn = get_db()
     try:
@@ -206,9 +215,10 @@ def test_old_runs_are_deleted(template):
 def notification_rule(name, workflows, job_type="all", **statuses):
     """Adds a rule; statuses: completed=1, failed=1, …"""
 
-    flags = {status: statuses.get(status, 0) for status in ("completed", "failed", "timeout", "cancelled")}
+    flags = {status: statuses.get(status, 0) for status in ("completed", "failed", "timeout", "cancelled", "approval")}
     return execute("INSERT INTO notification_rules (name, channel, target, job_type, workflows, on_completed, on_failed, "
-                   "on_timeout, on_cancelled, is_active) VALUES (%s, 'email', 'ops@example.com', %s, %s, %s, %s, %s, %s, 1)",
+                   "on_timeout, on_cancelled, on_approval, is_active) "
+                   "VALUES (%s, 'email', 'ops@example.com', %s, %s, %s, %s, %s, %s, %s, 1)",
                    (name, job_type, workflows, *flags.values()))[1]
 
 
@@ -222,6 +232,7 @@ def sent(monkeypatch):
         messages.append((int(txn_id.rsplit("-", 1)[1]), subject, body))
 
     monkeypatch.setattr(notifications, "send_notification", send)
+    monkeypatch.setattr("netpacapp.services.workflows.notify_approval_needed", notifications._notify_approval_needed_worker)
     monkeypatch.setattr("netpacapp.services.workflows.notify_workflow_finished", notifications._notify_workflow_finished_worker)
     yield messages
     execute("DELETE FROM notification_rules")
@@ -261,3 +272,92 @@ def test_workflow_notify_statuses():
     assert statuses("completed", ["completed", "skipped"]) == ["completed"]
     assert statuses("completed", ["failed", "completed"]) == ["completed", "failed"]
     assert statuses("failed", ["timeout", "skipped"]) == ["failed", "timeout"]
+
+
+APPROVAL_EDGES = [edge("ask", "update"), edge("ask", "stop", "failure")]
+
+
+def ask(template, hours=0):
+    """Starts a workflow that asks first; returns the run id."""
+
+    run_id = start({"ask": approval(hours), "update": node(template), "stop": node(template)}, APPROVAL_EDGES)[1]
+    assert step_statuses(run_id) == {"ask": "approval", "update": "waiting", "stop": "waiting"}
+    assert run_status(run_id) == "running"
+    return run_id
+
+
+def message_of(run_id, key):
+    return execute("SELECT message FROM workflow_run_nodes WHERE run_id = %s AND node_key = %s", (run_id, key))[0][0][0]
+
+
+def test_approved_step_continues(template):
+    run_id = ask(template)
+    assert decide_approval(run_id, "update", True, "olga") is None
+    assert decide_approval(run_id, "ask", True, "olga", "looks good") == "Go?"
+    # Only the first decision counts
+    assert decide_approval(run_id, "ask", False, "admin") is None
+    advance_workflows()
+    assert step_statuses(run_id) == {"ask": "completed", "update": "running", "stop": "skipped"}
+    assert message_of(run_id, "ask") == "Approved by olga: looks good"
+    finish(run_id, "update")
+    assert run_status(run_id) == "completed"
+
+
+def test_rejected_step_follows_the_failure_connection(template):
+    run_id = ask(template)
+    assert decide_approval(run_id, "ask", False, "olga") == "Go?"
+    advance_workflows()
+    assert step_statuses(run_id) == {"ask": "failed", "update": "skipped", "stop": "running"}
+    assert message_of(run_id, "ask") == "Rejected by olga"
+
+
+def test_rejection_without_connection_fails_the_run(template):
+    run_id = start({"ask": approval(), "update": node(template)}, [edge("ask", "update")])[1]
+    decide_approval(run_id, "ask", False, "olga")
+    advance_workflows()
+    assert run_status(run_id) == "failed" and step_statuses(run_id)["update"] == "skipped"
+
+
+def test_approval_time_limit(template):
+    run_id, unlimited = ask(template, hours=2), ask(template)
+    for hours, expected in ((1, "approval"), (3, "timeout")):
+        for waiting in (run_id, unlimited):
+            execute(f"UPDATE workflow_run_nodes SET approval_since = NOW() - INTERVAL {hours} HOUR "
+                    "WHERE run_id = %s AND node_key = 'ask'", (waiting,))
+        advance_workflows()
+        assert step_statuses(run_id)["ask"] == expected
+    assert step_statuses(run_id)["stop"] == "running" and "2 hour" in message_of(run_id, "ask")
+    assert decide_approval(run_id, "ask", True, "olga") is None
+    assert step_statuses(unlimited)["ask"] == "approval"
+
+
+def test_cancel_while_waiting_for_approval(template):
+    run_id = ask(template)
+    assert cancel_workflow_run(run_id)
+    assert set(step_statuses(run_id).values()) == {"cancelled"}
+    assert decide_approval(run_id, "ask", True, "olga") is None
+
+
+def test_values_pass_through_an_approval(template):
+    run_id = start({"a": node(template), "ask": approval(), "b": node(template)}, [edge("a", "ask"), edge("ask", "b")])[1]
+    execute("UPDATE workflow_run_nodes SET outputs = %s WHERE run_id = %s AND node_key = 'a'",
+            (encode_payload({"version": "17.9"}), run_id))
+    finish(run_id, "a")
+    decide_approval(run_id, "ask", True, "olga")
+    advance_workflows()
+    variables = execute("SELECT variables FROM history_jobs WHERE job_id = %s", (job_of(run_id, "b"),))[0][0][0]
+    assert json.loads(variables)["workflow_vars"] == {"version": "17.9"}
+
+
+def test_approval_notification(template, sent):
+    wanted = notification_rule("approvals", 1, "none", approval=1)
+    notification_rule("no workflows", 0, approval=1)
+    notification_rule("failures", 1, failed=1)
+    run_id = ask(template)
+    advance_workflows()
+    assert [message[0] for message in sent] == [wanted]
+    assert "approval needed" in sent[0][1] and f"#{run_id}" in sent[0][1] and "Check <it>" in sent[0][2]
+    cfg = {"base_url": "https://netpac.example.com/"}
+    _, text, html = notifications.build_approval_notification(cfg, 7, "wf", "admin", "Go?", "Check <it>", 24)
+    assert "https://netpac.example.com/workflows/runs/7" in text and "24 hour" in text
+    assert "Check &lt;it&gt;" in html and "<it>" not in html

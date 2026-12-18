@@ -27,7 +27,7 @@ from netpacapp.services.job_queue import resolve_job_hosts
 from netpacapp.services.netbox import load_inventory_vars
 from netpacapp.services.scheduling import load_jobs_from_db, trigger_schedule_job
 from netpacapp.services.templates import build_template_job
-from netpacapp.services.workflows import advance_workflows, cancel_workflow_run, save_workflow
+from netpacapp.services.workflows import advance_workflows, cancel_workflow_run, save_workflow, start_workflow
 from netpacapp.web.auth import auth_fingerprint, load_auth_row
 from netpacapp.web.extensions import limiter
 from netpacapp.web.views import metrics as metrics_view
@@ -622,10 +622,41 @@ def test_notification_rule_for_workflows(client):
     rule = {"name": "Workflows", "channel": "email", "target": "ops@example.com", "on_failed": "1"}
     post(client, "/settings/notifications/rules", rule)
     assert not execute_rows("SELECT rule_id FROM notification_rules WHERE name = 'Workflows'")
-    post(client, "/settings/notifications/rules", {**rule, "type_workflow": "1"})
-    rule_id, job_type, workflows = execute_rows(
-        "SELECT rule_id, job_type, workflows FROM notification_rules WHERE name = 'Workflows'")[0]
-    assert (job_type, workflows) == ("none", 1)
-    post(client, f"/settings/notifications/rules/edit/{rule_id}", {**rule, "type_python": "1"})
-    assert execute_rows("SELECT job_type, workflows FROM notification_rules WHERE rule_id = %s", (rule_id,))[0] == ("python", 0)
+    post(client, "/settings/notifications/rules", {**rule, "type_workflow": "1", "on_approval": "1"})
+    rule_id, job_type, workflows, on_approval = execute_rows(
+        "SELECT rule_id, job_type, workflows, on_approval FROM notification_rules WHERE name = 'Workflows'")[0]
+    assert (job_type, workflows, on_approval) == ("none", 1, 1)
+    post(client, f"/settings/notifications/rules/edit/{rule_id}", {**rule, "type_python": "1", "on_approval": "1"})
+    assert execute_rows("SELECT job_type, workflows, on_approval FROM notification_rules WHERE rule_id = %s",
+                        (rule_id,))[0] == ("python", 0, 0)
     execute("DELETE FROM notification_rules WHERE rule_id = %s", (rule_id,))
+
+
+def test_approval_in_the_web_interface(client, data):
+    template_id = execute_rows("SELECT template_id FROM playbook_templates WHERE name = 'Hello'")[0][0]
+    place = {"run_if": "any", "x": 0, "y": 0}
+    nodes = {"ask": {"name": "Go?", "kind": "approval", "template_id": None, "instructions": "Check </script> first", **place},
+             "run": {"name": "Hello", "template_id": template_id, **place}}
+    workflow_id, error = save_workflow(None, "With approval", "", nodes, [{"from": "ask", "to": "run", "on": "success"}], "admin")
+    assert error is None
+    run_id, error = start_workflow(workflow_id, "admin")
+    assert error is None
+    advance_workflows()
+
+    path = f"/workflows/runs/{run_id}"
+    decide = f"{path}/steps/ask/decide"
+    page = log_in(client, "vera").get(path).data.decode()
+    assert "CAN_DECIDE = false" in page and "Check </script>" not in page
+    assert "waiting for approval" in client.get("/workflows").data.decode()
+    step = "SELECT status FROM workflow_run_nodes WHERE run_id = %s AND node_key = 'ask'"
+    netpac.app.config["WTF_CSRF_ENABLED"] = False
+    try:
+        client.post(decide, data={"decision": "approve"})
+        assert execute_rows(step, (run_id,))[0][0] == "approval"
+        assert log_in(client, "admin").post(decide, data={"decision": "maybe"}).status_code == 400
+        client.post(decide, data={"decision": "approve", "comment": "ok"})
+    finally:
+        netpac.app.config["WTF_CSRF_ENABLED"] = True
+    assert execute_rows(step, (run_id,))[0][0] == "completed"
+    assert client.get(f"{path}/status").get_json()["nodes"]["ask"]["message"] == "Approved by admin: ok"
+    cancel_workflow_run(run_id)
