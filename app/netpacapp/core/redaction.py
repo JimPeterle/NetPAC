@@ -15,6 +15,15 @@ def history_variables(extra_vars, hidden_fields=(), **info):
     return json.dumps({"extra_vars": stored, **info, **({"redacted_fields": hidden} if hidden else {})})
 
 
+URL_LOGIN_RE = re.compile(r"(https?://)[^/\s]+@", re.IGNORECASE)
+
+
+def hide_url_login(text):
+    """Hides user name and password in URLs (https://user:password@host)."""
+
+    return URL_LOGIN_RE.sub(rf"\1{REDACTED_VALUE}@", text)
+
+
 CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 

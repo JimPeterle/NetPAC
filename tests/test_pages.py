@@ -9,6 +9,7 @@ import json
 import os
 import re
 import threading
+import time
 import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
@@ -623,6 +624,24 @@ def test_scheduler_start_removes_inactive_stored_schedules_without_reading_them(
     assert execute_rows("SELECT COUNT(*) FROM apscheduler_jobs WHERE id = 'stale-test'")[0][0] == 0
 
 
+def test_scheduler_start_catches_up_a_run_missed_during_the_restart():
+    minute = time.time() // 60 * 60
+    ids = {}
+    for name, missed_at in (("just missed", minute), ("too old", minute - 3600)):
+        ids[name] = str(execute("INSERT INTO schedule_jobs (script_name, user_id, target, variables, is_active, "
+                                "schedule_expression, job_type) VALUES ('late.py', 'admin', '', '{}', 1, '* * * * *', 'python')"))
+        execute("INSERT INTO apscheduler_jobs (id, next_run_time, job_state) VALUES (%s, %s, %s)", (ids[name], missed_at, b"old"))
+    try:
+        load_jobs_from_db()
+        times = dict(execute_rows("SELECT id, next_run_time FROM apscheduler_jobs"))
+        assert times[ids["just missed"]] == minute
+        assert times[ids["too old"]] > minute
+    finally:
+        for job_id in ids.values():
+            execute("DELETE FROM apscheduler_jobs WHERE id = %s", (job_id,))
+        execute("DELETE FROM schedule_jobs WHERE script_name = 'late.py'")
+
+
 def test_workflow_from_the_editor_to_the_run(client, data):
     template_id = execute_rows("SELECT template_id FROM playbook_templates WHERE name = 'Hello'")[0][0]
     graph = {"name": "Nightly <b>", "description": "", "edges": [{"from": "n1", "to": "n2", "on": "failure"}],
@@ -774,6 +793,8 @@ def test_git_token_is_only_kept_for_its_server(client, monkeypatch, tmp_path):
     assert stored
     post(client, "/settings/git", {**form, "repo_url": "https://git.example.com/b.git"})
     assert json.loads(config.read_text())["token_encrypted"] == stored
+    post(client, "/settings/git", {**form, "repo_url": "https://user:pw@git.example.com/a.git"})
+    assert json.loads(config.read_text())["repo_url"] == "https://git.example.com/b.git"
     post(client, "/settings/git", {**form, "repo_url": "https://other.example.com/a.git"})
     assert json.loads(config.read_text())["token_encrypted"] == ""
 

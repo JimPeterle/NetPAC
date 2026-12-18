@@ -14,6 +14,7 @@ from flask_login import current_user, login_required
 from netpacapp.core.config import GIT_DIR, PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS
 from netpacapp.core.environment import tool_env
 from netpacapp.core.logs import exec_logger, logger, sanitize_log
+from netpacapp.core.process import LIST_SECONDS, run_tool
 from netpacapp.core.paths import resolve_repo_path
 from netpacapp.core.redaction import history_variables
 from netpacapp.core.validation import forks_info, parse_extra_vars, parse_forks
@@ -190,11 +191,7 @@ def syntax_check(subpath):
 
     env = tool_env()
 
-    result = subprocess.run(
-        [ansible, '--syntax-check', target],
-        capture_output=True, text=True,
-        env=env
-    )
+    result = run_tool([ansible, '--syntax-check', target], env=env, timeout=LIST_SECONDS)
 
     if result.returncode == 0:
         flash(f"Syntax check passed — {subpath} is valid", "success")

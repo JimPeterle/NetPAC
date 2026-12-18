@@ -36,7 +36,7 @@ Everything the background services need lives in `app/netpacapp/core/` and `app/
 | `netpacapp/web/factory.py`, `extensions.py`, `templating.py` | Web interface only: `create_app()` (Flask configuration, ProxyFix, blueprints), login manager, CSRF, rate limiter, bcrypt, template filters and helpers |
 | `netpacapp/web/auth.py` | User object, `role_required`, `audit()` with user and IP of the request, session fingerprint |
 | `netpacapp/web/forms.py` | Form helpers used by several areas (secret choices, playbook target) |
-| `netpacapp/web/messages.py` | Shortens long error output for messages on the page |
+| `netpacapp/web/messages.py` | Messages on the page: shortens long error output, sums up updates |
 | `netpacapp/web/radius.py` | RADIUS login: settings, client, Message-Authenticator check (login and settings) |
 | `netpacapp/web/hooks.py` | Error page and the checks before every request (default password, long-running jobs) |
 | `netpacapp/web/views/*.py` | One blueprint per area; endpoints are named `<area>.<function>`, e.g. `url_for('health.index')` |
@@ -46,7 +46,7 @@ Everything the background services need lives in `app/netpacapp/core/` and `app/
 static test `tests/test_structure.py` checks this, that no module in `netpacapp/core/` and
 `netpacapp/services/` loads Flask, and that `netpacapp/web/` doesn't import `netpac.py`.
 Logic without database lives in small modules of `netpacapp/core/` (`roles.py`, `validation.py`,
-`redaction.py`, `migrations.py`) and `netpacapp/services/` (`survey.py`, `host_vars.py`, `netbox_sync.py`,
+`cron.py`, `process.py`, `redaction.py`, `migrations.py`) and `netpacapp/services/` (`survey.py`, `host_vars.py`, `netbox_sync.py`,
 `secret_backends.py`, `metrics.py`, …); `netpacapp/web/api_rules.py` checks the REST API input.
 
 The version is set in `app/netpacapp/core/config.py` (`APP_VERSION`).
@@ -81,7 +81,7 @@ Five test files need a MariaDB and run only on GitHub Actions (locally they are 
 | `tests/test_api_db.py` | Uses the REST API with tokens of different roles: only operators and admins get in (not the local user `admin`), jobs only start with a token that allows it, variables that could run commands are refused, every change works and is in the audit log |
 | `tests/test_pages.py` | Imports NetPAC with a real database, fills in test data and opens every page as admin and as viewer; a page with an error (500) fails the test and shows the end of `netpac.log` |
 | `tests/test_workflows_db.py` | Saves and runs workflows: order of the steps, rollback after an error, cancelling, values passed between steps, approvals, notifications |
-| `tests/test_services_db.py` | Git sync between branches, job output, jobs that can't start, schedules of the same script |
+| `tests/test_services_db.py` | Git sync between branches, job output, jobs that can't start, schedules: weekdays, late runs, several of the same script |
 
 The job `database` in `tests.yml` runs them with MariaDB 10.11 and 11.8 and installs the same Ubuntu
 packages as `setup.sh`. New pages without URL parameters are tested automatically.

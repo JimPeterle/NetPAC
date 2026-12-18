@@ -2,7 +2,6 @@
 
 import json
 import os
-import subprocess
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -11,6 +10,7 @@ from netpacapp.core.config import GIT_DIR, SCRIPTS_DIR
 from netpacapp.core.crypto import encryption
 from netpacapp.core.logs import exec_logger, logger, sanitize_log
 from netpacapp.core.paths import resolve_repo_path
+from netpacapp.core.redaction import hide_url_login
 from netpacapp.core.validation import parse_var_count
 from netpacapp.services.git_sync import build_git_env, load_git_config, sync_repository
 from netpacapp.services.job_queue import enqueue_job
@@ -147,18 +147,16 @@ def sync():
         ok, error = sync_repository(repo_url, branch, GIT_DIR, git_env)
 
         if ok:
-            logger.info(f"Git sync successful by {current_user.id}: {repo_url} @ {branch}")
-            audit("git.sync", repo_url, f"branch: {branch}")
+            logger.info(f"Git sync successful by {current_user.id}: {hide_url_login(repo_url)} @ {branch}")
+            audit("git.sync", hide_url_login(repo_url), f"branch: {branch}")
             flash("Git sync successful", "success")
         else:
-            safe_stderr = error.replace(token, "***") if token else error
+            safe_stderr = hide_url_login(error.replace(token, "***") if token else error)
             logger.error(f"Git sync failed for {current_user.id}: {safe_stderr}")
             flash(f"Sync failed: {error_excerpt(safe_stderr)}", "danger")
 
-    except subprocess.TimeoutExpired:
-        flash("Git sync timed out", "danger")
     except Exception as e:
-        safe_err = str(e).replace(token, "***") if token else str(e)
+        safe_err = hide_url_login(str(e).replace(token, "***") if token else str(e))
         logger.error(f"Git sync error: {safe_err}")
         flash(f"Error sync: {error_excerpt(safe_err)}", "danger")
 

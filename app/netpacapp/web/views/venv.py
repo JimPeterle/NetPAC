@@ -3,7 +3,6 @@
 import json
 import os
 import re
-import subprocess
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -11,8 +10,9 @@ from flask_login import current_user, login_required
 from netpacapp.core.config import VENV_DIR
 from netpacapp.core.environment import tool_env
 from netpacapp.core.logs import logger, sanitize_log
+from netpacapp.core.process import LIST_SECONDS, PAGE_TOOL_SECONDS, run_for_each, run_tool
 from netpacapp.web.auth import audit, role_required
-from netpacapp.web.messages import error_excerpt
+from netpacapp.web.messages import error_excerpt, update_messages
 
 bp = Blueprint("venv", __name__)
 
@@ -35,11 +35,7 @@ def index():
     if venv_exists:
         env = tool_env()
 
-        result = subprocess.run(
-            [VENV_PIP, 'list', '--format=json'],
-            capture_output=True, text=True,
-            env=env
-        )
+        result = run_tool([VENV_PIP, 'list', '--format=json'], env=env, timeout=LIST_SECONDS)
         if result.returncode == 0:
             packages = json.loads(result.stdout)
 
@@ -64,11 +60,7 @@ def install():
 
     env = tool_env()
 
-    result = subprocess.run(
-        [VENV_PIP, 'install', package],
-        capture_output=True, text=True,
-        env=env
-    )
+    result = run_tool([VENV_PIP, 'install', package], env=env)
 
     if result.returncode == 0:
         logger.info(f"venv package '{sanitize_log(package)}' installed by {current_user.id}")
@@ -99,11 +91,7 @@ def uninstall():
 
     env = tool_env()
 
-    result = subprocess.run(
-        [VENV_PIP, 'uninstall', '-y', package],
-        capture_output=True, text=True,
-        env=env
-    )
+    result = run_tool([VENV_PIP, 'uninstall', '-y', package], env=env)
 
     if result.returncode == 0:
         logger.info(f"venv package '{sanitize_log(package)}' removed by {current_user.id}")
@@ -134,11 +122,7 @@ def update():
 
     env = tool_env()
 
-    result = subprocess.run(
-        [VENV_PIP, 'install', '--upgrade', package],
-        capture_output=True, text=True,
-        env=env
-    )
+    result = run_tool([VENV_PIP, 'install', '--upgrade', package], env=env)
 
     if result.returncode == 0:
         logger.info(f"venv package '{sanitize_log(package)}' updated by {current_user.id}")
@@ -159,23 +143,19 @@ def update_all():
 
     env = tool_env()
 
-    result = subprocess.run(
-        [VENV_PIP, 'list', '--outdated', '--format=json'],
-        capture_output=True, text=True,
-        env=env
-    )
+    result = run_tool([VENV_PIP, 'list', '--outdated', '--format=json'], env=env, timeout=PAGE_TOOL_SECONDS / 2)
     
     if result.returncode == 0:
         outdated = json.loads(result.stdout)
-        for pkg in outdated:
-            subprocess.run(
-                [VENV_PIP, 'install', '--upgrade', pkg['name']],
-                capture_output=True, text=True,
-                env=env
-            )
-        logger.info(f"venv: {len(outdated)} packages updated by {current_user.id}")
-        audit("venv.update_all", None, f"{len(outdated)} packages")
-        flash(f"Updated {len(outdated)} packages", "success")
+        done, failed, skipped = run_for_each([pkg['name'] for pkg in outdated],
+                                             lambda name: [VENV_PIP, 'install', '--upgrade', name], env,
+                                             PAGE_TOOL_SECONDS / 2)
+        for name, error in failed.items():
+            logger.error(f"venv package '{sanitize_log(name)}' update failed (by {current_user.id}): {sanitize_log(error)}")
+        logger.info(f"venv: {len(done)} of {len(outdated)} packages updated by {current_user.id}")
+        audit("venv.update_all", None, f"{len(done)} of {len(outdated)} packages")
+        for text, category in update_messages("packages", done, failed, skipped):
+            flash(text, category)
     else:
         logger.error(f"venv update check failed (by {current_user.id}): {sanitize_log(result.stderr)}")
         flash("Failed to check for updates", "danger")
