@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from netpacapp.services.workflow_values import MAX_OUTPUT_BYTES, parse_outputs, read_output_file, value_env, values_yaml
+from netpacapp.services.workflow_values import MAX_OUTPUT_BYTES, extra_vars_yaml, parse_outputs, read_output_file, value_env, values_yaml
 
 CALLBACK_DIR = Path(__file__).resolve().parent.parent / "app" / "netpacapp" / "ansible_plugins" / "callback"
 
@@ -70,3 +70,27 @@ def test_values_pass_through_ansible(tmp_path):
     values = json.loads(out.read_text())
     assert values["banner"] == values["inner"] == banner
     assert int(values["count"]) == 4
+
+
+def test_only_untrusted_extra_vars_are_marked():
+    text = extra_vars_yaml({"own": "{{ 1 + 1 }}", "typed": "{{ 2 + 2 }}", "flag": "yes"}, ["typed"])
+    tags = {key.value: value.tag for key, value in yaml.compose(text).value}
+    assert tags == {"own": "tag:yaml.org,2002:str", "typed": "!unsafe", "flag": "tag:yaml.org,2002:str"}
+
+
+@pytest.mark.skipif(not shutil.which("ansible-playbook"), reason="needs Ansible")
+def test_typed_template_is_not_executed(tmp_path):
+    marker = tmp_path / "hacked"
+    (tmp_path / "vars.yml").write_text(extra_vars_yaml({"own": "{{ 40 + 2 }}", "typed": f"{{{{ lookup('pipe', 'touch {marker}') }}}}"}, ["typed"]))
+    (tmp_path / "play.yml").write_text("""
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.debug:
+        msg: "own={{ own }} typed={{ typed }}"
+""")
+    result = subprocess.run(["ansible-playbook", "-i", "localhost,", str(tmp_path / "play.yml"), "-e", f"@{tmp_path}/vars.yml"],
+                            capture_output=True, text=True)
+    assert result.returncode == 0 and "own=42" in result.stdout, result.stdout + result.stderr
+    assert not marker.exists()

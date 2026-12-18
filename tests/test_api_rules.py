@@ -3,7 +3,8 @@ from datetime import datetime
 import pytest
 
 from netpacapp.web.api_rules import (TOKEN_PREFIX, bearer_token, clean_group, clean_host, clean_launch, clean_vars, hash_token,
-                       job_to_dict, may_create_token, may_use_api, new_token, token_expiry, validate_token_name, vars_to_dict)
+                       job_to_dict, may_create_token, may_use_api, new_token, token_expiry, validate_token_name, variables_problem, vars_to_dict)
+from netpacapp.services.host_vars import dump_vars, group_vars, load_host_vars
 
 
 def test_new_token_is_random_and_only_hash_is_stored():
@@ -140,3 +141,46 @@ def test_job_to_dict():
     assert job["status"] == "queued" and job["started_at"] is None and job["template"] == "Update" and "password" not in job
     assert job_to_dict((*row[:5], "running", *row[6:]))["started_at"] == "2026-12-18T14:03:11"
     assert job_to_dict((*row[:10], "broken"))["template"] is None
+
+
+@pytest.mark.parametrize("variables", [
+    {"ntp_server": "10.0.0.1", "vlans": [{"id": 10, "name": "mgmt"}], "note": "100 % {ok}"},
+    {"ansible_host": "10.0.0.1", "ansible_port": 2222, "ansible_user": "DOM\\netops", "ansible_password": "x y"},
+    {"ansible_host": "2001:db8::1", "ansible_connection": "ansible.netcommon.network_cli", "ansible_network_os": "cisco.ios.ios"},
+    {"ansible_host": "::ffff:10.0.0.1", "ansible_become": True, "ansible_become_method": "enable"},
+])
+def test_usual_variables_are_accepted(variables):
+    assert variables_problem(load_host_vars(dump_vars(variables)), {}) is None
+
+
+@pytest.mark.parametrize("variables", [
+    {"ansible_ssh_common_args": "-o ProxyCommand=id"}, {"ansible_ssh_executable": "/tmp/x"}, {"ansible_python_interpreter": "/tmp/x"},
+    {"ansible_connection": "local"}, {"ansible_host": "localhost"}, {"ansible_host": "127.0.0.1"}, {"ansible_host": "::1"},
+    {"ansible_host": "-oProxyCommand=id"}, {"ansible_user": "-x"}, {"ansible_port": "22 -x"}, {"ansible_host": ["r1"]},
+    {"note": "{{ lookup('pipe', 'id') }}"}, {"a": [{"b": "{% if 1 %}"}]}, {"a": {"{{ x }}": 1}},
+])
+def test_variables_that_could_run_commands_are_refused(variables):
+    assert variables_problem(load_host_vars(dump_vars(variables)), {})
+
+
+@pytest.mark.parametrize("value", ["['{' '{ lookup() }}']", "['\\x7b\\x7b x }}']"])
+def test_group_variables_are_checked_as_ansible_gets_them(value):
+    # lists are read as Python literals, so the template only appears after reading
+    text, error = clean_vars({"a": value})
+    assert error is None and "{{" not in text
+    assert variables_problem(group_vars(text), {})
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r", "\u2028", "\x0b", "\x85"])
+def test_group_variable_cannot_add_a_second_one(separator):
+    assert clean_vars({"a": f"x{separator}ansible_ssh_common_args=y"})[1]
+
+
+def test_stored_variables_can_be_sent_back():
+    stored = {"ansible_connection": "local", "name": "{{ inventory_hostname }}"}
+    assert variables_problem({**stored, "a": "b"}, stored) is None
+    assert variables_problem({**stored, "name": "{{ other }}"}, stored)
+
+
+def test_netpac_server_is_no_host():
+    assert clean_host({"hostname": "LocalHost"})[1] and clean_host({"hostname": "127.0.0.1"}, partial=True)[1]

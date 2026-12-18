@@ -23,7 +23,7 @@ from netpacapp.services.job_queue import encode_payload
 from netpacapp.services.job_secrets import prepare_job_secrets, remove_temp_files, write_private_file
 from netpacapp.services.netbox import load_inventory_vars
 from netpacapp.services.notifications import notify_job_finished
-from netpacapp.services.workflow_values import read_output_file, value_env, values_yaml
+from netpacapp.services.workflow_values import extra_vars_yaml, read_output_file, value_env, values_yaml
 
 
 JOB_TIMEOUT_SECONDS = 4 * 3600
@@ -359,8 +359,11 @@ def execute_script_background(job_id, filename, target, variables, use_venv, sec
 
 
 def execute_playbook_background(job_id, filename, target, extra_vars_str, secret_1, secret_2, secret_3, dry_run=False, forks=None,
-                                workflow_vars=None):
-    """Runs a playbook and stores output and result in the job history (workflow_vars: see execute_script_background)."""
+                                workflow_vars=None, untrusted_vars=None):
+    """Runs a playbook and stores output and result in the job history (workflow_vars: see execute_script_background).
+
+    untrusted_vars: names of extra vars in which Ansible must not run templates.
+    """
 
     exec_logger.info(f"Background executing playbook: {filename}" + (" (DRY RUN)" if dry_run else ""))
 
@@ -471,7 +474,7 @@ def execute_playbook_background(job_id, filename, target, extra_vars_str, secret
         if extra_vars_str:
             fd, temp_extra_vars = tempfile.mkstemp(prefix="netpac_extra_vars_", suffix=".json")
             with os.fdopen(fd, "w") as f:
-                f.write(extra_vars_str)
+                f.write(extra_vars_yaml(json.loads(extra_vars_str), untrusted_vars) if untrusted_vars else extra_vars_str)
             args += ['-e', f"@{temp_extra_vars}"]
 
         output_file = None

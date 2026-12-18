@@ -7,9 +7,10 @@ from flask import Blueprint, g, jsonify, request, url_for
 
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
-from netpacapp.services.host_vars import dump_vars, load_host_vars
+from netpacapp.services.host_vars import dump_vars, group_vars, load_host_vars
 from netpacapp.services.netbox_sync import load_data
-from netpacapp.web.api_rules import bearer_token, clean_group, clean_host, hash_token, may_use_api, vars_to_dict
+from netpacapp.web.api_rules import (bearer_token, clean_group, clean_host, hash_token, may_use_api, variables_problem,
+                                     vars_to_dict)
 from netpacapp.web.auth import audit
 from netpacapp.web.extensions import csrf, get_real_ip, limiter
 
@@ -189,6 +190,8 @@ def create_host():
     """API: creates a host."""
 
     values, error = clean_host(api_json_body())
+    if not error:
+        error = variables_problem(load_host_vars(dump_vars(values["vars"])), {})
     if error:
         return api_error(400, error)
 
@@ -260,6 +263,10 @@ def update_host(hostname):
             locked = [field for field in ("hostname", "description") if field in values and values[field] != host[field]]
             if locked:
                 return api_error(409, f"{' and '.join(locked)} of '{host['hostname']}' come from NetBox and can't be changed here")
+        if "vars" in values:
+            error = variables_problem(load_host_vars(dump_vars(values["vars"])), host["vars"])
+            if error:
+                return api_error(400, error)
         new_name = values.get("hostname", host["hostname"])
         existing = api_load_host(cur, new_name)
         if existing and existing["id"] != host["id"]:
@@ -342,6 +349,8 @@ def create_group():
     """API: creates a group."""
 
     values, error = clean_group(api_json_body())
+    if not error:
+        error = variables_problem(group_vars(values["ansible_vars"]), {})
     if error:
         return api_error(400, error)
 
@@ -399,6 +408,10 @@ def update_group(name):
         group = api_load_group(cur, name)
         if not group:
             return api_error(404, f"Group '{name}' not found")
+        cur.execute("SELECT ansible_vars FROM host_groups WHERE group_id = %s", (group["id"],))
+        error = variables_problem(group_vars(values["ansible_vars"]), group_vars(cur.fetchone()[0]))
+        if error:
+            return api_error(400, error)
         cur.execute("UPDATE host_groups SET ansible_vars = %s WHERE group_id = %s", (values["ansible_vars"], group["id"]))
         conn.commit()
         updated = api_load_group(cur, group["name"])

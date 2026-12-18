@@ -4,7 +4,7 @@ import json
 
 from netpacapp.core.redaction import REDACTED_VALUE, SENSITIVE_VAR_RE, history_variables
 from netpacapp.core.validation import forks_info, parse_extra_vars
-from netpacapp.services.survey import collect_survey_values, survey_defaults_form, survey_env_value
+from netpacapp.services.survey import collect_survey_values, survey_defaults_form, survey_env_value, untrusted_names
 
 
 def build_template_job(cur, template_id, form=None, given=()):
@@ -38,8 +38,11 @@ def build_template_job(cur, template_id, form=None, given=()):
            "secrets_json": json.dumps({"secret_1": secret_1 or "", "secret_2": secret_2 or "", "secret_3": secret_3 or ""})}
     if job_type == "ansible":
         extra_vars = {**parse_extra_vars(extra_vars_raw), **survey}
-        job["payload"] = {"extra_vars": json.dumps(extra_vars) if extra_vars else "", **forks_info(forks)}
-        job["variables"] = history_variables(extra_vars, hidden, template=name, **forks_info(forks))
+        untrusted = untrusted_names(fields, survey)
+        # also kept in the history: a re-run has to treat the values the same way
+        info = {**forks_info(forks), **({"untrusted_vars": untrusted} if untrusted else {})}
+        job["payload"] = {"extra_vars": json.dumps(extra_vars) if extra_vars else "", **info}
+        job["variables"] = history_variables(extra_vars, hidden, template=name, **info)
     else:
         args = [line.strip() for line in (script_args or "").splitlines() if line.strip()]
         script_vars = {"varCount": len(args), **{f"variable{i}": arg for i, arg in enumerate(args, 1)}}

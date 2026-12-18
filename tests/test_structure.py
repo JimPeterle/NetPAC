@@ -272,3 +272,9 @@ def test_project_modules_compile():
     for path in python_files():
         compile(path.read_text(), str(path), "exec")
     assert sys.version_info >= (3, 10)
+
+
+def test_setup_script_finds_the_application():
+    text = (APP_DIR.parent / "maintenance" / "setup.sh").read_text(encoding="utf-8")
+    checked = re.search(r'if \[ ! -f "([^"$]+)" \]', text).group(1)
+    assert (APP_DIR.parent / checked).is_file()

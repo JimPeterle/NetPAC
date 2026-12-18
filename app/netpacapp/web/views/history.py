@@ -222,7 +222,8 @@ def rerun_failed(job_id):
     target = ",".join(failed_hosts)
     # the new job is not a step of the workflow run
     shown = {k: v for k, v in variables.items() if k not in ("workflow", "workflow_run")}
-    payload = {"extra_vars": extra_vars_str, "workflow_vars": workflow_vars or None, **forks_info(variables.get("forks"))}
+    payload = {"extra_vars": extra_vars_str, "workflow_vars": workflow_vars or None,
+               "untrusted_vars": variables.get("untrusted_vars"), **forks_info(variables.get("forks"))}
     new_job_id = enqueue_job(script_name, current_user.id, target, json.dumps({**shown, "rerun_of": job_id}), credential,
                              'ansible', payload, dry_run)
 

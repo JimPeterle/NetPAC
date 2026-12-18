@@ -11,6 +11,8 @@ import re
 import threading
 import urllib.parse
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -30,6 +32,7 @@ from netpacapp.services.templates import build_template_job
 from netpacapp.services.workflows import advance_workflows, cancel_workflow_run, save_workflow, start_workflow
 from netpacapp.web.auth import auth_fingerprint, load_auth_row
 from netpacapp.web.extensions import limiter
+from netpacapp.web.views import login
 from netpacapp.web.views import metrics as metrics_view
 from netpacapp.web.views.playbooks import graph_file_name
 
@@ -208,6 +211,47 @@ def test_template_passes_forks_to_the_job(data):
     assert error is None
     assert job["payload"]["forks"] == 20
     assert '"forks": 20' in job["variables"]
+
+
+def test_typed_survey_text_is_marked_untrusted(data):
+    template_id = execute("""
+        INSERT INTO playbook_templates (name, playbook_path, job_type, target, extra_vars, created_by)
+        VALUES ('Typed', 'site.yml', 'ansible', 'core', 'own={{ 1 + 1 }}', 'admin')
+    """)
+    execute("INSERT INTO template_fields (template_id, var_name, label, field_type) VALUES (%s, 'note', 'Note', 'text')", (template_id,))
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            job, error = build_template_job(cur, template_id, {"field_note": "{{ x }}"})
+    finally:
+        conn.close()
+    assert error is None
+    # the history keeps it too, for a re-run
+    assert job["payload"]["untrusted_vars"] == json.loads(job["variables"])["untrusted_vars"] == ["note"]
+
+
+def test_radius_name_in_another_spelling_is_the_same_account(client, monkeypatch):
+    execute("INSERT INTO user (name, method, role, totp_secret, totp_confirmed) VALUES ('rita', 'radius', 'admin', 'JBSWY3DPEHPK3PXP', 1)")
+
+    class Server:
+        """Accepts every login."""
+
+        def CreateAuthPacket(self, **_):
+            return MagicMock()
+
+        def SendPacket(self, _):
+            return SimpleNamespace(code=login.pyrad.packet.AccessAccept)
+
+    monkeypatch.setattr(login, "load_radius_config", lambda: {"server_host": "r", "server_port": 1812, "timeout": 1})
+    monkeypatch.setattr(login, "get_radius_secret", lambda: "secret")
+    monkeypatch.setattr(login, "make_radius_client", lambda *_: Server())
+    monkeypatch.setattr(login, "radius_reply_is_authentic", lambda *_: True)
+    monkeypatch.setitem(netpac.app.config, "WTF_CSRF_ENABLED", False)
+    for name, target in (("rita", "/totp/verify"), ("RITA", "/totp/verify"), ("rita@example.com", "/"), ("ronja", "/totp/setup")):
+        response = client.post("/", data={"username": name, "password": "x", "auth_mode": "radius"})
+        assert location_path(response) == target, name
+    assert [row[0] for row in execute_rows("SELECT name FROM user WHERE name LIKE 'r%' OR name LIKE 'R%' ORDER BY name")
+            if row[0].lower().startswith(("rita", "ronja"))] == ["rita", "ronja"]
 
 
 def test_graph_names_differ_for_similar_paths():

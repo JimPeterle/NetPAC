@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 from netpacapp.core.roles import PROTECTED_ADMIN, effective_role, role_at_least
 from netpacapp.core.validation import parse_extra_vars, validate_hostname
+from netpacapp.services.netbox_sync import RESERVED_NAMES, is_loopback
 
 
 TOKEN_PREFIX = "nppat-"
@@ -107,7 +108,8 @@ def clean_vars(value):
             val = str(val)
         elif not isinstance(val, str):
             return None, f"Value of '{key}' must be a string, number or boolean"
-        if "\n" in val or "\r" in val:
+        # splitlines() as when reading: it also splits at characters like U+2028
+        if len(val.splitlines()) > 1:
             return None, f"Value of '{key}' must be a single line"
         lines.append(f"{key}={val.strip()}")
     return "\n".join(lines), None
@@ -127,6 +129,68 @@ def clean_host_vars(value):
     if len(json.dumps(value)) > MAX_HOST_VARS_BYTES:
         return None, f"vars are too large (max. {MAX_HOST_VARS_BYTES // 1024} KB)"
     return value, None
+
+
+CONNECTION_TYPES = {"ssh", "paramiko", "paramiko_ssh", "network_cli", "netconf", "httpapi", "winrm", "psrp"}
+
+TEMPLATE_MARKS = ("{{", "{%", "{#")
+
+
+def is_remote_address(value):
+    """True for a hostname or IP address that isn't the NetPAC server itself."""
+
+    text = str(value)
+    if text.lower() in RESERVED_NAMES or is_loopback(text):
+        return False
+    return validate_hostname(text) is None or bool(re.match(r"^::?[0-9A-Fa-f:.]+\Z", text))
+
+
+# The 'ansible_…' variables the API accepts, each with the check of its value. All others are refused:
+# many of them make Ansible run a program on the NetPAC server (e.g. ansible_ssh_common_args)
+ANSIBLE_VAR_CHECKS = {
+    "ansible_host": is_remote_address,
+    "ansible_port": lambda value: bool(re.match(r"^[0-9]{1,5}\Z", str(value))),
+    "ansible_user": lambda value: bool(re.match(r"^[A-Za-z0-9_][A-Za-z0-9_.@\\$-]*\Z", str(value))),
+    "ansible_password": lambda value: isinstance(value, (str, int, float)),
+    "ansible_network_os": lambda value: bool(re.match(r"^[A-Za-z0-9_.]+\Z", str(value))),
+    "ansible_connection": lambda value: str(value).removeprefix("ansible.netcommon.") in CONNECTION_TYPES,
+    "ansible_become": lambda value: str(value).lower() in ("true", "false", "yes", "no", "1", "0"),
+    "ansible_become_method": lambda value: value in ("enable", "ansible.netcommon.enable", "sudo"),
+    "ansible_become_password": lambda value: isinstance(value, (str, int, float)),
+}
+
+
+def has_template(value):
+    """True if a value contains a Jinja template anywhere, also in lists, objects and their keys."""
+
+    if isinstance(value, str):
+        return any(mark in value for mark in TEMPLATE_MARKS)
+    if isinstance(value, dict):
+        return any(has_template(key) or has_template(item) for key, item in value.items())
+    if isinstance(value, list):
+        return any(has_template(item) for item in value)
+    return False
+
+
+def variables_problem(variables, stored):
+    """Returns why variables sent to the API are refused, or None.
+
+    A token must not be able to run commands on the NetPAC server. Both arguments are the variables as Ansible
+    gets them (not as they were sent); variables that are already stored with the same value stay allowed.
+    """
+
+    for name, value in variables.items():
+        if name in stored and stored[name] == value:
+            continue
+        if has_template(value):
+            return f"'{name}' contains a template ({{{{ … }}}}) — templates can only be set in the web interface"
+        if name.startswith("ansible_"):
+            check = ANSIBLE_VAR_CHECKS.get(name)
+            if check is None:
+                return f"'{name}' can only be set in the web interface"
+            if not check(value):
+                return f"Invalid value for '{name}'"
+    return None
 
 
 def unknown_fields(data, allowed):
@@ -154,6 +218,8 @@ def clean_host(data, partial=False):
         error = validate_hostname(hostname)
         if error:
             return None, error
+        if hostname.lower() in RESERVED_NAMES:
+            return None, f"'{hostname}' is the NetPAC server itself and can only be added in the web interface"
         values["hostname"] = hostname
 
     if "description" in data:
