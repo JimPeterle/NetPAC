@@ -2478,6 +2478,15 @@ a.group-chip:hover { border-color: var(--accent); }
     margin-bottom: 0.5rem;
 }
 
+/* Long text in a table: one line that ends with … */
+.cell-cut {
+    display: block;
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .card-head-plain {
     margin: 0;
     padding: 1rem 1.5rem;

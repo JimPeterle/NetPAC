@@ -3,7 +3,6 @@
 {% block title %}History #{{ job.job_id }} - NetPAC{% endblock %}
 
 {% block content %}
-{% block job_header %}
 <div class="page-header">
     <div class="page-header-content">
         <h1 class="page-title">History #{{ job.job_id }}</h1>
@@ -25,7 +24,6 @@
         {% endif %}
     </div>
 </div>
-{% endblock %}
 
 <div style="display: flex; gap: 0.5rem; margin-bottom: 1rem; border-bottom: 1px solid var(--border);">
     <button type="button" id="tabBtnOutput" class="action-button action-button-primary" style="border-radius: 8px 8px 0 0; border-bottom: none;" onclick="switchTab('output')">
