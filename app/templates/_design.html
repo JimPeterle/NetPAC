@@ -1,0 +1,2 @@
+{# Preview of the new design, see web/views/design.py #}
+{% if request.cookies.get('netpac_design') == 'new' %}<link rel="stylesheet" href="{{ static_file('design-new.css') }}">{% endif %}
