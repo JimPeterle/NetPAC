@@ -15,7 +15,7 @@ from netpacapp.core.validation import parse_var_count
 from netpacapp.services.git_sync import build_git_env, load_git_config
 from netpacapp.services.job_queue import enqueue_job
 from netpacapp.services.repo_files import file_entry, list_dir_entries, repo_file_entries, sort_entries
-from netpacapp.web.auth import audit, role_required
+from netpacapp.web.auth import audit, role_required, safe_back_url
 from netpacapp.web.forms import load_secret_choices
 
 bp = Blueprint("scripts", __name__)
@@ -120,7 +120,7 @@ def run(subpath):
 @login_required
 @role_required("operator")
 def sync():
-    """Clones or pulls the configured Git repository."""
+    """Clones or pulls the configured Git repository; used by the script and the playbook page and returns to either."""
 
     git_config  = load_git_config()
     repo_url    = git_config.get("repo_url", "")
@@ -130,7 +130,7 @@ def sync():
 
     if not repo_url:
         flash("No Git repository has been configured. Please set it up in the settings first.", "warning")
-        return redirect(url_for("scripts.index"))
+        return redirect(safe_back_url("scripts.index"))
     
     token = ""
     if token_enc and encryption.is_available():
@@ -139,7 +139,7 @@ def sync():
         except Exception as e:
             logger.error(f"Error decrypting git token: {e}")
             flash("Error decrypting git token", "danger")
-            return redirect(url_for("scripts.index"))
+            return redirect(safe_back_url("scripts.index"))
 
     git_env = build_git_env(token)
 
@@ -179,4 +179,4 @@ def sync():
         logger.error(f"Git sync error: {safe_err}")
         flash(f"Error sync: {safe_err}", "danger")
 
-    return redirect(url_for("scripts.index"))
+    return redirect(safe_back_url("scripts.index"))
