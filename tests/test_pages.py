@@ -510,6 +510,14 @@ def test_metrics_endpoint_and_counters_survive_the_cleanup(client):
 
     for kind in ("dashboard", "alerts"):
         assert log_in(client, "admin").get(f"/settings/metrics/download/{kind}").status_code == 200
+
+    # After a reload the token is hidden but still valid, until it is deleted
+    page = log_in(client, "admin").get("/settings?tab=metrics").data.decode()
+    assert token not in page and "Token saved" in page and "Delete token" in page
+    post(client, "/settings/metrics/token/delete")
+    assert metrics_text(client, token).status_code == 401
+    page = log_in(client, "admin").get("/settings?tab=metrics").data.decode()
+    assert "No token yet" in page and "Delete token" not in page
     post(client, "/settings/metrics", {})
 
 

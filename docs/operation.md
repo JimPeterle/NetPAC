@@ -78,14 +78,78 @@ NetPAC can offer its state in the Prometheus format at `https://<server>/metrics
 doesn't store or show this data over time: you need your own Prometheus (or a compatible system such as
 VictoriaMetrics, Grafana Alloy, Zabbix or Checkmk) and, for dashboards, your own Grafana.
 
-1. **Settings → Metrics**: enable the endpoint and create a token. The token can only read the metrics
-   and is shown once; a new token replaces the old one.
-2. Save the token on the Prometheus server, e.g. in `/etc/prometheus/netpac_token`, and add the
-   scrape job shown on the page (`authorization.credentials_file`). With a self-signed certificate,
-   copy it to the Prometheus server and set `tls_config.ca_file`.
-3. Optional: download the **Grafana dashboard** and the **alert rules** on the same page (also in the
-   repository under `monitoring/`). Import the dashboard in Grafana under *Dashboards → New → Import*,
-   add the rules to `rule_files` in `prometheus.yml`.
+### Set up Prometheus
+
+These steps are for a Prometheus installed as a package (`apt install prometheus`).
+
+1. In NetPAC under **Settings → Metrics**, enable the endpoint and create a token.
+2. Save the token on the Prometheus server, readable only by Prometheus:
+
+   ```bash
+   sudo nano /etc/prometheus/netpac_token
+   sudo chown prometheus:prometheus /etc/prometheus/netpac_token
+   sudo chmod 600 /etc/prometheus/netpac_token
+   ```
+
+3. Add this job under `scrape_configs:` in `/etc/prometheus/prometheus.yml`. Keep the name `netpac`, the
+   alert rules use it:
+
+   ```yaml
+     - job_name: netpac
+       scheme: https
+       scrape_interval: 60s
+       authorization:
+         credentials_file: /etc/prometheus/netpac_token
+       static_configs:
+         - targets: ['netpac.example.com']
+       # with a self-signed certificate: copy it to the Prometheus server and add
+       # tls_config:
+       #   ca_file: /etc/prometheus/netpac.crt
+   ```
+
+4. Check the file and restart Prometheus:
+
+   ```bash
+   sudo promtool check config /etc/prometheus/prometheus.yml
+   sudo systemctl restart prometheus
+   ```
+
+5. After about a minute, `up{job="netpac"}` must be `1`:
+
+   ```bash
+   curl -s 'http://localhost:9090/api/v1/query?query=up'
+   ```
+
+If it is `0`, this shows the reason:
+
+```bash
+curl -s http://localhost:9090/api/v1/targets | grep -o '"lastError":"[^"]*"'
+```
+
+| Error | Cause |
+|---|---|
+| 401 | Wrong token, or it was replaced or deleted in NetPAC |
+| 404 | The endpoint is disabled |
+| x509 / certificate | The certificate isn't trusted or is issued for another name, see `tls_config` |
+| connection refused / timeout | Wrong address, or a firewall blocks the connection |
+
+### Grafana dashboard and alert rules
+
+Both can be downloaded under **Settings → Metrics** and are in the repository under `monitoring/`.
+
+- **Dashboard:** import it in Grafana under *Dashboards → New → Import* and select your Prometheus data source.
+- **Alert rules:** save the file on the Prometheus server and add it to `rule_files` in `prometheus.yml`.
+
+### Token
+
+The token can only read the metrics. It is shown once, because NetPAC stores only a hash of it; it stays valid
+until it is replaced or deleted:
+
+- **Create new token** replaces it; the old token stops working at once.
+- **Delete token** removes it without creating a new one.
+- Disabling the endpoint keeps the token: it works again when the endpoint is enabled.
+
+### Available metrics
 
 Without a valid token the endpoint answers 401; while it is disabled, 404. Values are computed from the
 database and refreshed at most every 10 seconds.

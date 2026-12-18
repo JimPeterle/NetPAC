@@ -828,15 +828,32 @@
             {% endif %}
             <p class="settings-description mb-12">
                 Prometheus sends the token as Bearer token. It can only read the metrics, nothing else.
-                {% if not metrics_config.token_set %}<strong>No token yet — the endpoint answers 401 until you create one.</strong>{% endif %}
             </p>
-            <form method="POST" action="{{ url_for('metrics.create_token') }}" class="mb-24"
-                  {% if metrics_config.token_set %}onsubmit="return confirm('Create a new token? The current token stops working.');"{% endif %}>
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-                <button type="submit" class="action-button action-button-secondary">
-                    <span>{{ 'Create new token' if metrics_config.token_set else 'Create token' }}</span>
-                </button>
-            </form>
+            {% if metrics_config.token_set %}
+            <p class="settings-description mb-12">
+                <span class="status-badge status-success">Token saved</span>
+                Only a hash is stored in the database, so NetPAC can't show the token again. It stays valid until you
+                create a new one (this replaces the old token) or delete it.
+            </p>
+            {% else %}
+            <p class="settings-description mb-12"><strong>No token yet — the endpoint answers 401 until you create one.</strong></p>
+            {% endif %}
+            <div class="mb-24" style="display: flex; flex-wrap: wrap; gap: 8px;">
+                <form method="POST" action="{{ url_for('metrics.create_token') }}"
+                      {% if metrics_config.token_set %}onsubmit="return confirm('Create a new token? The current token stops working.');"{% endif %}>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                    <button type="submit" class="action-button action-button-secondary">
+                        <span>{{ 'Create new token' if metrics_config.token_set else 'Create token' }}</span>
+                    </button>
+                </form>
+                {% if metrics_config.token_set %}
+                <form method="POST" action="{{ url_for('metrics.delete_token') }}"
+                      onsubmit="return confirm('Delete the token? Prometheus can no longer read the metrics.');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                    <button type="submit" class="action-button action-button-danger"><span>Delete token</span></button>
+                </form>
+                {% endif %}
+            </div>
 
             <h4 class="m-0-0-8">Prometheus configuration</h4>
             <p class="settings-description mb-8">
