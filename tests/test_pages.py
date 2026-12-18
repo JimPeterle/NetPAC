@@ -821,3 +821,14 @@ def test_restore_attempts_are_limited(client):
         limiter.enabled = False
         limiter.reset()
     assert 429 not in answers[:5] and answers[5] == 429
+
+
+def test_hidden_switch_of_the_new_design(client):
+    assert location_path(client.get("/design/new")) == "/", "only for logged-in users"
+    log_in(client, "vera")
+    assert b"design-new.css" not in client.get("/dashboard").data
+    client.get("/design/new", base_url="https://localhost")
+    assert b"design-new.css" in client.get("/dashboard", base_url="https://localhost").data
+    client.get("/design/old", base_url="https://localhost")
+    assert b"design-new.css" not in client.get("/dashboard", base_url="https://localhost").data
+    assert client.get("/design/other").status_code == 404
