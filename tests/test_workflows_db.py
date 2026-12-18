@@ -1,0 +1,202 @@
+"""Runs workflows against a real database (runs on GitHub Actions together with test_pages.py)."""
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+if os.environ.get("NETPAC_TEST_PAGES") != "1":
+    pytest.skip("needs a database and config/secret.env (runs on GitHub Actions)", allow_module_level=True)
+
+from netpacapp.core.config import SCRIPTS_DIR
+from netpacapp.core.db import get_db, run_startup_migrations, set_app_setting
+from netpacapp.services.housekeeping import cleanup_job_history
+from netpacapp.services.job_queue import decode_payload
+from netpacapp.services.job_runner import execute_script_background
+from netpacapp.services.retention import HISTORY_RETENTION_SETTING
+from netpacapp.services.workflows import (advance_workflows, cancel_workflow_run, load_workflow, save_workflow,
+                                          start_workflow)
+
+
+def execute(sql, params=None):
+    """Runs one statement and returns (rows, last id)."""
+
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            return cur.fetchall(), cur.lastrowid
+    finally:
+        conn.close()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def migrated():
+    run_startup_migrations()
+
+
+@pytest.fixture
+def template():
+    """A script template without target."""
+
+    _, template_id = execute("INSERT INTO playbook_templates (name, playbook_path, job_type, target) "
+                             "VALUES ('wf step', 'wf_step.py', 'python', '')")
+    yield template_id
+    execute("DELETE FROM playbook_templates WHERE template_id = %s", (template_id,))
+
+
+def node(template_id, name="step", run_if="any"):
+    return {"name": name, "template_id": template_id, "run_if": run_if, "x": 10, "y": 20}
+
+
+def edge(start, end, condition="success"):
+    return {"from": start, "to": end, "on": condition}
+
+
+def start(nodes, edges):
+    """Saves and starts a workflow; returns (workflow id, run id)."""
+
+    workflow_id, error = save_workflow(None, "wf", "", nodes, edges, "admin")
+    assert error is None
+    run_id, error = start_workflow(workflow_id, "admin")
+    assert error is None
+    advance_workflows()
+    return workflow_id, run_id
+
+
+def step_statuses(run_id):
+    return dict(execute("SELECT node_key, status FROM workflow_run_nodes WHERE run_id = %s", (run_id,))[0])
+
+
+def run_status(run_id):
+    return execute("SELECT status FROM workflow_runs WHERE run_id = %s", (run_id,))[0][0][0]
+
+
+def job_of(run_id, key):
+    return execute("SELECT job_id FROM workflow_run_nodes WHERE run_id = %s AND node_key = %s", (run_id, key))[0][0][0]
+
+
+def finish(run_id, key, status="completed"):
+    """Ends the job of a step as if the executor had run it."""
+
+    execute("UPDATE history_jobs SET status = %s, finished_at = NOW() WHERE job_id = %s", (status, job_of(run_id, key)))
+    advance_workflows()
+
+
+def test_save_and_load(template):
+    nodes, edges = {"a": node(template), "b": node(template, "second", "all")}, [edge("a", "b", "always")]
+    workflow_id, error = save_workflow(None, "saved", "text", nodes, edges, "admin")
+    assert error is None
+    nodes["c"] = node(template, "third")
+    assert save_workflow(workflow_id, "renamed", "", nodes, edges, "admin") == (workflow_id, None)
+    conn = get_db()
+    try:
+        workflow = load_workflow(conn.cursor(), workflow_id)
+    finally:
+        conn.close()
+    assert workflow == {"workflow_id": workflow_id, "name": "renamed", "description": "", "nodes": nodes, "edges": edges}
+
+
+def test_invalid_workflows_are_refused(template):
+    assert "loop" in save_workflow(None, "x", "", {"a": node(template)}, [edge("a", "a")], "admin")[1]
+    assert "doesn't exist" in save_workflow(None, "x", "", {"a": node(999999)}, [], "admin")[1]
+    assert save_workflow(999999, "x", "", {"a": node(template)}, [], "admin") == (None, "Workflow not found")
+    assert start_workflow(999999, "admin") == (None, "Workflow not found")
+
+
+def test_steps_run_one_after_the_other(template):
+    _, run_id = start({"a": node(template), "b": node(template)}, [edge("a", "b")])
+    assert step_statuses(run_id) == {"a": "running", "b": "waiting"}
+    finish(run_id, "a")
+    assert step_statuses(run_id) == {"a": "completed", "b": "running"}
+    assert run_status(run_id) == "running"
+    finish(run_id, "b")
+    assert run_status(run_id) == "completed"
+
+
+def test_failure_runs_the_rollback(template):
+    _, run_id = start({"update": node(template), "check": node(template), "rollback": node(template)},
+                      [edge("update", "check"), edge("update", "rollback", "failure")])
+    finish(run_id, "update", "failed")
+    assert step_statuses(run_id) == {"update": "failed", "check": "skipped", "rollback": "running"}
+    finish(run_id, "rollback")
+    assert run_status(run_id) == "completed"
+
+
+def test_deleted_template(template):
+    nodes, edges = {"a": node(template), "b": node(template)}, [edge("a", "b")]
+    workflow_id, run_id = start(nodes, edges)
+    execute("DELETE FROM playbook_templates WHERE template_id = %s", (template,))
+    # The running workflow fails at the next step, a new run is refused
+    finish(run_id, "a")
+    assert step_statuses(run_id)["b"] == "failed" and run_status(run_id) == "failed"
+    assert "was deleted" in start_workflow(workflow_id, "admin")[1]
+
+
+def test_cancel(template):
+    _, run_id = start({"a": node(template), "b": node(template)}, [edge("a", "b", "always")])
+    assert cancel_workflow_run(run_id)
+    advance_workflows()
+    assert step_statuses(run_id) == {"a": "cancelled", "b": "cancelled"}
+    assert run_status(run_id) == "cancelled"
+    rows, _ = execute("SELECT status, run_payload FROM history_jobs WHERE job_id = %s", (job_of(run_id, "a"),))
+    assert rows[0] == ("cancelled", None)
+    assert not cancel_workflow_run(run_id)
+
+
+def test_values_reach_the_next_step(template):
+    # A required survey field without default value gets its value from the first step
+    _, second = execute("INSERT INTO playbook_templates (name, playbook_path, job_type, target) "
+                        "VALUES ('wf second', 'wf_second.yml', 'ansible', 'localhost')")
+    execute("INSERT INTO template_fields (template_id, var_name, label, field_type, required) "
+            "VALUES (%s, 'version', 'Version', 'text', 1)", (second,))
+    script = Path(SCRIPTS_DIR) / "wf_step.py"
+    script.write_text("import json, os\n"
+                      "with open(os.environ['NETPAC_OUTPUT_FILE'], 'w') as f:\n"
+                      "    json.dump({'version': '17.9', 'api_token': 'hidden'}, f)\n")
+    try:
+        _, run_id = start({"a": node(template), "b": node(second)}, [edge("a", "b")])
+        execute_script_background(job_of(run_id, "a"), "wf_step.py", "", "{}", False, "", "", "", workflow_vars={})
+        advance_workflows()
+    finally:
+        script.unlink()
+    assert step_statuses(run_id) == {"a": "completed", "b": "running"}
+    rows, _ = execute("SELECT variables, run_payload FROM history_jobs WHERE job_id = %s", (job_of(run_id, "b"),))
+    variables = json.loads(rows[0][0])
+    assert variables["workflow_vars"] == {"version": "17.9", "api_token": "********"}
+    assert variables["workflow_run"] == run_id
+    assert decode_payload(rows[0][1])["workflow_vars"] == {"version": "17.9", "api_token": "hidden"}
+    cancel_workflow_run(run_id)
+    execute("DELETE FROM playbook_templates WHERE template_id = %s", (second,))
+
+
+def test_invalid_values_fail_the_step(template):
+    script = Path(SCRIPTS_DIR) / "wf_step.py"
+    script.write_text("import os\nopen(os.environ['NETPAC_OUTPUT_FILE'], 'w').write('no json')\n")
+    try:
+        _, run_id = start({"a": node(template)}, [])
+        execute_script_background(job_of(run_id, "a"), "wf_step.py", "", "{}", False, "", "", "", workflow_vars={})
+        advance_workflows()
+    finally:
+        script.unlink()
+    assert run_status(run_id) == "failed"
+    rows, _ = execute("SELECT output FROM history_jobs WHERE job_id = %s", (job_of(run_id, "a"),))
+    assert "not valid JSON" in rows[0][0]
+
+
+def test_old_runs_are_deleted(template):
+    _, run_id = start({"a": node(template)}, [])
+    finish(run_id, "a")
+    _, active = start({"a": node(template)}, [])
+    execute("UPDATE workflow_runs SET started_at = NOW() - INTERVAL 60 DAY, "
+            "finished_at = IF(run_id = %s, NULL, NOW() - INTERVAL 60 DAY) WHERE run_id IN (%s, %s)", (active, run_id, active))
+    rows, _ = execute("SELECT value FROM app_settings WHERE name = %s", (HISTORY_RETENTION_SETTING,))
+    set_app_setting(HISTORY_RETENTION_SETTING, 30)
+    try:
+        cleanup_job_history()
+    finally:
+        set_app_setting(HISTORY_RETENTION_SETTING, rows[0][0] if rows else 180)
+    assert execute("SELECT run_id FROM workflow_runs WHERE run_id IN (%s, %s)", (run_id, active))[0] == ((active,),)
+    assert step_statuses(run_id) == {}
+    cancel_workflow_run(active)
