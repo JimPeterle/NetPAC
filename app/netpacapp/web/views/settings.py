@@ -34,6 +34,7 @@ from netpacapp.web.api_rules import TOKEN_DAYS, may_use_api
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.radius import (RADIUS_MA_MISSING_HINT, RADIUS_TIMEOUT_HINT, get_radius_secret, load_radius_config,
                                   make_radius_client, radius_reply_is_authentic)
+from netpacapp.web.templating import new_design
 from netpacapp.web.views.notifications import load_notification_rules
 
 bp = Blueprint("settings", __name__)
@@ -46,7 +47,10 @@ def index():
 
     active_tab = request.args.get("tab", "user")
     is_admin = current_user.has_role("admin")
-    if not is_admin and not (active_tab == "netbox" and current_user.has_role("operator")):
+    if not is_admin and not (active_tab in ("netbox", "tokens") and current_user.has_role("operator")):
+        active_tab = "user"
+    if active_tab in ("users", "tokens") and not new_design():
+        # only the new design has pages of their own for them
         active_tab = "user"
 
     log_dir = "/var/log/netpac"

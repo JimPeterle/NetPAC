@@ -4,7 +4,8 @@ import re
 from pathlib import Path
 
 APP = Path(__file__).parents[1] / "app"
-PREVIEW = {"_design.html", "_design_nav.html", "_design_topbar.html", "_design_filter.html", "dashboard_new.html"}
+PREVIEW = {"_design.html", "_design_nav.html", "_design_topbar.html", "_design_filter.html", "dashboard_new.html",
+           "_design_history_list.html", "history_new.html", "_design_host_panel.html", "hosts_new.html"}
 
 
 def test_every_page_with_the_stylesheet_offers_the_preview():

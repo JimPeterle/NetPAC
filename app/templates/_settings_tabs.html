@@ -1,6 +1,7 @@
 {% macro settings_tabs(active, links=False) %}
 {% set tabs = [('user', 'User'), ('netbox', 'NetBox'), ('backends', 'Secret backends'), ('radius', 'Radius'), ('notifications', 'Notifications'), ('git', 'Git'), ('ssl', 'SSL/TLS'), ('backup', 'Backup'), ('logs', 'Logs'), ('metrics', 'Metrics')] %}
 {% if not can('admin') %}{% set tabs = [('user', 'User'), ('netbox', 'NetBox')] if can('operator') else [('user', 'User')] %}{% endif %}
+{% if new_design %}{{ settings_nav(active) }}{% else %}
 <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; border-bottom: 1px solid var(--border);">
     {% for key, label in tabs %}
     {% if links %}
@@ -15,4 +16,20 @@
     <a href="{{ url_for('audit_log.index') }}" class="action-button {{ 'action-button-primary' if active == 'audit' else 'action-button-secondary' }}" style="border-radius: 8px 8px 0 0; border-bottom: none; opacity: {{ '1' if active == 'audit' else '0.6' }};">Audit</a>
     {% endif %}
 </div>
+{% endif %}
+{% endmacro %}
+
+{# The new design shows the pages of the settings as a menu at the left #}
+{% macro settings_nav(active) %}
+{% set menu = [('Access', [('user', 'My account', 'viewer'), ('users', 'Users', 'admin'), ('tokens', 'API tokens', 'operator'), ('radius', 'RADIUS', 'admin')]),
+               ('Integrations', [('netbox', 'NetBox', 'operator'), ('git', 'Git', 'admin'), ('backends', 'Secret backends', 'admin'), ('notifications', 'Notifications', 'admin'), ('metrics', 'Metrics', 'admin')]),
+               ('System', [('ssl', 'SSL/TLS', 'admin'), ('backup', 'Backup', 'admin'), ('logs', 'Logs', 'admin'), ('audit', 'Audit', 'admin')])] %}
+<nav class="settings-nav" aria-label="Settings">
+    {% for title, pages in menu %}
+    {% for key, label, role in pages if can(role) %}
+    {% if loop.first %}<div class="settings-nav-title">{{ title }}</div>{% endif %}
+    <a href="{{ url_for('audit_log.index') if key == 'audit' else url_for('settings.index', tab=key) }}" class="settings-nav-link{{ ' active' if key == active else '' }}"{% if key == active %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% endfor %}
+    {% endfor %}
+</nav>
 {% endmacro %}

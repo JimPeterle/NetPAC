@@ -91,20 +91,20 @@ def add():
     role = request.form.get("role", "viewer")
     if role not in ROLE_LEVELS:
         flash("Invalid role", "danger")
-        return redirect(url_for("settings.index", tab="user"))
+        return redirect(url_for("settings.index", tab="users"))
 
     if not username or not password:
         flash("Username and password are required", "danger")
-        return redirect(url_for("settings.index", tab="user"))
+        return redirect(url_for("settings.index", tab="users"))
 
     if len(username) > MAX_USERNAME_LENGTH:
         flash(f"Username is too long (max. {MAX_USERNAME_LENGTH} characters)", "danger")
-        return redirect(url_for("settings.index", tab="user"))
+        return redirect(url_for("settings.index", tab="users"))
 
     error = validate_password(password)
     if error:
         flash(error, "danger")
-        return redirect(url_for("settings.index", tab="user"))
+        return redirect(url_for("settings.index", tab="users"))
 
     conn = get_db()
     cur = conn.cursor()
@@ -113,7 +113,7 @@ def add():
         cur.execute("SELECT COUNT(*) FROM user WHERE name = %s", (username,))
         if cur.fetchone()[0] > 0:
             flash(f"User '{sanitize_log(username)}' already exists can't be added", "danger")
-            return redirect(url_for("settings.index", tab="user"))
+            return redirect(url_for("settings.index", tab="users"))
 
         hashed = bcrypt.generate_password_hash(password).decode('utf-8')
         cur.execute(
@@ -133,7 +133,7 @@ def add():
         cur.close()
         conn.close()
 
-    return redirect(url_for("settings.index", tab="user"))
+    return redirect(url_for("settings.index", tab="users"))
 
 
 @bp.route("/settings/delete_user", methods=["POST"])
@@ -146,11 +146,11 @@ def delete():
 
     if not username or username == PROTECTED_ADMIN:
         flash("Cannot delete this user", "danger")
-        return redirect(url_for("settings.index", tab="user"))
+        return redirect(url_for("settings.index", tab="users"))
 
     if username == current_user.id:
         flash("You can't delete your own user", "danger")
-        return redirect(url_for("settings.index", tab="user"))
+        return redirect(url_for("settings.index", tab="users"))
 
     conn = get_db()
     cur = conn.cursor()
@@ -175,7 +175,7 @@ def delete():
         cur.close()
         conn.close()
 
-    return redirect(url_for("settings.index", tab="user"))
+    return redirect(url_for("settings.index", tab="users"))
 
 
 @bp.route("/settings/user_role", methods=["POST"])
@@ -189,13 +189,13 @@ def set_role():
 
     if role not in ROLE_LEVELS:
         flash("Invalid role", "danger")
-        return redirect(url_for("settings.index", tab="user"))
+        return redirect(url_for("settings.index", tab="users"))
     if username == PROTECTED_ADMIN:
         flash(f"The user {PROTECTED_ADMIN} always keeps the Admin role", "warning")
-        return redirect(url_for("settings.index", tab="user"))
+        return redirect(url_for("settings.index", tab="users"))
     if username == current_user.id:
         flash("You can't change your own role — ask another admin", "warning")
-        return redirect(url_for("settings.index", tab="user"))
+        return redirect(url_for("settings.index", tab="users"))
 
     conn = get_db()
     cur = conn.cursor()
@@ -204,9 +204,9 @@ def set_role():
         row = cur.fetchone()
         if not row:
             flash("User not found", "danger")
-            return redirect(url_for("settings.index", tab="user"))
+            return redirect(url_for("settings.index", tab="users"))
         if row[0] == role:
-            return redirect(url_for("settings.index", tab="user"))
+            return redirect(url_for("settings.index", tab="users"))
         cur.execute("UPDATE user SET role = %s WHERE name = %s", (role, username))
         paused = pause_user_schedules(cur, username) if not role_at_least(role, "operator") else []
         # Viewers can't use API tokens
@@ -224,7 +224,7 @@ def set_role():
         flash(f"{tokens} API token(s) of {username} were deleted — viewers can't use API tokens", "warning")
     if paused:
         flash(f"{len(paused)} schedule(s) of {username} were paused — an operator can activate them again and becomes their owner", "warning")
-    return redirect(url_for("settings.index", tab="user"))
+    return redirect(url_for("settings.index", tab="users"))
 
 
 @bp.route("/settings/api_tokens/create", methods=["POST"])
@@ -241,7 +241,7 @@ def create_token():
     error = validate_token_name(name)
     if error or expires_at is None:
         flash(error or "Invalid validity", "danger")
-        return redirect(url_for("settings.index", tab="user"))
+        return redirect(url_for("settings.index", tab="tokens"))
 
     conn = get_db()
     cur = conn.cursor()
@@ -250,7 +250,7 @@ def create_token():
         row = cur.fetchone()
         if not row or not may_create_token(current_user.id, current_user.role, owner, row[0]):
             flash("API tokens are for operators and admins, not for the local user admin — admins create them for everyone, operators for themselves", "danger")
-            return redirect(url_for("settings.index", tab="user"))
+            return redirect(url_for("settings.index", tab="tokens"))
 
         token, token_hash, prefix = new_token()
         cur.execute("""
@@ -265,7 +265,7 @@ def create_token():
     logger.info(f"API token '{sanitize_log(name)}' for {sanitize_log(owner)} created by {current_user.id}")
     audit("api_token.create", owner, f"'{name}', valid until {expires_at:%Y-%m-%d}" + (", may run jobs" if allow_jobs else ""))
     session["new_api_token"] = {"token": token, "username": owner, "name": name}
-    return redirect(url_for("settings.index", tab="user"))
+    return redirect(url_for("settings.index", tab="tokens"))
 
 
 @bp.route("/settings/api_tokens/delete", methods=["POST"])
@@ -283,7 +283,7 @@ def delete_token():
         row = cur.fetchone()
         if not row or (not current_user.has_role("admin") and row[0] != current_user.id):
             flash("API token not found", "warning")
-            return redirect(url_for("settings.index", tab="user"))
+            return redirect(url_for("settings.index", tab="tokens"))
         cur.execute("DELETE FROM api_tokens WHERE token_id = %s", (token_id,))
         conn.commit()
     finally:
@@ -293,7 +293,7 @@ def delete_token():
     logger.info(f"API token '{sanitize_log(row[1])}' of {sanitize_log(row[0])} deleted by {current_user.id}")
     audit("api_token.delete", row[0], f"'{row[1]}'")
     flash(f"API token '{row[1]}' deleted", "success")
-    return redirect(url_for("settings.index", tab="user"))
+    return redirect(url_for("settings.index", tab="tokens"))
 
 
 def delete_user_api_tokens(cur, username):
