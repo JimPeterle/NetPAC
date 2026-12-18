@@ -82,6 +82,9 @@ def stream_job_output(process, job_id, append_live_output):
         process.wait()
     finally:
         timer.cancel()
+        if process.poll() is None:
+            # reading failed: without this the job would count as failed while its process goes on
+            stop_process_group(process)
 
     text = output.text()
     if expired.is_set():
@@ -308,7 +311,7 @@ def execute_script_background(job_id, filename, target, variables, use_venv, sec
             args,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             bufsize=1,
             env=env, cwd=script_dir,
             start_new_session=True
@@ -494,7 +497,7 @@ def execute_playbook_background(job_id, filename, target, extra_vars_str, secret
             args,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             bufsize=1,
             env=env, cwd=playbook_dir,
             start_new_session=True

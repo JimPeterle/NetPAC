@@ -103,6 +103,25 @@ def claim_next_jobs():
     """Starts queued jobs in order, up to MAX_PARALLEL_JOBS; a job waits while one of its hosts is busy or reserved."""
 
     started, failed = [], []
+    try:
+        claim_waiting_jobs(started, failed)
+    finally:
+        # Also after an error: jobs claimed before it are already marked as running
+        for job_id in started:
+            try:
+                start_claimed_job(job_id)
+            except Exception as e:
+                # no longer owned, so reap_stale_jobs() marks it as failed
+                exec_logger.error(f"Job {job_id} could not be started: {e}")
+                with EXECUTOR_JOBS_LOCK:
+                    EXECUTOR_JOBS.pop(job_id, None)
+        for job_id in failed:
+            notify_job_finished(job_id)
+
+
+def claim_waiting_jobs(started, failed):
+    """Marks the jobs that can run now as running; adds their ids to 'started' and those without a valid target to 'failed'."""
+
     conn = get_db()
     cur = conn.cursor()
     try:
@@ -152,11 +171,6 @@ def claim_next_jobs():
     finally:
         cur.close()
         conn.close()
-
-    for job_id in failed:
-        notify_job_finished(job_id)
-    for job_id in started:
-        start_claimed_job(job_id)
 
 
 def start_claimed_job(job_id):

@@ -17,8 +17,9 @@ from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.core.paths import is_safe_path
 from netpacapp.core.totp import consume_totp_code, decrypt_totp_secret
 from netpacapp.services.backup import ensure_backup_dir, open_private, run_backup_background
-from netpacapp.web.auth import audit, role_required
-from netpacapp.web.extensions import bcrypt
+from netpacapp.web.auth import audit, password_matches, role_required
+from netpacapp.web.extensions import limiter
+from netpacapp.web.messages import error_excerpt
 
 bp = Blueprint("backup", __name__)
 
@@ -121,6 +122,7 @@ def delete():
 
 
 @bp.route("/settings/backup/restore", methods=["POST"])
+@limiter.limit("5 per minute")
 @login_required
 @role_required("admin", tab="backup")
 def restore():
@@ -159,7 +161,7 @@ def restore():
         flash("Restore requires local admin authentication with password + TOTP", "danger")
         return redirect(url_for("settings.index", tab="backup"))
 
-    if not bcrypt.check_password_hash(stored_hash, password):
+    if not password_matches(stored_hash, password):
         logger.warning(f"Failed restore attempt by {current_user.id}: wrong password")
         audit("backup.restore_failed", safe_filename, "wrong password")
         flash("Incorrect password", "danger")
@@ -251,10 +253,10 @@ def restore():
 
     if rollback_ok:
         logger.info(f"Rollback to safety backup {safety_filename} completed")
-        flash(f"Restore failed: {error}. The previous state was restored automatically from '{safety_filename}'.", "danger")
+        flash(f"Restore failed: {error_excerpt(error)}. The previous state was restored automatically from '{safety_filename}'.", "danger")
     else:
         logger.critical(f"Rollback to safety backup {safety_filename} FAILED: {rollback_error}")
-        flash(f"Restore failed: {error}. Automatic rollback also failed: {rollback_error}. "
+        flash(f"Restore failed: {error_excerpt(error)}. Automatic rollback also failed: {error_excerpt(rollback_error)}. "
               f"Restore '{safety_filename}' manually via SSH.", "danger")
 
     return redirect(url_for("settings.index", tab="backup"))

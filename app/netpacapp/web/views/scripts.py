@@ -12,11 +12,12 @@ from netpacapp.core.crypto import encryption
 from netpacapp.core.logs import exec_logger, logger, sanitize_log
 from netpacapp.core.paths import resolve_repo_path
 from netpacapp.core.validation import parse_var_count
-from netpacapp.services.git_sync import build_git_env, load_git_config
+from netpacapp.services.git_sync import build_git_env, load_git_config, sync_repository
 from netpacapp.services.job_queue import enqueue_job
 from netpacapp.services.repo_files import file_entry, list_dir_entries, repo_file_entries, sort_entries
 from netpacapp.web.auth import audit, role_required, safe_back_url
 from netpacapp.web.forms import load_secret_choices
+from netpacapp.web.messages import error_excerpt
 
 bp = Blueprint("scripts", __name__)
 
@@ -126,7 +127,6 @@ def sync():
     repo_url    = git_config.get("repo_url", "")
     branch      = git_config.get("branch", "main")
     token_enc   = git_config.get("token_encrypted", "")
-    git_dir = GIT_DIR
 
     if not repo_url:
         flash("No Git repository has been configured. Please set it up in the settings first.", "warning")
@@ -144,39 +144,22 @@ def sync():
     git_env = build_git_env(token)
 
     try:
-        is_git_repo = os.path.isdir(os.path.join(git_dir, ".git"))
+        ok, error = sync_repository(repo_url, branch, GIT_DIR, git_env)
 
-        if is_git_repo:
-            subprocess.run(
-                ["/usr/bin/git", "remote", "set-url", "origin", repo_url],
-                capture_output=True, text=True, timeout=10,
-                cwd=git_dir, env=git_env
-            )
-            result = subprocess.run(
-                ["/usr/bin/git", "pull", "origin", branch],
-                capture_output=True, text=True, timeout=60,
-                cwd=git_dir, env=git_env
-            )
-        else:
-            result = subprocess.run(
-                ["/usr/bin/git", "clone", "--branch", branch, repo_url, git_dir],
-                capture_output=True, text=True, timeout=120, env=git_env
-            )
-
-        if result.returncode == 0:
+        if ok:
             logger.info(f"Git sync successful by {current_user.id}: {repo_url} @ {branch}")
             audit("git.sync", repo_url, f"branch: {branch}")
             flash("Git sync successful", "success")
         else:
-            safe_stderr = result.stderr.replace(token, "***") if token else result.stderr
+            safe_stderr = error.replace(token, "***") if token else error
             logger.error(f"Git sync failed for {current_user.id}: {safe_stderr}")
-            flash(f"Sync failed: {safe_stderr.strip()}", "danger")
+            flash(f"Sync failed: {error_excerpt(safe_stderr)}", "danger")
 
     except subprocess.TimeoutExpired:
         flash("Git sync timed out", "danger")
     except Exception as e:
         safe_err = str(e).replace(token, "***") if token else str(e)
         logger.error(f"Git sync error: {safe_err}")
-        flash(f"Error sync: {safe_err}", "danger")
+        flash(f"Error sync: {error_excerpt(safe_err)}", "danger")
 
     return redirect(safe_back_url("scripts.index"))

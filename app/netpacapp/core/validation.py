@@ -1,9 +1,13 @@
 import re
+import urllib.parse
 
 
 MAX_SCRIPT_VARS = 10
 
 MAX_USERNAME_LENGTH = 100
+
+# bcrypt ignores everything after 72 bytes
+MAX_PASSWORD_BYTES = 72
 
 MAX_FORKS = 100
 
@@ -59,11 +63,29 @@ def forks_args(forks):
     return ["--forks", str(forks)] if forks else []
 
 
+def same_server(url, other):
+    """True if two URLs point to the same server; a saved password or token must not be sent to another one."""
+
+    def server(value):
+        """Returns protocol, host and port of a URL."""
+
+        try:
+            parsed = urllib.parse.urlsplit(value or "")
+        except ValueError:
+            return value
+        return parsed.scheme.lower(), parsed.netloc.rsplit("@", 1)[-1].lower().removesuffix(
+            {"https": ":443", "http": ":80"}.get(parsed.scheme.lower(), ""))
+
+    return server(url) == server(other)
+
+
 def validate_password(password: str) -> str | None:
     """Returns an error message if the password is too weak, else None."""
 
     if len(password) < 8:
         return "Password must be at least 8 characters"
+    if len(password.encode()) > MAX_PASSWORD_BYTES:
+        return f"Password is too long (max. {MAX_PASSWORD_BYTES} characters, special letters like ä count twice)"
     if not re.search(r'[A-Z]', password):
         return "Password must contain at least one uppercase letter"
     if not re.search(r'[a-z]', password):

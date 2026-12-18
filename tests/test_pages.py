@@ -23,7 +23,7 @@ import netpac
 from netpacapp.core.config import APP_VERSION, PLAYBOOKS_DIR, SCRIPTS_DIR
 from netpacapp.core.crypto import encryption
 from netpacapp.core.db import get_db, set_app_setting
-from netpacapp.services import job_secrets
+from netpacapp.services import git_sync, job_secrets
 from netpacapp.services.housekeeping import cleanup_job_history, get_history_retention_days
 from netpacapp.services.job_queue import resolve_job_hosts
 from netpacapp.services.netbox import load_inventory_vars
@@ -34,6 +34,7 @@ from netpacapp.web.auth import auth_fingerprint, load_auth_row
 from netpacapp.web.extensions import limiter
 from netpacapp.web.views import login
 from netpacapp.web.views import metrics as metrics_view
+from netpacapp.web.views import settings as settings_view
 from netpacapp.web.views.playbooks import graph_file_name
 
 LOG_FILE = Path("/var/log/netpac/netpac.log")
@@ -737,3 +738,65 @@ def test_approval_in_the_web_interface(client, data):
     assert execute_rows(step, (run_id,))[0][0] == "completed"
     assert client.get(f"{path}/status").get_json()["nodes"]["ask"]["message"] == "Approved by admin: ok"
     cancel_workflow_run(run_id)
+
+
+def test_logout_ends_a_copied_session(client):
+    log_in(client, "admin")
+    with client.session_transaction() as session:
+        session["sid"] = "copied-session"
+        copy = dict(session)
+    assert client.get("/dashboard").status_code == 200
+    netpac.app.config["WTF_CSRF_ENABLED"] = False
+    try:
+        assert client.post("/logout").status_code == 302
+    finally:
+        netpac.app.config["WTF_CSRF_ENABLED"] = True
+
+    other = netpac.app.test_client()
+    with other.session_transaction() as session:
+        session.update(copy)
+    assert location_path(other.get("/dashboard")) == "/"
+
+    # Another session of the same user goes on
+    with other.session_transaction() as session:
+        session.clear()
+        session.update({**copy, "sid": "other-session"})
+    assert other.get("/dashboard").status_code == 200
+
+
+def test_git_token_is_only_kept_for_its_server(client, monkeypatch, tmp_path):
+    config = tmp_path / "git_config.json"
+    for module in (settings_view, git_sync):
+        monkeypatch.setattr(module, "GIT_CONFIG_FILE", str(config))
+    form = {"repo_url": "https://git.example.com/a.git", "branch": "main"}
+    post(client, "/settings/git", {**form, "access_token": "token"})
+    stored = json.loads(config.read_text())["token_encrypted"]
+    assert stored
+    post(client, "/settings/git", {**form, "repo_url": "https://git.example.com/b.git"})
+    assert json.loads(config.read_text())["token_encrypted"] == stored
+    post(client, "/settings/git", {**form, "repo_url": "https://other.example.com/a.git"})
+    assert json.loads(config.read_text())["token_encrypted"] == ""
+
+
+def test_notification_credentials_are_only_kept_for_their_server(client):
+    form = {"smtp_host": "mail.example.com", "smtp_port": "587", "smtp_security": "starttls",
+            "matrix_homeserver": "https://matrix.example.com"}
+    query = "SELECT smtp_encrypted_password IS NOT NULL, matrix_encrypted_token IS NOT NULL FROM notification_settings"
+    post(client, "/settings/notifications", {**form, "smtp_password": "pw", "matrix_token": "token"})
+    post(client, "/settings/notifications", form)
+    assert execute_rows(query)[0] == (1, 1)
+    post(client, "/settings/notifications", {**form, "smtp_host": "other.example.com"})
+    assert execute_rows(query)[0] == (0, 1)
+    post(client, "/settings/notifications", {**form, "matrix_homeserver": "https://other.example.com"})
+    assert execute_rows(query)[0] == (0, 0)
+    execute("DELETE FROM notification_settings")
+
+
+def test_restore_attempts_are_limited(client):
+    limiter.enabled = True
+    try:
+        answers = [post(client, "/settings/backup/restore", {"confirm_password": "wrong"}).status_code for _ in range(6)]
+    finally:
+        limiter.enabled = False
+        limiter.reset()
+    assert 429 not in answers[:5] and answers[5] == 429

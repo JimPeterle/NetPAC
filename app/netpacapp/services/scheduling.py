@@ -1,6 +1,7 @@
 """Schedules: APScheduler with its job store in the database, used by the web interface (paused)
 and run by the netpac-scheduler service."""
 
+import hashlib
 import json
 import urllib.parse
 
@@ -14,7 +15,7 @@ from netpacapp.core.audit import audit
 from netpacapp.core.config import db_database, db_ip, db_port, db_pw, db_user
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import exec_logger, sanitize_log, scheduler_logger
-from netpacapp.services.job_queue import enqueue_job
+from netpacapp.services.job_queue import decode_payload, enqueue_job
 from netpacapp.services.templates import build_template_job
 from netpacapp.services.workflows import start_workflow, workflow_is_running
 
@@ -75,18 +76,43 @@ def pause_user_schedules(cur, username):
     return ids
 
 
+SCHEDULE_LOCK_SECONDS = 30
+
+
+def schedule_lock_name(script_name):
+    """Returns the database lock for queueing a script; hashed, as the length of lock names is limited."""
+
+    return "netpac_schedule_" + hashlib.sha256((script_name or "").encode()).hexdigest()[:32]
+
+
+def same_run(queued, secrets_json, payload):
+    """True if a queued job (credential, run_payload) has these secrets and run parameters.
+
+    Two schedules can run the same script on the same target with other variables: that is another job.
+    """
+
+    credential, raw_payload = queued
+    try:
+        return (credential or "") == (secrets_json or "") and decode_payload(raw_payload) == json.loads(json.dumps(payload))
+    except Exception as e:
+        scheduler_logger.warning(f"Run parameters of a queued job could not be compared ({type(e).__name__})")
+        return False
+
+
 def trigger_schedule_job(job_id, script_name, user_id, target, variables, secrets_json, use_venv=False, job_type='python'):
     """Queues a scheduled script or playbook or starts a workflow (called by the scheduler); the executor runs it."""
 
     conn = get_db()
     cur = conn.cursor()
     vars_dict = json.loads(variables) if variables else {}
-    
+    lock_name = schedule_lock_name(script_name)
+
     try:
-        cur.execute("SELECT GET_LOCK(%s, 0)", (f"job_{script_name}",))
-        lock = cur.fetchone()[0]
-        
-        if lock != 1:
+        # Several schedules can start the same script in the same minute: they wait for each other
+        cur.execute("SELECT GET_LOCK(%s, %s)", (lock_name, SCHEDULE_LOCK_SECONDS))
+        if cur.fetchone()[0] != 1:
+            scheduler_logger.error(f"Schedule #{job_id} ({sanitize_log(script_name)}) skipped: no lock within {SCHEDULE_LOCK_SECONDS} seconds")
+            audit("schedule.skipped", f"#{job_id}", "another schedule of the same script did not finish queueing", user="scheduler")
             return
 
         cur.execute("SELECT is_active, user_id, template_id, workflow_id FROM schedule_jobs WHERE job_id = %s", (job_id,))
@@ -127,14 +153,6 @@ def trigger_schedule_job(job_id, script_name, user_id, target, variables, secret
             script_name, target, secrets_json = template["script_name"], template["target"], template["secrets_json"]
             job_type = template["job_type"]
 
-        cur.execute("""
-            SELECT COUNT(*) FROM history_jobs
-            WHERE script_name = %s AND COALESCE(target, '') = %s AND job_type = %s AND status = 'planned'
-        """, (script_name, target or "", job_type))
-        if cur.fetchone()[0] > 0:
-            exec_logger.info(f"Schedule #{job_id} ({sanitize_log(script_name)}) is still queued from its last run, skipping")
-            return
-
         history_vars = variables
         if template:
             payload = template["payload"]
@@ -145,10 +163,18 @@ def trigger_schedule_job(job_id, script_name, user_id, target, variables, secret
             history_vars = history_variables(extra_vars, **{k: v for k, v in vars_dict.items() if k != 'extra_vars'})
         else:
             payload = {"variables": variables, "use_venv": bool(use_venv)}
+
+        cur.execute("""
+            SELECT credential, run_payload FROM history_jobs
+            WHERE script_name = %s AND COALESCE(target, '') = %s AND job_type = %s AND status = 'planned'
+        """, (script_name, target or "", job_type))
+        if any(same_run(row, secrets_json, payload) for row in cur.fetchall()):
+            exec_logger.info(f"Schedule #{job_id} ({sanitize_log(script_name)}) skipped: the same job is still queued")
+            return
         queued_id = enqueue_job(script_name, user_id, target, history_vars, secrets_json, job_type, payload)
         exec_logger.info(f"Schedule #{job_id} ({sanitize_log(script_name)}) queued as job #{queued_id}")
     finally:
-        cur.execute("SELECT RELEASE_LOCK(%s)", (f"job_{script_name}",))
+        cur.execute("SELECT RELEASE_LOCK(%s)", (lock_name,))
         cur.close()
         conn.close()
 

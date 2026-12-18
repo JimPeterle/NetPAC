@@ -23,6 +23,7 @@ from netpacapp.services.job_queue import enqueue_job
 from netpacapp.services.repo_files import file_entry, list_dir_entries, repo_file_entries, sort_entries
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.forms import load_secret_choices
+from netpacapp.web.messages import error_excerpt
 
 bp = Blueprint("playbooks", __name__)
 
@@ -198,7 +199,8 @@ def syntax_check(subpath):
     if result.returncode == 0:
         flash(f"Syntax check passed — {subpath} is valid", "success")
     else:
-        flash(f"Syntax check failed: {result.stderr}", "danger")
+        logger.warning(f"Syntax check of '{sanitize_log(subpath)}' failed: {sanitize_log(result.stderr)}")
+        flash(f"Syntax check failed: {error_excerpt(result.stderr)}", "danger")
 
     return redirect(url_for("playbooks.browse", subpath=subpath))
 

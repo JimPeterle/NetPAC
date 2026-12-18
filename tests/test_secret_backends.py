@@ -86,13 +86,15 @@ def test_bitwarden_form_needs_only_the_token():
 
 
 def test_editing_keeps_the_credential():
-    existing = {"backend_type": "vault", "credential_set": True, "auth_method": "approle"}
+    existing = {"backend_type": "vault", "credential_set": True, "auth_method": "approle",
+                "url": "https://vault.example:8200"}
     data, error = parse_backend_form({**VAULT_FORM, "credential": ""}, existing)
     assert error is None and data["credential"] is None
 
 
 def test_editing_needs_a_new_credential_for_another_auth_method():
-    existing = {"backend_type": "vault", "credential_set": True, "auth_method": "approle"}
+    existing = {"backend_type": "vault", "credential_set": True, "auth_method": "approle",
+                "url": "https://vault.example:8200"}
     assert parse_backend_form({**VAULT_FORM, "auth_method": "token", "credential": ""}, existing)[1] == "Token is required"
 
 
@@ -255,3 +257,11 @@ def test_make_client_picks_the_type():
     bitwarden = make_client({"backend_type": "bitwarden", "url": None}, "t")
     assert isinstance(vault, VaultClient) and vault.mount == "kv"
     assert isinstance(bitwarden, BitwardenClient) and bitwarden.server_url is None
+
+
+def test_stored_credential_is_not_sent_to_another_server():
+    existing = {"backend_type": "vault", "credential_set": True, "auth_method": "approle",
+                "url": "https://vault.example:8200"}
+    changed = {**VAULT_FORM, "url": "https://other.example:8200"}
+    assert "another server" in parse_backend_form({**changed, "credential": ""}, existing)[1]
+    assert parse_backend_form(changed, existing)[0]["credential"] == "secret-1"

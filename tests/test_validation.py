@@ -2,7 +2,7 @@ import pytest
 
 from netpacapp.core.validation import (MAX_FORKS, MAX_HOSTNAME_LENGTH, MAX_SCRIPT_VARS, forks_args, forks_info, parse_extra_vars,
                         parse_forks,
-                        parse_var_count, validate_hostname, validate_password)
+                        parse_var_count, same_server, validate_hostname, validate_password)
 
 
 @pytest.mark.parametrize("hostname", ["r1", "core-sw01.example.com", "10.0.0.1", "fe80::1", "host_a"])
@@ -51,3 +51,24 @@ def test_forks_are_only_passed_when_set():
     assert forks_args(None) == []
     assert forks_info(20) == {"forks": 20}
     assert forks_info(None) == {}
+
+
+def test_password_longer_than_bcrypt_supports():
+    assert validate_password("Aa1!" * 18) is None
+    assert "too long" in validate_password("Aa1!" * 18 + "x")
+    assert "too long" in validate_password("Aa1!" + "ä" * 35)
+
+
+@pytest.mark.parametrize("url, other, same", [
+    ("https://git.example/a", "https://GIT.example:443/b.git", True),
+    ("https://git.example/a", "https://user@git.example/a", True),
+    ("https://git.example/a", "https://git.example.org/a", False),
+    ("https://git.example/a", "https://git.example:8443/a", False),
+    ("https://git.example/a", "http://git.example/a", False),
+    ("https://git.example/a", "https://git.example@other.example/a", False),
+    ("https://git.example/a", None, False),
+    ("https://[broken", "https://git.example/a", False),
+    ("", None, True),
+])
+def test_same_server(url, other, same):
+    assert same_server(url, other) is same

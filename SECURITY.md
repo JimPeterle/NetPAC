@@ -33,12 +33,16 @@ NetPAC is an automation tool for network administrators. Its design assumes:
 
 - **Internal networks only.** NetPAC must not be reachable from the internet.
   It is meant to run inside a trusted management network.
-- **All users are trusted administrators.** Every user can run scripts and
-  playbooks, install Python packages and Ansible collections, use all stored
-  secrets and change the Git and notification settings. There is no
-  separation of rights between users.
-- **The local `admin` account** is the only account that can manage users,
-  the RADIUS configuration, backups and restores, and the TLS certificate.
+- **Operators and admins are trusted with the server.** They run scripts and
+  playbooks, install Python packages and Ansible collections and use all
+  stored secrets. All of this is code on the NetPAC server, so a malicious
+  operator can get the rights of an admin.
+- **Viewers are limited.** They see hosts, files, jobs with their output and the
+  names of secrets, but can't change or start anything.
+- **Admins** manage users, RADIUS, notifications, the Git repository, secret
+  backends, backups and restores, and the TLS certificate.
+- **API tokens are limited.** They manage hosts and groups and, if allowed, start
+  prepared templates and workflows, but must not run other code on the server.
 - **Scripts and playbooks run on the NetPAC server** as the NetPAC system user.
   Anyone who can run them can read the secrets passed to them and everything
   that user can access.
@@ -47,10 +51,10 @@ NetPAC is an automation tool for network administrators. Its design assumes:
 
 The following follow from the model above and are not vulnerabilities:
 
-- a logged-in user running arbitrary code through scripts, playbooks,
-  Python packages or Ansible collections
-- a logged-in user reading secrets through a script or playbook
-- a logged-in user pointing the Git repository or notification channels to
+- an operator or admin running arbitrary code through scripts, playbooks,
+  Ansible variables, Python packages or Ansible collections
+- an operator or admin reading secrets through a script or playbook
+- an admin pointing the Git repository or notification channels to
   another server (including requests to internal addresses)
 - notifications sent without TLS when configured that way
 - issues that require NetPAC to be exposed to the internet
@@ -62,7 +66,7 @@ The following follow from the model above and are not vulnerabilities:
 - Login rate limiting (nginx and application)
 - Passwords hashed with bcrypt; secrets, tokens and TOTP secrets encrypted
   with Fernet (`ENCRYPTION_KEY`)
-- Sessions are invalidated when a user's password or TOTP secret changes
+- Sessions are invalidated at logout and when a user's password or TOTP secret changes
 - CSRF protection on all forms, secure session cookies, security headers and
   a Content Security Policy
 - RADIUS replies must carry a Message-Authenticator if the installed pyrad

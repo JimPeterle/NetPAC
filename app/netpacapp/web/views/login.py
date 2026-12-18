@@ -17,7 +17,7 @@ from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.core.totp import consume_totp_code, decrypt_totp_secret, encrypt_totp_secret, match_totp_counter
 from netpacapp.core.usernames import match_radius_name
 from netpacapp.core.validation import MAX_USERNAME_LENGTH
-from netpacapp.web.auth import User, audit, remember_auth_state
+from netpacapp.web.auth import User, audit, password_matches, remember_auth_state, revoke_session
 from netpacapp.web.extensions import bcrypt, get_real_ip, limiter
 from netpacapp.web.radius import (RADIUS_MA_MISSING_HINT, RADIUS_TIMEOUT_HINT, get_radius_secret, load_radius_config,
                                   make_radius_client, radius_reply_is_authentic)
@@ -57,7 +57,7 @@ def login():
                 row = cur.fetchone()
                 
                 if row is None or not row[0]:
-                    bcrypt.check_password_hash(DUMMY_PASSWORD_HASH, password)
+                    password_matches(DUMMY_PASSWORD_HASH, password)
                     logger.warning(f"Login attempt for non-existent or non-local user: {sanitize_log(username)} (IP: {get_real_ip()})")
                     audit("login.failed", username, "unknown user or no local password", user=username)
                     flash("Invalid login details!", "danger")
@@ -65,7 +65,7 @@ def login():
                 
                 db_hashed_password, totp_confirmed = row
                 
-                if bcrypt.check_password_hash(db_hashed_password, password):
+                if password_matches(db_hashed_password, password):
                     session["pre_auth_user"] = username
 
                     if not totp_confirmed:  
@@ -340,6 +340,10 @@ def logout():
     """Logs out and clears the session."""
 
     audit("logout")
+    try:
+        revoke_session()
+    except Exception as e:
+        logger.error(f"The session could not be revoked at logout: {e}")
     logout_user()
     session.clear()
     flash("Logged out", "success")

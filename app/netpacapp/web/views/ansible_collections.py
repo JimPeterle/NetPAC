@@ -14,6 +14,7 @@ from flask_login import current_user, login_required
 from netpacapp.core.environment import ANSIBLE_GALAXY, tool_env
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.web.auth import audit, role_required
+from netpacapp.web.messages import error_excerpt
 
 bp = Blueprint("collections", __name__)
 
@@ -93,7 +94,7 @@ def install():
         flash(f"Collection '{collection}' installed", "success")
     else:
         logger.error(f"Ansible collection '{sanitize_log(collection)}' install failed (by {current_user.id}): {sanitize_log(result.stderr)}")
-        flash(f"Failed to install '{collection}': {result.stderr}", "danger")
+        flash(f"Failed to install '{collection}': {error_excerpt(result.stderr)}", "danger")
 
     return redirect(url_for("collections.index"))
 
@@ -165,7 +166,7 @@ def update():
         flash(f"Collection '{collection}' updated", "success")
     else:
         logger.error(f"Ansible collection '{sanitize_log(collection)}' update failed (by {current_user.id}): {sanitize_log(result.stderr)}")
-        flash(f"Failed to update '{collection}': {result.stderr}", "danger")
+        flash(f"Failed to update '{collection}': {error_excerpt(result.stderr)}", "danger")
 
     return redirect(url_for("collections.index"))
 

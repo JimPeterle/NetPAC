@@ -94,7 +94,7 @@ jobs:
       - name: Page and API tests
         env:
           NETPAC_TEST_PAGES: "1"
-        run: /usr/bin/python3 -m pytest -v -rs tests/test_pages.py tests/test_api_db.py tests/test_workflows_db.py
+        run: /usr/bin/python3 -m pytest -v -rs tests/test_pages.py tests/test_api_db.py tests/test_workflows_db.py tests/test_services_db.py
 
       - name: Show NetPAC logs
         if: failure()
