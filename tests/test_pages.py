@@ -33,7 +33,6 @@ from netpacapp.services.templates import build_template_job
 from netpacapp.services.workflows import advance_workflows, cancel_workflow_run, save_workflow, start_workflow
 from netpacapp.web.auth import auth_fingerprint, load_auth_row
 from netpacapp.web.extensions import limiter
-from netpacapp.web.views import history as history_view
 from netpacapp.web.views import login
 from netpacapp.web.views import metrics as metrics_view
 from netpacapp.web.views import settings as settings_view
@@ -885,31 +884,10 @@ def test_new_design_search(preview):
 
 def test_new_design_history_shows_both_types(preview):
     log_in(preview, "admin")
-    page = preview.get("/history?part=list").data.decode()
-    assert "hello.py" in page and "site.yml" in page and "<html" not in page
-    page = preview.get("/history?part=list&mode=python").data.decode()
+    page = preview.get("/history").data.decode()
+    assert "hello.py" in page and "site.yml" in page
+    page = preview.get("/history?mode=python").data.decode()
     assert "hello.py" in page and "site.yml" not in page
-
-
-def test_new_design_history_shows_list_and_job(preview, data):
-    log_in(preview, "vera")
-    job_id = data["python_job"]
-    page = preview.get(f"/history/{job_id}").data.decode()
-    assert "ValueError" in page, "output of the job"
-    assert "site.yml" in page, "the other jobs are in the list"
-    assert f'History #{job_id} - NetPAC' in page and page.count('aria-current="true"') == 2, "the job and the filter"
-    assert preview.get("/history/999999").status_code == 404
-    page = preview.get("/history?search=no-such-job").data.decode()
-    assert "No jobs match" in page and "No job selected" in page
-
-
-def test_new_design_history_opens_the_page_of_the_job(preview, data, monkeypatch):
-    monkeypatch.setattr(history_view, "JOBS_PER_PAGE", 1)
-    log_in(preview, "vera")
-    job_id = data["python_job"]
-    position = execute_rows("SELECT COUNT(*) FROM history_jobs WHERE job_id > %s", (job_id,))[0][0] + 1
-    page = preview.get(f"/history/{job_id}").data.decode()
-    assert f"Page {position} of" in page and 'class="jobs-item active"' in page
 
 
 def test_new_design_host_panel(preview):

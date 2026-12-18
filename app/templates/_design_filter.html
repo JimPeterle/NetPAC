@@ -1,6 +1,6 @@
 {# Filter by type in the new design, in place of the switch in the sidebar #}
 <div class="segmented" role="group" aria-label="Type">
     {% for value, label in filters %}
-    <a href="{{ url_for(filter_endpoint or request.endpoint, mode=value, search=search or None) }}" class="segmented-btn{{ ' active' if mode == value else '' }}"{% if mode == value %} aria-current="true"{% endif %}>{{ label }}</a>
+    <a href="{{ url_for(request.endpoint, mode=value, search=search or None) }}" class="segmented-btn{{ ' active' if mode == value else '' }}"{% if mode == value %} aria-current="true"{% endif %}>{{ label }}</a>
     {% endfor %}
 </div>

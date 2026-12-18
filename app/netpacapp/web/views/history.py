@@ -18,20 +18,29 @@ from netpacapp.web.templating import new_design
 bp = Blueprint("history", __name__)
 
 
-JOBS_PER_PAGE = 100
+@bp.route("/history")
+@login_required
+def index():
+    """Job history with search and pagination."""
 
+    page = max(1, request.args.get("page", 1, type=int))
+    search = request.args.get("search", "").strip()
+    mode = request.args.get("mode", "all" if new_design() else "python").strip()
+    per_page = 100
+    offset = (page - 1) * per_page
 
-def job_filter(mode, search):
-    """Returns the WHERE clause and its parameters for a type (python, ansible, anything else: all) and a search text."""
+    conn = get_db()
+    cur = conn.cursor()
 
     where_parts = []
     params = []
 
-    if mode == "python":
-        where_parts.append("(job_type IS NULL OR job_type = 'python')")
-    elif mode == "ansible":
-        where_parts.append("job_type = %s")
-        params.append(mode)
+    if mode in ("python", "ansible"):
+        if mode == "python":
+            where_parts.append("(job_type IS NULL OR job_type = 'python')")
+        else:
+            where_parts.append("job_type = %s")
+            params.append(mode)
 
     if search:
         where_parts.append("""(
@@ -42,87 +51,81 @@ def job_filter(mode, search):
             OR CAST(started_at AS CHAR) LIKE %s
             OR CAST(duration AS CHAR) LIKE %s
         )""")
-        params += [f"%{search}%"] * 6
+        like = f"%{search}%"
+        params += [like, like, like, like, like, like]
 
-    return ("WHERE " + " AND ".join(where_parts)) if where_parts else "", params
+    where_clause = ("WHERE " + " AND ".join(where_parts)) if where_parts else ""
 
-
-def load_job_list(cur, mode, search, page):
-    """Returns one page of the job list with the values its template needs."""
-
-    where_clause, params = job_filter(mode, search)
     cur.execute(f"SELECT COUNT(*) FROM history_jobs {where_clause}", params)
     total_jobs = cur.fetchone()[0]
 
     cur.execute(f"""
         SELECT job_id, script_name, target, status, started_at, finished_at, duration, job_type, ansible_dry_run
-        FROM history_jobs
+        FROM history_jobs 
         {where_clause}
         ORDER BY job_id DESC
         LIMIT %s OFFSET %s
-    """, params + [JOBS_PER_PAGE, (page - 1) * JOBS_PER_PAGE])
+    """, params + [per_page, offset])
 
-    jobs = [{
-        'job_id': row[0],
-        'script_name': row[1],
-        'target': row[2],
-        'status': row[3],
-        'started_at': row[4],
-        'finished_at': row[5],
-        'duration': row[6],
-        'job_type': row[7] if row[7] else 'python',
-        'dry_run': bool(row[8])
-    } for row in cur.fetchall()]
+    rows = cur.fetchall()
 
-    return {"jobs": jobs, "page": page, "total_pages": max(1, (total_jobs + JOBS_PER_PAGE - 1) // JOBS_PER_PAGE),
-            "total_jobs": total_jobs, "search": search, "mode": mode}
+    all_jobs = []
+    for row in rows:
+        all_jobs.append({
+            'job_id': row[0],
+            'script_name': row[1],
+            'target': row[2],
+            'status': row[3],
+            'started_at': row[4],
+            'finished_at': row[5],
+            'duration': row[6],
+            'job_type': row[7] if row[7] else 'python',
+            'dry_run': bool(row[8])
+        })
+
+    cur.close()
+    conn.close()
+
+    total_pages = max(1, (total_jobs + per_page - 1) // per_page)
+
+    return render_template(
+        "history.html",
+        jobs=all_jobs,
+        page=page,
+        total_pages=total_pages,
+        total_jobs=total_jobs,
+        search=search,
+        mode=mode
+    )
 
 
-def page_of_job(cur, mode, search, job_id):
-    """Returns the page of the job list on which a job is."""
-
-    where_clause, params = job_filter(mode, search)
-    cur.execute(f"SELECT COUNT(*) FROM history_jobs {where_clause} {'AND' if where_clause else 'WHERE'} job_id > %s", params + [job_id])
-    return cur.fetchone()[0] // JOBS_PER_PAGE + 1
-
-
-@bp.route("/history")
+@bp.route("/history/<int:job_id>")
 @login_required
-def index():
-    """Job history with search and pagination."""
-
-    page = max(1, request.args.get("page", 1, type=int))
-    search = request.args.get("search", "").strip()
-    mode = request.args.get("mode", "all" if new_design() else "python").strip()
+def detail(job_id):
+    """Details and output of one job."""
 
     conn = get_db()
     cur = conn.cursor()
-    try:
-        job_list = load_job_list(cur, mode, search, page)
-        if not new_design():
-            return render_template("history.html", **job_list)
-        if request.args.get("part") == "list":
-            return render_template("_design_history_list.html", **job_list, selected=request.args.get("job", type=int))
-        # the new design shows the list and a job side by side: the newest one until another one is chosen
-        shown = load_job(cur, job_list["jobs"][0]["job_id"]) if job_list["jobs"] else None
-        return render_template("history_new.html", **job_list, **(shown or {}), chosen=False)
-    finally:
-        cur.close()
-        conn.close()
-
-
-def load_job(cur, job_id):
-    """Returns a job and its results per host for the detail page, or None."""
-
+    
     cur.execute("""
-        SELECT job_id, script_name, user_id, target, variables, status,
+        SELECT job_id, script_name, user_id, target, variables, status, 
             output, started_at, finished_at, duration, credential, job_type, ansible_dry_run
-        FROM history_jobs
+        FROM history_jobs 
         WHERE job_id = %s
     """, (job_id,))
+    
     row = cur.fetchone()
+    
+    cur.close()
+    conn.close()
+    
     if not row:
-        return None
+        abort(404)
+    
+    if row[10]:
+        secrets_json = json.loads(row[10])
+    else:
+        secrets_json = None
 
     job = {
         'job_id': row[0],
@@ -135,36 +138,16 @@ def load_job(cur, job_id):
         'started_at': row[7],
         'finished_at': row[8],
         'duration': row[9],
-        'secrets': json.loads(row[10]) if row[10] else None,
-        'job_type': row[11] or 'python',
-        'dry_run': bool(row[12])
+        'secrets': secrets_json,
+        'job_type': row[11] if len(row) > 11 and row[11] else 'python',
+        'dry_run': bool(row[12]) if len(row) > 12 else False
     }
-
+    
     hosts = parse_play_recap(job['output']) if job['job_type'] == 'ansible' and job['status'] != 'running' else []
     hosts.sort(key=lambda h: (-(h['failed'] + h['unreachable']), -h['changed'], h['host']))
-    return {"job": job, "hosts": hosts, "failed_hosts": [h['host'] for h in hosts if h['failed'] or h['unreachable']]}
+    failed_hosts = [h['host'] for h in hosts if h['failed'] or h['unreachable']]
 
-
-@bp.route("/history/<int:job_id>")
-@login_required
-def detail(job_id):
-    """Details and output of one job."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        shown = load_job(cur, job_id)
-        if not shown:
-            abort(404)
-        if not new_design():
-            return render_template("history_detail.html", **shown)
-        mode = request.args.get("mode", "all").strip()
-        search = request.args.get("search", "").strip()
-        page = request.args.get("page", type=int) or page_of_job(cur, mode, search, job_id)
-        return render_template("history_new.html", **load_job_list(cur, mode, search, max(1, page)), **shown, chosen=True)
-    finally:
-        cur.close()
-        conn.close()
+    return render_template("history_detail.html", job=job, hosts=hosts, failed_hosts=failed_hosts)
 
 
 RECAP_LINE_RE = re.compile(
