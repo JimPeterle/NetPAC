@@ -16,6 +16,7 @@ from netpacapp.core.db import get_db
 from netpacapp.core.logs import exec_logger, sanitize_log, scheduler_logger
 from netpacapp.services.job_queue import enqueue_job
 from netpacapp.services.templates import build_template_job
+from netpacapp.services.workflows import start_workflow, workflow_is_running
 
 
 jobstore_url = (f"mysql+pymysql://{urllib.parse.quote_plus(db_user or '')}:{urllib.parse.quote_plus(db_pw or '')}"
@@ -75,7 +76,7 @@ def pause_user_schedules(cur, username):
 
 
 def trigger_schedule_job(job_id, script_name, user_id, target, variables, secrets_json, use_venv=False, job_type='python'):
-    """Queues a scheduled script or playbook (called by the scheduler); the executor runs it."""
+    """Queues a scheduled script or playbook or starts a workflow (called by the scheduler); the executor runs it."""
 
     conn = get_db()
     cur = conn.cursor()
@@ -88,7 +89,7 @@ def trigger_schedule_job(job_id, script_name, user_id, target, variables, secret
         if lock != 1:
             return
 
-        cur.execute("SELECT is_active, user_id, template_id FROM schedule_jobs WHERE job_id = %s", (job_id,))
+        cur.execute("SELECT is_active, user_id, template_id, workflow_id FROM schedule_jobs WHERE job_id = %s", (job_id,))
         active_row = cur.fetchone()
         if not active_row or not active_row[0]:
             scheduler_logger.info(f"Job {job_id} ({script_name}) is inactive in DB — removing from scheduler and skipping")
@@ -110,6 +111,10 @@ def trigger_schedule_job(job_id, script_name, user_id, target, variables, secret
                 pass
             scheduler_logger.warning(f"Schedule #{job_id} ({script_name}) paused: owner '{user_id}' no longer exists or is not an operator")
             audit("schedule.paused", f"#{job_id}", f"owner {user_id} no longer exists or is not an operator", user="scheduler")
+            return
+
+        if active_row[3]:
+            trigger_scheduled_workflow(cur, job_id, active_row[3], user_id)
             return
 
         template = None
@@ -146,6 +151,21 @@ def trigger_schedule_job(job_id, script_name, user_id, target, variables, secret
         cur.execute("SELECT RELEASE_LOCK(%s)", (f"job_{script_name}",))
         cur.close()
         conn.close()
+
+
+def trigger_scheduled_workflow(cur, job_id, workflow_id, user_id):
+    """Starts the workflow of a schedule, unless its previous run has not ended yet."""
+
+    if workflow_is_running(cur, workflow_id):
+        scheduler_logger.info(f"Schedule #{job_id} skipped: workflow #{workflow_id} is still running")
+        audit("schedule.skipped", f"#{job_id}", f"workflow #{workflow_id} is still running", user="scheduler")
+        return
+    run_id, error = start_workflow(workflow_id, user_id)
+    if error:
+        scheduler_logger.warning(f"Schedule #{job_id} skipped: {error}")
+        audit("schedule.skipped", f"#{job_id}", error, user="scheduler")
+        return
+    exec_logger.info(f"Schedule #{job_id} started workflow #{workflow_id} as run #{run_id}")
 
 
 SCHEDULE_JOB_COLUMNS = "job_id, script_name, user_id, target, variables, credential, use_venv, job_type, schedule_expression"

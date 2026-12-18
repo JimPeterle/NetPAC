@@ -5,6 +5,7 @@ from flask_login import current_user, login_required
 
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import exec_logger, logger, sanitize_log
+from netpacapp.services.scheduling import scheduler
 from netpacapp.services.workflow_rules import parse_graph
 from netpacapp.services.workflows import (cancel_workflow_run, delete_workflow, load_recent_runs, load_run,
                                           load_step_templates, load_workflow, load_workflow_list, save_workflow,
@@ -102,18 +103,25 @@ def save(workflow_id):
 @login_required
 @role_required("operator")
 def delete(workflow_id):
-    """Deletes a workflow; its runs stay in the history."""
+    """Deletes a workflow and its schedules; its runs stay in the history."""
 
     try:
-        name = delete_workflow(workflow_id)
+        name, schedule_ids = delete_workflow(workflow_id)
     except Exception as e:
         logger.error(f"Failed to delete workflow {sanitize_log(workflow_id)}: {sanitize_log(e)}")
         flash("Failed to delete workflow", "danger")
         return redirect(url_for("workflows.index"))
     if name is None:
         abort(404)
-    audit("workflow.delete", name, f"#{workflow_id}")
-    flash(f"Workflow '{name}' deleted", "success")
+    for schedule_id in schedule_ids:
+        try:
+            scheduler.remove_job(str(schedule_id))
+        except Exception:
+            # the schedule is not registered (any more), nothing to remove
+            pass
+    schedules = f"{len(schedule_ids)} schedule(s)"
+    audit("workflow.delete", name, f"#{workflow_id}" + (f", {schedules} deleted" if schedule_ids else ""))
+    flash(f"Workflow '{name}' deleted" + (f" together with {schedules}" if schedule_ids else ""), "success")
     return redirect(url_for("workflows.index"))
 
 

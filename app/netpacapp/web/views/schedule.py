@@ -1,4 +1,4 @@
-"""Schedules: list, add, edit, pause and delete scheduled scripts, playbooks and templates."""
+"""Schedules: list, add, edit, pause and delete scheduled scripts, playbooks, templates and workflows."""
 
 import json
 
@@ -15,6 +15,7 @@ from netpacapp.services.repo_files import list_repo_files
 from netpacapp.services.scheduling import (SCHEDULE_JOB_COLUMNS, parse_schedule, register_schedule_job,
                                            schedule_owner_allowed, scheduler)
 from netpacapp.services.templates import build_template_job
+from netpacapp.services.workflows import load_workflow, start_problem
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.forms import load_secret_choices, parse_playbook_target
 
@@ -29,7 +30,11 @@ def index():
     conn = get_db()
     cur = conn.cursor()
     
-    cur.execute("SELECT * FROM schedule_jobs ORDER BY created_at DESC")
+    cur.execute("""
+        SELECT job_id, script_name, user_id, target, variables, is_active, created_at, schedule_expression, credential,
+               use_venv, job_type, template_id, workflow_id
+        FROM schedule_jobs ORDER BY created_at DESC
+    """)
     jobs = cur.fetchall()
 
     cur.execute("SELECT template_id, name, job_type FROM playbook_templates ORDER BY name")
@@ -39,11 +44,19 @@ def index():
         templates.append({"id": template_id, "name": name, "job_type": template_type or "ansible", "problem": error,
                           "playbook": job["script_name"] if job else "", "target": job["target"] if job else ""})
 
+    cur.execute("SELECT workflow_id FROM workflows ORDER BY name, workflow_id")
+    workflows = []
+    for (workflow_id,) in cur.fetchall():
+        workflow = load_workflow(cur, workflow_id)
+        workflows.append({"id": workflow_id, "name": workflow["name"], "steps": len(workflow["nodes"]),
+                          "problem": start_problem(cur, workflow)})
+
     cur.close()
     conn.close()
 
     return render_template("schedule.html", jobs=jobs, secrets=load_secret_choices(), templates=templates,
                            template_names={t["id"]: t for t in templates},
+                           workflows=workflows, workflow_names={w["id"]: w for w in workflows},
                            scripts=list_repo_files(SCRIPTS_DIR, ('.py',)),
                            playbooks=list_repo_files(PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS))
 
@@ -59,11 +72,19 @@ def parse_schedule_form(form):
     secret_2 = form.get("secret_2", "").strip()
     secret_3 = form.get("secret_3", "").strip()
 
-    if job_type not in ("python", "ansible"):
+    if job_type not in ("python", "ansible", "workflow"):
         return None, "Invalid job type"
 
-    template_id = None
-    if form.get("source") == "template":
+    template_id = workflow_id = None
+    if job_type == "workflow":
+        try:
+            workflow_id = int(form.get("workflow_id", ""))
+        except ValueError:
+            return None, "Please select a workflow"
+        # short name for logs and the lock in trigger_schedule_job(); the pages show the current workflow name
+        script_name, target, variables, use_venv = f"workflow #{workflow_id}", "", "{}", 0
+        secret_1 = secret_2 = secret_3 = ""
+    elif form.get("source") == "template":
         try:
             template_id = int(form.get("template_id", ""))
         except ValueError:
@@ -120,7 +141,23 @@ def parse_schedule_form(form):
         return None, f"Invalid schedule '{schedule}': {e}"
 
     return {"job_type": job_type, "script_name": script_name, "target": target, "schedule": schedule,
-            "variables": variables, "secrets_json": secrets_json, "use_venv": use_venv, "template_id": template_id}, None
+            "variables": variables, "secrets_json": secrets_json, "use_venv": use_venv, "template_id": template_id,
+            "workflow_id": workflow_id}, None
+
+
+def check_schedule_workflow(data):
+    """Returns why the workflow of a schedule can't be started, or None."""
+
+    if not data["workflow_id"]:
+        return None
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        workflow = load_workflow(cur, data["workflow_id"])
+        return start_problem(cur, workflow) if workflow else "Workflow not found"
+    finally:
+        cur.close()
+        conn.close()
 
 
 def apply_schedule_template(data):
@@ -151,7 +188,7 @@ def add():
     """Creates a schedule and registers it in the scheduler."""
 
     data, error = parse_schedule_form(request.form)
-    error = error or apply_schedule_template(data)
+    error = error or check_schedule_workflow(data) or apply_schedule_template(data)
     if error:
         flash(error, "danger")
         return redirect(url_for("schedule.index"))
@@ -164,9 +201,11 @@ def add():
         conn.begin()
         cur.execute("""
             INSERT INTO schedule_jobs 
-            (script_name, user_id, target, schedule_expression, variables, credential, is_active, created_at, use_venv, job_type, template_id)
-            VALUES (%s, %s, %s, %s, %s, %s, TRUE, NOW(), %s, %s, %s)
-        """, (script_name, current_user.id, target, schedule, variables, secrets_json, use_venv, job_type, data["template_id"]))
+            (script_name, user_id, target, schedule_expression, variables, credential, is_active, created_at, use_venv, job_type,
+             template_id, workflow_id)
+            VALUES (%s, %s, %s, %s, %s, %s, TRUE, NOW(), %s, %s, %s, %s)
+        """, (script_name, current_user.id, target, schedule, variables, secrets_json, use_venv, job_type, data["template_id"],
+              data["workflow_id"]))
         cron_id = cur.lastrowid
 
         register_schedule_job(cron_id, script_name, current_user.id, target, variables,
@@ -194,7 +233,7 @@ def edit(cron_id):
     """Changes a schedule; an active schedule is re-registered with the new settings."""
 
     data, error = parse_schedule_form(request.form)
-    error = error or apply_schedule_template(data)
+    error = error or check_schedule_workflow(data) or apply_schedule_template(data)
     if error:
         flash(error, "danger")
         return redirect(url_for("schedule.index"))
@@ -212,10 +251,10 @@ def edit(cron_id):
         cur.execute("""
             UPDATE schedule_jobs
             SET script_name = %s, target = %s, schedule_expression = %s, variables = %s,
-                credential = %s, use_venv = %s, job_type = %s, template_id = %s
+                credential = %s, use_venv = %s, job_type = %s, template_id = %s, workflow_id = %s
             WHERE job_id = %s
         """, (data["script_name"], data["target"], data["schedule"], data["variables"],
-              data["secrets_json"], data["use_venv"], data["job_type"], data["template_id"], cron_id))
+              data["secrets_json"], data["use_venv"], data["job_type"], data["template_id"], data["workflow_id"], cron_id))
         if is_active:
             register_schedule_job(cron_id, data["script_name"], owner, data["target"], data["variables"],
                                   data["secrets_json"], data["use_venv"], data["job_type"], data["schedule"])

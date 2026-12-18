@@ -25,9 +25,9 @@ from netpacapp.services import job_secrets
 from netpacapp.services.housekeeping import cleanup_job_history, get_history_retention_days
 from netpacapp.services.job_queue import resolve_job_hosts
 from netpacapp.services.netbox import load_inventory_vars
-from netpacapp.services.scheduling import load_jobs_from_db
+from netpacapp.services.scheduling import load_jobs_from_db, trigger_schedule_job
 from netpacapp.services.templates import build_template_job
-from netpacapp.services.workflows import advance_workflows
+from netpacapp.services.workflows import advance_workflows, cancel_workflow_run, save_workflow
 from netpacapp.web.auth import auth_fingerprint, load_auth_row
 from netpacapp.web.extensions import limiter
 from netpacapp.web.views import metrics as metrics_view
@@ -587,3 +587,45 @@ def test_workflow_from_the_editor_to_the_run(client, data):
         assert client.get(run_path).status_code == 200 and run_path in client.get("/workflows").data.decode()
     finally:
         netpac.app.config["WTF_CSRF_ENABLED"] = True
+
+
+def test_workflow_schedule(client, data):
+    template_id = execute_rows("SELECT template_id FROM playbook_templates WHERE name = 'Hello'")[0][0]
+    nodes = {"n1": {"name": "Hello", "template_id": template_id, "run_if": "any", "x": 0, "y": 0}}
+    workflow_id, error = save_workflow(None, "Every night", "", nodes, [], "admin")
+    assert error is None
+    runs = "SELECT run_id FROM workflow_runs WHERE workflow_id = %s ORDER BY run_id"
+
+    form = {"job_type": "workflow", "schedule_type": "custom", "schedule": "0 3 * * *"}
+    post(client, "/schedule/add", {**form, "workflow_id": "999999"})
+    assert not execute_rows("SELECT job_id FROM schedule_jobs WHERE workflow_id = 999999")
+    post(client, "/schedule/add", {**form, "workflow_id": workflow_id})
+    schedule_id = execute_rows("SELECT job_id FROM schedule_jobs WHERE workflow_id = %s", (workflow_id,))[0][0]
+    post(client, f"/schedule/edit/{schedule_id}", {**form, "workflow_id": workflow_id, "schedule": "0 4 * * *"})
+    assert "Every night" in log_in(client, "admin").get("/schedule").data.decode()
+    assert "0 4 * * *" in client.get("/workflows").data.decode()
+
+    # The second run is skipped until the first one has ended
+    for _ in range(2):
+        trigger_schedule_job(schedule_id, f"workflow #{workflow_id}", "admin", "", "{}", "{}", False, "workflow")
+    assert len(execute_rows(runs, (workflow_id,))) == 1
+    cancel_workflow_run(execute_rows(runs, (workflow_id,))[0][0])
+    trigger_schedule_job(schedule_id, f"workflow #{workflow_id}", "admin", "", "{}", "{}", False, "workflow")
+    assert len(execute_rows(runs, (workflow_id,))) == 2
+    cancel_workflow_run(execute_rows(runs, (workflow_id,))[1][0])
+
+    post(client, f"/workflows/{workflow_id}/delete")
+    assert not execute_rows("SELECT job_id FROM schedule_jobs WHERE job_id = %s", (schedule_id,))
+
+
+def test_notification_rule_for_workflows(client):
+    rule = {"name": "Workflows", "channel": "email", "target": "ops@example.com", "on_failed": "1"}
+    post(client, "/settings/notifications/rules", rule)
+    assert not execute_rows("SELECT rule_id FROM notification_rules WHERE name = 'Workflows'")
+    post(client, "/settings/notifications/rules", {**rule, "type_workflow": "1"})
+    rule_id, job_type, workflows = execute_rows(
+        "SELECT rule_id, job_type, workflows FROM notification_rules WHERE name = 'Workflows'")[0]
+    assert (job_type, workflows) == ("none", 1)
+    post(client, f"/settings/notifications/rules/edit/{rule_id}", {**rule, "type_python": "1"})
+    assert execute_rows("SELECT job_type, workflows FROM notification_rules WHERE rule_id = %s", (rule_id,))[0] == ("python", 0)
+    execute("DELETE FROM notification_rules WHERE rule_id = %s", (rule_id,))

@@ -564,7 +564,7 @@
         </div>
         <div class="card-body">
             <p class="settings-description mb-20">
-                Get notified by e-mail or Matrix when a job finishes with one of the selected states.
+                Get notified by e-mail or Matrix when a job or workflow finishes with one of the selected states.
             </p>
             {% if notification_rules %}
             <ul class="host-list">
@@ -587,8 +587,11 @@
                         <span style="background: var(--accent-dim); color: var(--accent); font-size: 0.75rem; padding: 0.1rem 0.4rem; border-radius: 3px;">{{ s }}</span>
                         {% endif %}
                         {% endfor %}
-                        {% if rule.job_type and rule.job_type != 'all' %}
-                        <span style="background: var(--bg-table-head); color: var(--text-muted); font-size: 0.75rem; padding: 0.15rem 0.5rem; border-radius: 4px; border: 1px solid var(--border);">{{ 'Python' if rule.job_type == 'python' else 'Ansible' }} only</span>
+                        {% if rule.workflows %}
+                        <span class="badge-accent">Workflows{{ ' only' if rule.job_type == 'none' }}</span>
+                        {% endif %}
+                        {% if rule.job_type in ('python', 'ansible') %}
+                        <span style="background: var(--bg-table-head); color: var(--text-muted); font-size: 0.75rem; padding: 0.15rem 0.5rem; border-radius: 4px; border: 1px solid var(--border);">{{ 'Python' if rule.job_type == 'python' else 'Ansible' }}{{ '' if rule.workflows else ' only' }}</span>
                         {% endif %}
                     </div>
 
@@ -1229,11 +1232,16 @@
                             <input type="checkbox" name="type_ansible" id="notifyTypeAnsible" value="1" class="checkbox">
                             Ansible playbooks
                         </label>
+                        <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: normal; cursor: pointer;">
+                            <input type="checkbox" name="type_workflow" id="notifyTypeWorkflow" value="1" class="checkbox">
+                            Workflows
+                        </label>
                     </div>
+                    <span class="form-hint">With Workflows you get one message at the end of a workflow instead of one per step. A failed step also counts as failed if a later step handled it.</span>
                 </div>
 
                 <div class="form-group mb-16">
-                    <label class="form-label">Notify when job is</label>
+                    <label class="form-label">Notify when it is</label>
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem; border: 1px solid var(--border); border-radius: 6px; padding: 0.6rem;">
                         {% for s in notify_statuses %}
                         <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: normal; cursor: pointer;">
@@ -1381,7 +1389,7 @@
     function openNotifyRuleModal(rule) {
         const form = document.getElementById('notifyRuleForm');
         const isEdit = !!rule;
-        rule = rule || { name: '', channel: 'email', target: '', job_type: 'all', is_active: 1,
+        rule = rule || { name: '', channel: 'email', target: '', job_type: 'all', workflows: 1, is_active: 1,
                          on_completed: 0, on_failed: 1, on_timeout: 1, on_cancelled: 0 };
 
         form.action = isEdit ? notifyEditUrl + rule.rule_id : notifyCreateUrl;
@@ -1393,8 +1401,9 @@
         document.getElementById('notifyChannelEmail').checked = rule.channel !== 'matrix';
         document.getElementById('notifyChannelMatrix').checked = rule.channel === 'matrix';
         const jobType = rule.job_type || 'all';
-        document.getElementById('notifyTypePython').checked = jobType !== 'ansible';
-        document.getElementById('notifyTypeAnsible').checked = jobType !== 'python';
+        document.getElementById('notifyTypePython').checked = ['all', 'python'].includes(jobType);
+        document.getElementById('notifyTypeAnsible').checked = ['all', 'ansible'].includes(jobType);
+        document.getElementById('notifyTypeWorkflow').checked = !!rule.workflows;
         document.getElementById('notifyRuleActive').checked = !!rule.is_active;
         NOTIFY_STATUSES.forEach(s => {
             document.getElementById(`notifyOn_${s}`).checked = !!rule[`on_${s}`];
@@ -1413,9 +1422,9 @@
     });
 
     document.getElementById('notifyRuleForm').addEventListener('submit', function(e) {
-        if (!document.getElementById('notifyTypePython').checked && !document.getElementById('notifyTypeAnsible').checked) {
+        if (!['Python', 'Ansible', 'Workflow'].some(type => document.getElementById(`notifyType${type}`).checked)) {
             e.preventDefault();
-            alert('Select Python scripts, Ansible playbooks or both');
+            alert('Select at least one of Python scripts, Ansible playbooks and workflows');
             return;
         }
         if (!NOTIFY_STATUSES.some(s => document.getElementById(`notifyOn_${s}`).checked)) {

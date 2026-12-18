@@ -26,11 +26,11 @@ def load_notification_rules():
     try:
         cur.execute("""
             SELECT rule_id, name, channel, target, on_completed, on_failed, on_timeout, on_cancelled,
-                   job_type, is_active, created_by
+                   job_type, workflows, is_active, created_by
             FROM notification_rules ORDER BY name
         """)
         keys = ['rule_id', 'name', 'channel', 'target', 'on_completed', 'on_failed', 'on_timeout',
-                'on_cancelled', 'job_type', 'is_active', 'created_by']
+                'on_cancelled', 'job_type', 'workflows', 'is_active', 'created_by']
         return [dict(zip(keys, row)) for row in cur.fetchall()]
     except Exception as e:
         logger.error(f"Could not load notification rules: {e}")
@@ -48,7 +48,8 @@ def parse_notification_rule_form():
     target = request.form.get("target", "").strip()
     type_python = bool(request.form.get("type_python"))
     type_ansible = bool(request.form.get("type_ansible"))
-    job_type = "all" if type_python and type_ansible else "python" if type_python else "ansible" if type_ansible else None
+    job_type = "all" if type_python and type_ansible else "python" if type_python else "ansible" if type_ansible else "none"
+    workflows = 1 if request.form.get("type_workflow") else 0
     statuses = {s: 1 if request.form.get(f"on_{s}") else 0 for s in NOTIFY_STATUSES}
     is_active = 1 if request.form.get("is_active") else 0
 
@@ -62,13 +63,13 @@ def parse_notification_rule_form():
         return None, "Please enter a valid e-mail address"
     if channel == 'matrix' and not NOTIFY_MATRIX_ROOM_RE.match(target):
         return None, "Please enter a valid Matrix room ID starting with ! (e.g. !abc123 or !abc123:<homeserver>)"
-    if job_type not in NOTIFY_JOB_TYPES:
-        return None, "Select Python scripts, Ansible playbooks or both"
+    if job_type not in NOTIFY_JOB_TYPES or (job_type == "none" and not workflows):
+        return None, "Select at least one of Python scripts, Ansible playbooks and workflows"
     if not any(statuses.values()):
         return None, "Select at least one status to notify on"
 
     return {
-        'name': name, 'channel': channel, 'target': target, 'job_type': job_type,
+        'name': name, 'channel': channel, 'target': target, 'job_type': job_type, 'workflows': workflows,
         'is_active': is_active, **{f"on_{s}": v for s, v in statuses.items()}
     }, None
 
@@ -166,10 +167,12 @@ def create_rule():
     try:
         cur.execute("""
             INSERT INTO notification_rules
-                (name, channel, target, on_completed, on_failed, on_timeout, on_cancelled, job_type, is_active, created_by)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                (name, channel, target, on_completed, on_failed, on_timeout, on_cancelled, job_type, workflows,
+                 is_active, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (data['name'], data['channel'], data['target'], data['on_completed'], data['on_failed'],
-              data['on_timeout'], data['on_cancelled'], data['job_type'], data['is_active'], current_user.id))
+              data['on_timeout'], data['on_cancelled'], data['job_type'], data['workflows'], data['is_active'],
+              current_user.id))
         conn.commit()
         logger.info(f"Notification rule '{sanitize_log(data['name'])}' created by {current_user.id}")
         audit("notification.rule_create", data["name"], f"{data['channel']}: {data['target']}")
@@ -207,10 +210,11 @@ def edit_rule(rule_id):
         cur.execute("""
             UPDATE notification_rules
             SET name = %s, channel = %s, target = %s, on_completed = %s, on_failed = %s,
-                on_timeout = %s, on_cancelled = %s, job_type = %s, is_active = %s
+                on_timeout = %s, on_cancelled = %s, job_type = %s, workflows = %s, is_active = %s
             WHERE rule_id = %s
         """, (data['name'], data['channel'], data['target'], data['on_completed'], data['on_failed'],
-              data['on_timeout'], data['on_cancelled'], data['job_type'], data['is_active'], rule_id))
+              data['on_timeout'], data['on_cancelled'], data['job_type'], data['workflows'],
+              data['is_active'], rule_id))
         conn.commit()
         logger.info(f"Notification rule {sanitize_log(rule_id)} ('{sanitize_log(data['name'])}') updated by {current_user.id}")
         audit("notification.rule_update", data["name"], f"{data['channel']}: {data['target']}")

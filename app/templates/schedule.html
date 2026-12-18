@@ -10,7 +10,7 @@
 <div class="page-header">
     <div class="page-header-content">
         <h1 class="page-title">Schedule</h1>
-        <p class="page-subtitle">Automated script and playbook execution</p>
+        <p class="page-subtitle">Automated execution of scripts, playbooks and workflows</p>
     </div>
     <div class="page-header-actions">
         <div class="search-container relative">
@@ -38,7 +38,7 @@
                 <thead>
                     <tr>
                         <th>Type</th>
-                        <th>Script / Playbook</th>
+                        <th>Script / Playbook / Workflow</th>
                         <th>Schedule</th>
                         <th>Target</th>
                         <th>Credential</th>
@@ -50,10 +50,13 @@
                 <tbody>
                     {% for job in jobs %}
                     {% set jtype = job[10] if job|length > 10 and job[10] else 'python' %}
-                    {% set tpl = template_names.get(job[11]) if job|length > 11 and job[11] else none %}
+                    {% set tpl = template_names.get(job[11]) if job[11] else none %}
+                    {% set wf = workflow_names.get(job[12]) if job[12] else none %}
                     <tr>
                         <td>
-                            {% if tpl %}
+                            {% if job[12] %}
+                            <span class="status-badge type-badge">Workflow</span>
+                            {% elif tpl %}
                             <span class="status-badge type-badge">Template</span>
                             {% elif jtype == 'ansible' %}
                             <span class="status-badge type-badge">Ansible</span>
@@ -61,11 +64,13 @@
                             <span class="status-badge type-badge">Python</span>
                             {% endif %}
                         </td>
-                        <td>{% if tpl %}<strong>{{ tpl.name }}</strong><br><span class="text-muted-xs">{{ tpl.playbook or job[1] }}</span>{% else %}{{ job[1] }}{% endif %}</td>
+                        <td>{% if wf %}<strong><a class="wf-link" href="{{ url_for('workflows.edit', workflow_id=wf.id) }}">{{ wf.name }}</a></strong><br><span class="text-muted-xs">{{ wf.problem or (wf.steps ~ (' step' if wf.steps == 1 else ' steps')) }}</span>{% elif tpl %}<strong>{{ tpl.name }}</strong><br><span class="text-muted-xs">{{ tpl.playbook or job[1] }}</span>{% else %}{{ job[1] }}{% endif %}</td>
                         <td><code style="background: var(--bg-table-head); color: var(--accent); padding: 0.25rem 0.5rem; border-radius: 4px; font-size: 0.875rem;">{{ job[7] }}</code></td>
                         <td>{% if tpl %}{{ tpl.target or '-' }}{% else %}{{ job[3] if job[3] else '-' }}{% endif %}</td>
                         <td>
-                            {% if tpl %}
+                            {% if job[12] %}
+                                <span class="text-muted">from workflow</span>
+                            {% elif tpl %}
                                 <span class="text-muted">from template</span>
                             {% elif job[8] %}
                                 {% set creds = job[8]|fromjson %}
@@ -79,7 +84,9 @@
                             {% endif %}
                         </td>
                         <td>
-                            {% if tpl %}
+                            {% if job[12] %}
+                                <span class="text-muted">from workflow</span>
+                            {% elif tpl %}
                                 <span class="text-muted">from template</span>
                             {% elif job[4] %}
                                 {% set vars = job[4]|fromjson %}
@@ -119,7 +126,7 @@
                                 {% set edit_data = {"id": job[0], "job_type": jtype, "script_name": job[1], "target": job[3] or "",
                                                     "schedule": job[7], "variables": (job[4]|fromjson if job[4] else {}),
                                                     "secrets": (job[8]|fromjson if job[8] else {}), "use_venv": job[9],
-                                                    "template_id": (job[11] if job|length > 11 else none)} %}
+                                                    "template_id": job[11], "workflow_id": job[12]} %}
                                 <button type="button" class="action-button action-button-secondary" title="Edit schedule"
                                         data-schedule='{{ edit_data|tojson }}' onclick="openScheduleModal(JSON.parse(this.dataset.schedule))">
                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -128,7 +135,7 @@
                                     </svg>
                                 </button>
 
-                                <button type="button" class="action-button action-button-secondary" title="Delete schedule" onclick='confirmDelete({{ job[0] }}, {{ job[1]|tojson }})'>
+                                <button type="button" class="action-button action-button-secondary" title="Delete schedule" onclick='confirmDelete({{ job[0] }}, {{ (wf.name if wf else job[1])|tojson }})'>
                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2">
                                         <polyline points="3 6 5 6 21 6"/>
                                         <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
@@ -172,11 +179,24 @@
                     <button type="button" class="action-button action-button-secondary" id="typeAnsibleBtn" onclick="switchJobType('ansible')">
                         <span>Ansible Playbook</span>
                     </button>
+                    <button type="button" class="action-button action-button-secondary" id="typeWorkflowBtn" onclick="switchJobType('workflow')">
+                        <span>Workflow</span>
+                    </button>
                 </div>
             </div>
 
             <input type="hidden" name="source" id="scheduleSourceHidden" value="playbook">
-            <div class="form-group">
+            <div class="form-group" id="workflowFields" style="display: none;">
+                <label class="form-label">Workflow *</label>
+                <select name="workflow_id" id="scheduleWorkflow" class="form-input">
+                    <option value="">Select a workflow...</option>
+                    {% for w in workflows %}
+                    <option value="{{ w.id }}" {% if w.problem %}disabled title="{{ w.problem }}"{% endif %}>{{ w.name }} {{ "— can't be scheduled" if w.problem else '(' ~ w.steps ~ (' step)' if w.steps == 1 else ' steps)') }}</option>
+                    {% endfor %}
+                </select>
+                <span class="form-hint">Every run uses the current version of the workflow. A run is skipped while the previous one has not ended.</span>
+            </div>
+            <div class="form-group" id="scheduleSourceGroup">
                 <label class="form-label">Run</label>
                 <div style="display: flex; gap: 0.75rem;">
                     <button type="button" class="action-button action-button-primary" id="sourcePlaybookBtn" onclick="switchAnsibleSource('playbook')">
@@ -464,6 +484,8 @@
             const vars = data.variables || {};
             if (data.template_id) {
                 document.getElementById('scheduleTemplate').value = String(data.template_id);
+            } else if (data.workflow_id) {
+                document.getElementById('scheduleWorkflow').value = String(data.workflow_id);
             } else if (data.job_type === 'ansible') {
                 selectPlaybook(data.script_name);
                 document.getElementById('scheduleExtraVars').value = Object.entries(vars.extra_vars || {})
@@ -521,26 +543,12 @@
 
     function switchJobType(type) {
         document.getElementById('jobTypeHidden').value = type;
-        const pyBtn = document.getElementById('typePythonBtn');
-        const ansBtn = document.getElementById('typeAnsibleBtn');
-        const pyFields = document.getElementById('pythonFields');
-        const ansFields = document.getElementById('ansibleFields');
-
-        if (type === 'python') {
-            pyFields.style.display = 'block';
-            ansFields.style.display = 'none';
-            pyBtn.classList.replace('action-button-secondary', 'action-button-primary');
-            ansBtn.classList.replace('action-button-primary', 'action-button-secondary');
-            document.getElementById('scriptNameHidden').required = true;
-            document.getElementById('playbookNameHidden').required = false;
-        } else {
-            pyFields.style.display = 'none';
-            ansFields.style.display = 'block';
-            ansBtn.classList.replace('action-button-secondary', 'action-button-primary');
-            pyBtn.classList.replace('action-button-primary', 'action-button-secondary');
-            document.getElementById('scriptNameHidden').required = false;
-            document.getElementById('playbookNameHidden').required = true;
-        }
+        // applyScheduleSource() shows the fields that belong to the type
+        [['typePythonBtn', 'python'], ['typeAnsibleBtn', 'ansible'], ['typeWorkflowBtn', 'workflow']].forEach(([id, value]) => {
+            const btn = document.getElementById(id);
+            btn.classList.toggle('action-button-primary', type === value);
+            btn.classList.toggle('action-button-secondary', type !== value);
+        });
 
         // Playbooks need a target or an explicit choice to run on the NetPAC server
         const isAnsible = type === 'ansible';
@@ -563,17 +571,21 @@
     function applyScheduleSource() {
         const jobType = document.getElementById('jobTypeHidden').value;
         const isAnsible = jobType === 'ansible';
-        const fromTemplate = document.getElementById('scheduleSourceHidden').value === 'template';
+        const isWorkflow = jobType === 'workflow';
+        const fromTemplate = !isWorkflow && document.getElementById('scheduleSourceHidden').value === 'template';
+        document.getElementById('workflowFields').style.display = isWorkflow ? '' : 'none';
+        document.getElementById('scheduleWorkflow').required = isWorkflow;
+        document.getElementById('scheduleSourceGroup').style.display = isWorkflow ? 'none' : '';
         if (!isAnsible || fromTemplate) document.getElementById('scheduleForks').value = '';
         document.getElementById('sourceFileLabel').textContent = isAnsible ? 'Playbook' : 'Script';
         document.getElementById('templateSourceFields').style.display = fromTemplate ? 'block' : 'none';
-        document.getElementById('pythonFields').style.display = !isAnsible && !fromTemplate ? 'block' : 'none';
+        document.getElementById('pythonFields').style.display = !isAnsible && !isWorkflow && !fromTemplate ? 'block' : 'none';
         document.getElementById('ansibleFields').style.display = isAnsible ? 'block' : 'none';
         document.getElementById('playbookSourceFields').style.display = fromTemplate ? 'none' : 'block';
-        document.getElementById('scheduleTargetGroup').style.display = fromTemplate ? 'none' : '';
-        document.getElementById('scheduleSecretsGroup').style.display = fromTemplate ? 'none' : '';
+        document.getElementById('scheduleTargetGroup').style.display = fromTemplate || isWorkflow ? 'none' : '';
+        document.getElementById('scheduleSecretsGroup').style.display = fromTemplate || isWorkflow ? 'none' : '';
         document.getElementById('scheduleTemplate').required = fromTemplate;
-        document.getElementById('scriptNameHidden').required = !isAnsible && !fromTemplate;
+        document.getElementById('scriptNameHidden').required = !isAnsible && !isWorkflow && !fromTemplate;
         document.getElementById('playbookNameHidden').required = isAnsible && !fromTemplate;
 
         const select = document.getElementById('scheduleTemplate');
@@ -690,6 +702,8 @@
     document.querySelector('#addCronModal form').addEventListener('submit', function(e) {
         const jobType = document.getElementById('jobTypeHidden').value;
         const fromTemplate = document.getElementById('scheduleSourceHidden').value === 'template';
+        // the browser checks that a workflow is selected, the server sets the name
+        if (jobType === 'workflow') return;
         const finalName = fromTemplate
             ? document.getElementById('scheduleTemplate').value
             : jobType === 'ansible'
