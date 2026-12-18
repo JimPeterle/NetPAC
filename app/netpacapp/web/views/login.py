@@ -15,6 +15,7 @@ from pyrad.client import Timeout as RadiusTimeout
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.core.totp import consume_totp_code, decrypt_totp_secret, encrypt_totp_secret, match_totp_counter
+from netpacapp.core.usernames import match_radius_name
 from netpacapp.core.validation import MAX_USERNAME_LENGTH
 from netpacapp.web.auth import User, audit, remember_auth_state
 from netpacapp.web.extensions import bcrypt, get_real_ip, limiter
@@ -121,6 +122,16 @@ def login():
                     cur = conn.cursor()
                     
                     try:
+                        # RADIUS servers often ignore upper/lower case: another spelling must not get a new account,
+                        # it would come with its own TOTP setup
+                        cur.execute("SELECT name, method FROM user")
+                        username, other = match_radius_name(username, dict(cur.fetchall()))
+                        if other:
+                            logger.warning(f"RADIUS login rejected for '{sanitize_log(username)}': the account '{sanitize_log(other)}' exists (IP: {get_real_ip()})")
+                            audit("login.failed", username, f"RADIUS account already exists as {other}", user=username)
+                            flash(f"Your account already exists as '{other}' — log in with this name", "danger")
+                            return redirect(url_for("auth.login"))
+
                         cur.execute("SELECT totp_confirmed, method FROM user WHERE name = %s", (username,))
                         row = cur.fetchone()
 

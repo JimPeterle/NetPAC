@@ -102,6 +102,17 @@ def collect_survey_values(fields, form):
     return values, None
 
 
+def untrusted_names(fields, values):
+    """Returns the survey variables with a free text entered at launch; Ansible must not run templates in them.
+
+    Choices and default values come from the template itself, so they may contain '{{ … }}'.
+    """
+
+    defaults = {f["var_name"]: f["default_value"] for f in fields if f["field_type"] in ("text", "textarea", "password")}
+    return [name for name, value in values.items()
+            if name in defaults and value.replace("\r\n", "\n").strip() != (defaults[name] or "").replace("\r\n", "\n").strip()]
+
+
 class FormValues:
     """The part of a submitted form the survey reads (get, getlist), for runs without a form."""
 

@@ -6,7 +6,8 @@ With the API, scripts and other tools (e.g. a CI pipeline, monitoring or a ticke
 - with a token that **may run jobs**: start **templates** and **workflows**, read status and output, cancel them
 
 Nothing else is reachable through it — no schedules, secrets or settings. Scripts and playbooks can only be
-started through a template, so a token can't run anything that wasn't prepared in NetPAC.
+started through a template, so a token can't run anything that wasn't prepared in NetPAC. For the same reason the API
+refuses some [variables](#variables).
 
 ## API tokens
 
@@ -121,6 +122,18 @@ host is no longer in NetBox (`netbox.missing` is `true`).
 
 `hosts` is read-only — assign hosts to a group through the host's `groups`.
 
+### Variables
+
+Host and group variables can make Ansible run commands on the NetPAC server. The API therefore answers `400` to:
+
+- values with a template (`{{ … }}`, `{% … %}`, `{# … #}`)
+- variables that start with `ansible_`, except `ansible_host`, `ansible_port`, `ansible_user`, `ansible_password`,
+  `ansible_network_os`, `ansible_connection` (not `local`), `ansible_become`, `ansible_become_method` (`enable` or
+  `sudo`) and `ansible_become_password`
+- `localhost` and other addresses of the NetPAC server as `hostname` or `ansible_host`
+
+Set these in the web interface. Variables that are already stored can be sent back unchanged.
+
 ### Starting a template
 
 The body is optional:
@@ -133,6 +146,7 @@ The body is optional:
   required field without one leads to `400`. Other variables are refused — add a survey field for what should be
   changeable from outside.
 - Values are strings or numbers, `true`/`false` for checkboxes and a list of strings for multiple choice.
+- Ansible uses the texts exactly as they are sent; a template like `{{ … }}` in them is not executed.
 - `dry_run` runs a playbook with `--check`.
 
 The answer is `202` with the new job; `Location` points to its status.

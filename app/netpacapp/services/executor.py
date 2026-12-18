@@ -191,7 +191,7 @@ def start_claimed_job(job_id):
     if job_type == "ansible":
         target_fn = execute_playbook_background
         args = (job_id, script_name, target, payload.get("extra_vars", ""), *secret_args, bool(dry_run), payload.get("forks"),
-                payload.get("workflow_vars"))
+                payload.get("workflow_vars"), payload.get("untrusted_vars"))
     else:
         target_fn = execute_script_background
         args = (job_id, script_name, target, payload.get("variables", "{}"), payload.get("use_venv", False), *secret_args,

@@ -2,7 +2,7 @@ import json
 
 from werkzeug.datastructures import MultiDict
 
-from netpacapp.services.survey import MAX_TEMPLATE_FIELDS, collect_survey_values, parse_template_fields, survey_defaults_form, survey_env_value, survey_form_from_values
+from netpacapp.services.survey import MAX_TEMPLATE_FIELDS, collect_survey_values, parse_template_fields, survey_defaults_form, survey_env_value, survey_form_from_values, untrusted_names
 
 
 def field(var_name, field_type="text", **extra):
@@ -98,3 +98,11 @@ def test_values_from_the_api():
     for wrong in ({"force": "yes"}, {"tags": "a"}, {"tags": [1]}, {"version": None}, {"version": ["x"]}, {"count": True},
                   {"count": "many"}, {"tags": ["c"]}):
         assert collect(pw="x", **wrong)[1], wrong
+
+
+def test_only_texts_entered_at_launch_are_untrusted():
+    fields, _ = parse(field("host", default_value="{{ inventory_hostname }}"), field("note"), field("text", "textarea", default_value="a\nb"),
+                      field("count", "number"), field("mode", "select", options="{{ fast }}"), field("pw", "password"), field("on", "boolean"))
+    same = {"host": "{{ inventory_hostname }}", "text": "a\r\nb\r\n", "count": 3, "mode": "{{ fast }}", "on": True}
+    assert untrusted_names(fields, same) == []
+    assert untrusted_names(fields, {"host": "{{ x }}", "note": "{{ y }}", "text": "c", "pw": "z"}) == ["host", "note", "text", "pw"]

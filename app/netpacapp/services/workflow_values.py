@@ -84,6 +84,13 @@ def mark_unsafe(value):
     return value
 
 
+def extra_vars_yaml(extra_vars, untrusted):
+    """Returns extra vars for Ansible in which only the variables named in 'untrusted' are marked !unsafe."""
+
+    values = {name: mark_unsafe(value) if name in untrusted else value for name, value in extra_vars.items()}
+    return yaml.dump(values, Dumper=UnsafeDumper, default_flow_style=False, sort_keys=False, allow_unicode=True)
+
+
 def values_yaml(values):
     """Returns the extra vars file for Ansible.
 

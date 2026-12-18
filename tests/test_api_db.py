@@ -133,6 +133,20 @@ def test_group_and_host_lifecycle(client, operator):
     assert client.get("/api/v1/groups/api_core", headers=operator).status_code == 404
 
 
+def test_variables_that_could_run_commands_are_refused(client, operator, runner):
+    bad = {"ansible_ssh_common_args": "-o ProxyCommand=id"}
+    for token in (operator, runner):
+        assert client.post("/api/v1/hosts", json={"hostname": "api-bad", "vars": bad}, headers=token).status_code == 400
+        assert client.post("/api/v1/groups", json={"name": "api_bad", "ansible_vars": bad}, headers=token).status_code == 400
+    execute("INSERT INTO hosts (hostname, type, host_vars) VALUES ('api-own', 'netpac', 'ansible_connection: local')")
+    execute("INSERT INTO host_groups (name, ansible_vars) VALUES ('api_own', 'ansible_connection=local')")
+    for path, field in (("/api/v1/hosts/api-own", "vars"), ("/api/v1/groups/api_own", "ansible_vars")):
+        # stored by an operator: can be sent back, but nothing dangerous can be added
+        assert client.patch(path, json={field: {"ansible_connection": "local", "a": "1"}}, headers=operator).status_code == 200
+        assert client.patch(path, json={field: {**bad, "ansible_connection": "local"}}, headers=operator).status_code == 400
+        assert client.delete(path, headers=operator).status_code == 204
+
+
 def test_changes_are_in_the_audit_log(client, operator):
     client.post("/api/v1/groups", json={"name": "api_audit"}, headers=operator)
     rows = execute("SELECT username, details FROM audit_log WHERE action = 'group.create' AND target = 'api_audit'")

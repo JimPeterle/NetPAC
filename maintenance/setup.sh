@@ -82,8 +82,8 @@ if [ "$EUID" -eq 0 ]; then
     exit 1
 fi
 
-if [ ! -f "netpac.py" ]; then
-    print_error "netpac.py not found!"
+if [ ! -f "app/netpac.py" ]; then
+    print_error "app/netpac.py not found!"
     print_warning "Please run this script inside the NetPAC Git repository"
     exit 1
 fi

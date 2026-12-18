@@ -15,7 +15,9 @@ An admin configures the RADIUS server under **Settings → RADIUS** and can test
 secret is stored encrypted. The RADIUS server must send a valid Message-Authenticator
 (protection against BlastRADIUS, CVE-2024-3596), otherwise the login is rejected.
 
-RADIUS users are created on their first login with the role Viewer.
+RADIUS users are created on their first login with the role Viewer. Upper and lower case and accents in the name
+don't matter: `JAN` logs in to the account `jan`. If only the domain differs (`jan` and `jan@example.com`), the second
+name is rejected, as it would be a new account with its own TOTP setup for the same person.
 
 ## Users and roles
 
@@ -178,7 +180,8 @@ Vaultwarden doesn't offer the Secrets Manager and can't be used as a backend.
   a playbook, in a template and in a schedule; empty uses the Ansible default (5, or `forks` from an
   `ansible.cfg` next to the playbook). A schedule that runs a template uses the forks of the template.
 - **Playbook templates** save a playbook together with target, extra vars, forks, secrets and survey fields
-  (text, number, selection, checkbox, password …) for repeatable launches.
+  (text, number, selection, checkbox, password …) for repeatable launches. Ansible uses texts entered at launch
+  exactly as typed and doesn't run templates (`{{ … }}`) in them; default values of the template may contain some.
 - For playbook jobs, the **Hosts** tab shows the result per host; failed hosts can be re-run with one click.
 - Ansible collections are installed, updated and removed in the web interface. Collections of the
   system installation are shown separately as read-only.
