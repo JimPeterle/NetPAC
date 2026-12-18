@@ -883,12 +883,6 @@ def test_new_design_search(preview):
     assert found("x") == {}, "at least two characters"
 
 
-def newest_job(script_name):
-    """Returns the id of the newest job of a script."""
-
-    return execute_rows("SELECT MAX(job_id) FROM history_jobs WHERE script_name = %s", (script_name,))[0][0]
-
-
 def test_new_design_history_shows_both_types(preview):
     log_in(preview, "admin")
     page = preview.get("/history?part=list").data.decode()
@@ -897,9 +891,9 @@ def test_new_design_history_shows_both_types(preview):
     assert "hello.py" in page and "site.yml" not in page
 
 
-def test_new_design_history_shows_list_and_job(preview):
+def test_new_design_history_shows_list_and_job(preview, data):
     log_in(preview, "vera")
-    job_id = newest_job("hello.py")
+    job_id = data["python_job"]
     page = preview.get(f"/history/{job_id}").data.decode()
     assert "ValueError" in page, "output of the job"
     assert "site.yml" in page, "the other jobs are in the list"
@@ -909,10 +903,10 @@ def test_new_design_history_shows_list_and_job(preview):
     assert "No jobs match" in page and "No job selected" in page
 
 
-def test_new_design_history_opens_the_page_of_the_job(preview, monkeypatch):
+def test_new_design_history_opens_the_page_of_the_job(preview, data, monkeypatch):
     monkeypatch.setattr(history_view, "JOBS_PER_PAGE", 1)
     log_in(preview, "vera")
-    job_id = newest_job("hello.py")
+    job_id = data["python_job"]
     position = execute_rows("SELECT COUNT(*) FROM history_jobs WHERE job_id > %s", (job_id,))[0][0] + 1
     page = preview.get(f"/history/{job_id}").data.decode()
     assert f"Page {position} of" in page and 'class="jobs-item active"' in page
