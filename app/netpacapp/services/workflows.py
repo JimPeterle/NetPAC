@@ -1,0 +1,273 @@
+"""Workflows: saving graphs, starting and cancelling runs, and the executor step that starts the next jobs."""
+
+import json
+
+import pymysql
+
+from netpacapp.core.db import get_db
+from netpacapp.core.logs import exec_logger, sanitize_log
+from netpacapp.core.redaction import REDACTED_VALUE, SENSITIVE_VAR_RE
+from netpacapp.services.job_queue import decode_payload, insert_job
+from netpacapp.services.job_runner import JOB_CANCELLED_NOTE
+from netpacapp.services.notifications import notify_job_finished
+from netpacapp.services.templates import build_template_job
+from netpacapp.services.workflow_rules import FINAL_STATUSES, check_graph, collect_inputs, next_steps, run_result
+
+
+def save_workflow(workflow_id, name, description, nodes, edges, user_id):
+    """Creates (workflow_id None) or replaces a workflow; returns (workflow id, error).
+
+    nodes: {key: {"name", "template_id", "run_if", "x", "y"}}, edges: [{"from", "to", "on"}].
+    """
+
+    if not name:
+        return None, "Name is required"
+    error = check_graph(nodes, edges)
+    if error:
+        return None, error
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        conn.begin()
+        cur.execute("SELECT template_id FROM playbook_templates")
+        templates = {row[0] for row in cur.fetchall()}
+        for node in nodes.values():
+            if node["template_id"] not in templates:
+                conn.rollback()
+                return None, f"The template of step '{node['name']}' doesn't exist"
+        if workflow_id is None:
+            cur.execute("INSERT INTO workflows (name, description, created_by) VALUES (%s, %s, %s)",
+                        (name, description, user_id))
+            workflow_id = cur.lastrowid
+        else:
+            cur.execute("SELECT workflow_id FROM workflows WHERE workflow_id = %s FOR UPDATE", (workflow_id,))
+            if not cur.fetchone():
+                conn.rollback()
+                return None, "Workflow not found"
+            cur.execute("UPDATE workflows SET name = %s, description = %s, updated_at = NOW() WHERE workflow_id = %s",
+                        (name, description, workflow_id))
+            cur.execute("DELETE FROM workflow_nodes WHERE workflow_id = %s", (workflow_id,))
+            cur.execute("DELETE FROM workflow_edges WHERE workflow_id = %s", (workflow_id,))
+        for key, node in nodes.items():
+            cur.execute("""
+                INSERT INTO workflow_nodes (workflow_id, node_key, name, template_id, run_if, pos_x, pos_y)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """, (workflow_id, key, node["name"], node["template_id"], node["run_if"], node["x"], node["y"]))
+        for edge in edges:
+            cur.execute("INSERT INTO workflow_edges (workflow_id, from_key, to_key, run_on) VALUES (%s, %s, %s, %s)",
+                        (workflow_id, edge["from"], edge["to"], edge["on"]))
+        conn.commit()
+        return workflow_id, None
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
+def load_workflow(cur, workflow_id):
+    """Returns a workflow with its nodes and edges (same form as save_workflow), or None."""
+
+    cur.execute("SELECT name, description FROM workflows WHERE workflow_id = %s", (workflow_id,))
+    row = cur.fetchone()
+    if not row:
+        return None
+    workflow = {"workflow_id": workflow_id, "name": row[0], "description": row[1] or ""}
+    cur.execute("""
+        SELECT node_key, name, template_id, run_if, pos_x, pos_y
+        FROM workflow_nodes WHERE workflow_id = %s ORDER BY node_key
+    """, (workflow_id,))
+    workflow["nodes"] = {r[0]: {"name": r[1], "template_id": r[2], "run_if": r[3], "x": r[4], "y": r[5]}
+                         for r in cur.fetchall()}
+    cur.execute("SELECT from_key, to_key, run_on FROM workflow_edges WHERE workflow_id = %s ORDER BY from_key, to_key",
+                (workflow_id,))
+    workflow["edges"] = [{"from": r[0], "to": r[1], "on": r[2]} for r in cur.fetchall()]
+    return workflow
+
+
+def start_workflow(workflow_id, user_id):
+    """Creates a run of a workflow; the executor starts its steps. Returns (run id, error)."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        conn.begin()
+        workflow = load_workflow(cur, workflow_id)
+        if not workflow:
+            return None, "Workflow not found"
+        nodes, edges = workflow["nodes"], workflow["edges"]
+        error = check_graph(nodes, edges)
+        if error:
+            return None, error
+
+        # Later steps can get missing survey values from earlier ones, so only the first steps are checked completely
+        with_input = {edge["to"] for edge in edges}
+        for key, node in nodes.items():
+            if node["template_id"] is None:
+                return None, f"The template of step '{node['name']}' was deleted"
+            if key not in with_input:
+                _, error = build_template_job(cur, node["template_id"])
+                if error:
+                    return None, f"Step '{node['name']}': {error}"
+
+        # The run keeps its own copy of the graph: editing the workflow doesn't change a run
+        cur.execute("INSERT INTO workflow_runs (workflow_id, name, user_id, edges) VALUES (%s, %s, %s, %s)",
+                    (workflow_id, workflow["name"], user_id, json.dumps(edges)))
+        run_id = cur.lastrowid
+        for key, node in nodes.items():
+            cur.execute("""
+                INSERT INTO workflow_run_nodes (run_id, node_key, name, template_id, run_if, pos_x, pos_y)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """, (run_id, key, node["name"], node["template_id"], node["run_if"], node["x"], node["y"]))
+        conn.commit()
+        return run_id, None
+    finally:
+        # closing without commit discards an unfinished run
+        cur.close()
+        conn.close()
+
+
+def cancel_workflow_run(run_id):
+    """Cancels a running workflow with its queued and running jobs; returns False if it is not running."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        conn.begin()
+        cur.execute("SELECT run_id FROM workflow_runs WHERE run_id = %s AND status = 'running' FOR UPDATE", (run_id,))
+        if not cur.fetchone():
+            conn.rollback()
+            return False
+        # Only locking reads here: a snapshot would make MariaDB 11.8 refuse the update of a job that just wrote output
+        cur.execute("SELECT job_id FROM workflow_run_nodes WHERE run_id = %s AND status = 'running' FOR UPDATE", (run_id,))
+        cancelled = []
+        for (job_id,) in cur.fetchall():
+            # status is set last: MariaDB evaluates the assignments from left to right
+            cur.execute("""
+                UPDATE history_jobs
+                SET duration = IF(status = 'planned', 0, TIMESTAMPDIFF(SECOND, started_at, NOW())),
+                    run_payload = IF(status = 'planned', NULL, run_payload),
+                    finished_at = NOW(), output = CONCAT(COALESCE(output, ''), %s), status = 'cancelled'
+                WHERE job_id = %s AND status IN ('planned', 'running')
+            """, (JOB_CANCELLED_NOTE, job_id))
+            if cur.rowcount == 1:
+                cancelled.append(job_id)
+        cur.execute("UPDATE workflow_run_nodes SET status = 'cancelled' WHERE run_id = %s AND status IN ('waiting', 'running')",
+                    (run_id,))
+        cur.execute("UPDATE workflow_runs SET status = 'cancelled', finished_at = NOW() WHERE run_id = %s", (run_id,))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+    for job_id in cancelled:
+        notify_job_finished(job_id)
+    return True
+
+
+def step_job(cur, template_id, inputs, run_id, run_name):
+    """Builds the job of a step from its template and the values of earlier steps; returns (job, error)."""
+
+    job, error = build_template_job(cur, template_id, given=inputs)
+    if error:
+        return None, error
+    hidden = [name for name in inputs if SENSITIVE_VAR_RE.search(name)]
+    variables = {**json.loads(job["variables"]), "workflow": run_name, "workflow_run": run_id}
+    if inputs:
+        variables["workflow_vars"] = {k: (REDACTED_VALUE if k in hidden else v) for k, v in inputs.items()}
+    if hidden and job["job_type"] == "ansible":
+        variables["redacted_fields"] = sorted({*variables.get("redacted_fields", []), *hidden})
+    job["variables"] = json.dumps(variables)
+    job["payload"]["workflow_vars"] = inputs
+    return job, None
+
+
+def start_step(cur, run_id, run_name, user_id, key, node, inputs):
+    """Queues the job of a step; returns the new status of the step."""
+
+    try:
+        job, error = step_job(cur, node["template_id"], inputs, run_id, run_name)
+    except pymysql.MySQLError:
+        raise
+    except Exception as e:
+        job, error = None, f"The job could not be prepared ({type(e).__name__})"
+    if error:
+        cur.execute("UPDATE workflow_run_nodes SET status = 'failed', message = %s WHERE run_id = %s AND node_key = %s",
+                    (error, run_id, key))
+        exec_logger.warning(f"Workflow run #{run_id}, step '{sanitize_log(node['name'])}' failed: {sanitize_log(error)}")
+        return "failed"
+    job_id = insert_job(cur, job["script_name"], user_id, job["target"], job["variables"], job["secrets_json"],
+                        job["job_type"], job["payload"])
+    cur.execute("UPDATE workflow_run_nodes SET status = 'running', job_id = %s WHERE run_id = %s AND node_key = %s",
+                (job_id, run_id, key))
+    exec_logger.info(f"Workflow run #{run_id}, step '{sanitize_log(node['name'])}' queued as job #{job_id}")
+    return "running"
+
+
+def advance_run(conn, cur, run_id):
+    """Takes over the results of finished jobs and queues the steps that can start now (one transaction)."""
+
+    conn.begin()
+    # The lock keeps a cancel in the web interface from overlapping with starting the next steps
+    cur.execute("SELECT name, user_id, edges FROM workflow_runs WHERE run_id = %s AND status = 'running' FOR UPDATE", (run_id,))
+    row = cur.fetchone()
+    if not row:
+        conn.rollback()
+        return
+    run_name, user_id, edges = row[0], row[1], json.loads(row[2])
+
+    cur.execute("""
+        SELECT n.node_key, n.name, n.template_id, n.run_if, n.status, n.outputs, j.status
+        FROM workflow_run_nodes n LEFT JOIN history_jobs j ON j.job_id = n.job_id
+        WHERE n.run_id = %s ORDER BY n.node_key
+    """, (run_id,))
+    nodes, statuses, outputs = {}, {}, {}
+    for key, name, template_id, run_if, status, raw_outputs, job_status in cur.fetchall():
+        if status == "running" and (job_status is None or job_status in FINAL_STATUSES):
+            status = job_status or "failed"
+            cur.execute("UPDATE workflow_run_nodes SET status = %s, message = %s WHERE run_id = %s AND node_key = %s",
+                        (status, None if job_status else "The job no longer exists", run_id, key))
+        nodes[key] = {"name": name, "template_id": template_id, "run_if": run_if}
+        statuses[key] = status
+        outputs[key] = raw_outputs
+
+    while True:
+        start, skip = next_steps(nodes, edges, statuses)
+        if not start and not skip:
+            break
+        for key in skip:
+            cur.execute("UPDATE workflow_run_nodes SET status = 'skipped' WHERE run_id = %s AND node_key = %s", (run_id, key))
+            statuses[key] = "skipped"
+        if start:
+            values = {key: decode_payload(raw) for key, raw in outputs.items()}
+        for key in start:
+            inputs = collect_inputs(nodes, edges, key, values)
+            statuses[key] = start_step(cur, run_id, run_name, user_id, key, nodes[key], inputs)
+
+    result = run_result(edges, statuses)
+    if result:
+        cur.execute("UPDATE workflow_runs SET status = %s, finished_at = NOW() WHERE run_id = %s", (result, run_id))
+    conn.commit()
+    if result:
+        exec_logger.info(f"Workflow run #{run_id} ('{sanitize_log(run_name)}') finished: {result}")
+
+
+def advance_workflows():
+    """Continues all running workflows (called in every round of the executor)."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT run_id FROM workflow_runs WHERE status = 'running' ORDER BY run_id")
+        for (run_id,) in cur.fetchall():
+            try:
+                advance_run(conn, cur, run_id)
+            except Exception as e:
+                # e.g. the database was gone for a moment; the next round tries again
+                conn.rollback()
+                exec_logger.error(f"Workflow run #{run_id} could not be continued: {e}")
+    finally:
+        cur.close()
+        conn.close()

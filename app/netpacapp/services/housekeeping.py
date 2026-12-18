@@ -47,6 +47,25 @@ def get_history_retention_days():
     return stored_retention_days(get_app_setting(HISTORY_RETENTION_SETTING))
 
 
+def cleanup_workflow_runs(retention_days):
+    """Deletes finished workflow runs older than the retention of the job history."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("DELETE FROM workflow_runs WHERE status <> 'running' "
+                    "AND COALESCE(finished_at, started_at) < DATE_SUB(NOW(), INTERVAL %s DAY)", (retention_days,))
+        conn.commit()
+        if cur.rowcount:
+            scheduler_logger.info(f"Workflow cleanup: {cur.rowcount} runs older than {retention_days} days deleted")
+    except Exception as e:
+        conn.rollback()
+        scheduler_logger.error(f"Workflow cleanup failed: {e}")
+    finally:
+        cur.close()
+        conn.close()
+
+
 def cleanup_job_history():
     """Deletes finished jobs older than the configured retention from the job history."""
 
@@ -94,6 +113,7 @@ def cleanup_job_history():
         cur.close()
         conn.close()
 
+    cleanup_workflow_runs(retention_days)
     if deleted:
         scheduler_logger.info(f"Job history cleanup: {deleted} jobs older than {retention_days} days deleted")
     return deleted

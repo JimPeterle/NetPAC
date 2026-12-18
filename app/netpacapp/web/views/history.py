@@ -199,9 +199,13 @@ def rerun_failed(job_id):
         return redirect(url_for("history.detail", job_id=job_id))
 
     variables = json.loads(variables_raw) if variables_raw else {}
+    # values from earlier workflow steps; the re-run itself is not part of the workflow
+    workflow_vars = variables.get("workflow_vars")
     if variables.get("redacted_fields"):
         try:
-            extra_vars_str = decode_payload(payload_raw).get("extra_vars", "") if payload_raw else None
+            payload = decode_payload(payload_raw) if payload_raw else {}
+            extra_vars_str = payload.get("extra_vars", "") if payload_raw else None
+            workflow_vars = payload.get("workflow_vars")
         except Exception:
             extra_vars_str = None
         if extra_vars_str is None:
@@ -218,7 +222,8 @@ def rerun_failed(job_id):
 
     target = ",".join(failed_hosts)
     new_job_id = enqueue_job(script_name, current_user.id, target, json.dumps({**variables, "rerun_of": job_id}),
-                             credential, 'ansible', {"extra_vars": extra_vars_str, **forks_info(variables.get("forks"))}, dry_run)
+                             credential, 'ansible', {"extra_vars": extra_vars_str, "workflow_vars": workflow_vars or None,
+                              **forks_info(variables.get("forks"))}, dry_run)
 
     exec_logger.info(f"Playbook '{sanitize_log(script_name)}' re-run for failed hosts of job #{sanitize_log(job_id)} queued as job #{sanitize_log(new_job_id)} by {current_user.id}")
     audit("job.rerun_failed", script_name, f"job #{new_job_id} from #{job_id}: {target}")

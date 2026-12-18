@@ -14,14 +14,16 @@ from netpacapp.core.validation import forks_args
 from netpacapp.services.host_vars import build_inventory, dump_inventory, group_vars
 from netpacapp.services.job_output import JobOutput
 
-from netpacapp.core.config import PLAYBOOKS_DIR, SCRIPTS_DIR, VENV_DIR
+from netpacapp.core.config import APP_DIR, PLAYBOOKS_DIR, SCRIPTS_DIR, VENV_DIR
 from netpacapp.core.db import get_db
 from netpacapp.core.environment import job_env
 from netpacapp.core.logs import exec_logger
 from netpacapp.core.paths import resolve_repo_path
-from netpacapp.services.job_secrets import prepare_job_secrets, remove_temp_files
+from netpacapp.services.job_queue import encode_payload
+from netpacapp.services.job_secrets import prepare_job_secrets, remove_temp_files, write_private_file
 from netpacapp.services.netbox import load_inventory_vars
 from netpacapp.services.notifications import notify_job_finished
+from netpacapp.services.workflow_values import read_output_file, value_env, values_yaml
 
 
 JOB_TIMEOUT_SECONDS = 4 * 3600
@@ -137,8 +139,47 @@ EXECUTOR_JOBS_LOCK = threading.Lock()
 EXECUTOR_STOPPING = set()
 
 
-def execute_script_background(job_id, filename, target, variables, use_venv, secret_1, secret_2, secret_3, extra_env=None):
-    """Runs a Python script and stores output and result in the job history."""
+# Ansible's default folders stay in the list: the variable replaces the setting
+CALLBACK_PLUGIN_DIRS = ":".join((os.path.join(APP_DIR, "netpacapp", "ansible_plugins", "callback"),
+                                 "~/.ansible/plugins/callback", "/usr/share/ansible/plugins/callback"))
+
+
+def prepare_output_file(env, temp_files):
+    """Creates the empty file in which a workflow job stores values for the next steps; returns its path."""
+
+    fd, path = tempfile.mkstemp(prefix="netpac_output_", suffix=".json")
+    os.close(fd)
+    temp_files.append(path)
+    env["NETPAC_OUTPUT_FILE"] = path
+    return path
+
+
+def store_job_outputs(job_id, path):
+    """Saves the values of a workflow job for the next steps; returns an error text or None."""
+
+    values, error = read_output_file(path)
+    if error:
+        return error
+    if values:
+        conn = get_db()
+        cur = conn.cursor()
+        try:
+            cur.execute("UPDATE workflow_run_nodes SET outputs = %s WHERE job_id = %s", (encode_payload(values), job_id))
+        except Exception as e:
+            exec_logger.error(f"Failed to store the workflow values of job {job_id}: {e}")
+            return "they could not be saved in the database"
+        finally:
+            cur.close()
+            conn.close()
+    return None
+
+
+def execute_script_background(job_id, filename, target, variables, use_venv, secret_1, secret_2, secret_3, extra_env=None,
+                              workflow_vars=None):
+    """Runs a Python script and stores output and result in the job history.
+
+    workflow_vars: values of earlier steps if the job belongs to a workflow (can be empty), else None.
+    """
 
     exec_logger.info(f"Background executing: {filename}")
 
@@ -154,7 +195,7 @@ def execute_script_background(job_id, filename, target, variables, use_venv, sec
     status = "completed"
     temp_hostfile = None
     temp_files = []
-    env = job_env(PYTHONUNBUFFERED='1', **(extra_env or {}))
+    env = job_env(PYTHONUNBUFFERED='1', **{**(extra_env or {}), **value_env(workflow_vars or {})})
 
     process = None 
 
@@ -223,6 +264,7 @@ def execute_script_background(job_id, filename, target, variables, use_venv, sec
             raise FileNotFoundError(f"Script not found: {filename}")
 
         env['NETPAC_HOSTFILE'] = temp_hostfile
+        output_file = prepare_output_file(env, temp_files) if workflow_vars is not None else None
         script_dir = os.path.dirname(script_path)
 
         args = [python, '-u', script_path]
@@ -256,6 +298,13 @@ def execute_script_background(job_id, filename, target, variables, use_venv, sec
         elif process.returncode != 0:
             status = "failed"
 
+        if output_file:
+            output_error = store_job_outputs(job_id, output_file)
+            if output_error:
+                # the next steps would run without the values, so the job counts as failed
+                output_script += f"\n[NetPAC] The values for the next workflow steps could not be read: {output_error}.\n"
+                status = "failed" if status == "completed" else status
+
     except Exception as e:
         status = "failed"
         output_script = f"ERROR: {str(e)}"
@@ -276,8 +325,9 @@ def execute_script_background(job_id, filename, target, variables, use_venv, sec
         notify_job_finished(job_id)
 
 
-def execute_playbook_background(job_id, filename, target, extra_vars_str, secret_1, secret_2, secret_3, dry_run=False, forks=None):
-    """Runs a playbook and stores output and result in the job history."""
+def execute_playbook_background(job_id, filename, target, extra_vars_str, secret_1, secret_2, secret_3, dry_run=False, forks=None,
+                                workflow_vars=None):
+    """Runs a playbook and stores output and result in the job history (workflow_vars: see execute_script_background)."""
 
     exec_logger.info(f"Background executing playbook: {filename}" + (" (DRY RUN)" if dry_run else ""))
 
@@ -391,6 +441,14 @@ def execute_playbook_background(job_id, filename, target, extra_vars_str, secret
                 f.write(extra_vars_str)
             args += ['-e', f"@{temp_extra_vars}"]
 
+        output_file = None
+        if workflow_vars is not None:
+            output_file = prepare_output_file(env, temp_files)
+            env["ANSIBLE_CALLBACK_PLUGINS"] = CALLBACK_PLUGIN_DIRS
+        if workflow_vars:
+            # after the extra vars of the template, so values of earlier steps win
+            args += ['-e', f"@{write_private_file(values_yaml(workflow_vars), 'netpac_workflow_vars_', temp_files)}"]
+
         if dry_run:
             args += ['--check', '--diff']
 
@@ -422,6 +480,13 @@ def execute_playbook_background(job_id, filename, target, extra_vars_str, secret
             status = "timeout"
         elif process.returncode != 0:
             status = "failed"
+
+        if output_file:
+            output_error = store_job_outputs(job_id, output_file)
+            if output_error:
+                # the next steps would run without the values, so the job counts as failed
+                output_script += f"\n[NetPAC] The values for the next workflow steps could not be read: {output_error}.\n"
+                status = "failed" if status == "completed" else status
 
     except Exception as e:
         status = "failed"

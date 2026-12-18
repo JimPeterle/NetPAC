@@ -7,8 +7,11 @@ from netpacapp.core.validation import forks_info, parse_extra_vars
 from netpacapp.services.survey import collect_survey_values, survey_defaults_form, survey_env_value
 
 
-def build_template_job(cur, template_id, form=None):
-    """Builds a job from a template with the given survey form (default values if None); returns (job, error)."""
+def build_template_job(cur, template_id, form=None, given=()):
+    """Builds a job from a template with the given survey form (default values if None); returns (job, error).
+
+    given: names of survey fields that get their value elsewhere (from earlier workflow steps).
+    """
 
     cur.execute("""
         SELECT name, playbook_path, job_type, target, extra_vars, script_args, use_venv, secret_1, secret_2, secret_3, forks
@@ -22,12 +25,12 @@ def build_template_job(cur, template_id, form=None):
     if job_type == "ansible" and not target:
         return None, f"Template '{name}' has no target"
 
-    fields = load_template_fields(cur, template_id)
+    fields = [f for f in load_template_fields(cur, template_id) if f["var_name"] not in given]
     survey, error = collect_survey_values(fields, form if form is not None else survey_defaults_form(fields))
     if error:
         if form is not None:
             return None, error
-        return None, (f"Template '{name}' can't run unattended: {error}. Scheduled runs use the default values "
+        return None, (f"Template '{name}' can't run unattended: {error}. Schedules and workflows use the default values "
                       "of the survey fields; password fields are never stored.")
     hidden = [f["var_name"] for f in fields if f["field_type"] == "password" and f["var_name"] in survey]
 

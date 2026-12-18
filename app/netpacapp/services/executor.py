@@ -13,6 +13,7 @@ from netpacapp.services.job_queue import decode_payload, fail_queued_job, resolv
 from netpacapp.services.job_runner import (EXECUTOR_JOBS, EXECUTOR_JOBS_LOCK, EXECUTOR_STOPPING, JOB_INTERRUPTED_NOTE,
                                            execute_playbook_background, execute_script_background, stop_process_group)
 from netpacapp.services.notifications import notify_job_finished
+from netpacapp.services.workflows import advance_workflows
 
 
 def reap_stale_jobs(startup=False):
@@ -189,11 +190,12 @@ def start_claimed_job(job_id):
     secret_args = (secrets.get("secret_1", ""), secrets.get("secret_2", ""), secrets.get("secret_3", ""))
     if job_type == "ansible":
         target_fn = execute_playbook_background
-        args = (job_id, script_name, target, payload.get("extra_vars", ""), *secret_args, bool(dry_run), payload.get("forks"))
+        args = (job_id, script_name, target, payload.get("extra_vars", ""), *secret_args, bool(dry_run), payload.get("forks"),
+                payload.get("workflow_vars"))
     else:
         target_fn = execute_script_background
         args = (job_id, script_name, target, payload.get("variables", "{}"), payload.get("use_venv", False), *secret_args,
-                payload.get("env"))
+                payload.get("env"), payload.get("workflow_vars"))
 
     threading.Thread(target=run_owned_job, args=(job_id, target_fn, args), daemon=True).start()
     exec_logger.info(f"Job #{job_id} ({sanitize_log(script_name)}) started by the executor")
@@ -220,6 +222,7 @@ def run_executor():
                 reap_stale_jobs()
                 last_reap = now
             stop_cancelled_jobs()
+            advance_workflows()
             claim_next_jobs()
         except Exception as e:
             exec_logger.error(f"Executor loop error: {e}")

@@ -28,6 +28,8 @@ Everything the background services need lives in `app/netpacapp/core/` and `app/
 | `netpacapp/core/db.py` | Database connection, startup migrations, `app_settings` |
 | `netpacapp/core/crypto.py`, `audit.py`, `paths.py`, `environment.py`, `totp.py` | Encryption, audit log, safe paths, environments of child processes, TOTP secrets and codes |
 | `netpacapp/services/executor.py`, `job_runner.py`, `job_queue.py`, `job_secrets.py` | Job queue, running scripts and playbooks, secrets for jobs |
+| `netpacapp/services/workflows.py`, `workflow_rules.py`, `workflow_values.py` | Workflows: graphs and runs in the database, which step starts next, values passed between steps |
+| `netpacapp/ansible_plugins/callback/` | Ansible callback that hands `set_stats` values to the next workflow step (loaded by Ansible, not by NetPAC) |
 | `netpacapp/services/scheduling.py`, `housekeeping.py`, `heartbeat.py` | Schedules, daily cleanup, service heartbeats |
 | `netpacapp/services/notifications.py`, `netbox.py`, `templates.py`, `monitoring.py`, `backup.py`, `git_sync.py` | Notifications, NetBox sync, job templates, metrics, backups, Git settings |
 | `netpacapp/web/factory.py`, `extensions.py`, `templating.py` | Web interface only: `create_app()` (Flask configuration, ProxyFix, blueprints), login manager, CSRF, rate limiter, bcrypt, template filters and helpers |
@@ -69,13 +71,14 @@ fails — on purpose, so no page is public by accident. Both static tests find t
 name compared with `request.endpoint` (active menu entries) in templates and code names an existing route, the scheduler and executor don't load the web interface, and
 modules import the submodules they use (`import urllib.parse`, not only `import urllib`).
 
-Three test files need a MariaDB and run only on GitHub Actions (locally they are skipped):
+Four test files need a MariaDB and run only on GitHub Actions (locally they are skipped):
 
 | File | Checks |
 |---|---|
 | `tests/test_migrations_db.py` | All migrations on an empty database (new installation), and updates from the schemas of v5.0.0 and v6.0.0 (`tests/fixtures/`) — afterwards every table and column of a new installation must exist and the roles must be set |
 | `tests/test_api_db.py` | Uses the REST API with tokens of different roles: only operators and admins get in (not the local user `admin`), every change works and is in the audit log |
 | `tests/test_pages.py` | Imports NetPAC with a real database, fills in test data and opens every page as admin and as viewer; a page with an error (500) fails the test and shows the end of `netpac.log` |
+| `tests/test_workflows_db.py` | Saves and runs workflows: order of the steps, rollback after an error, cancelling, values passed between steps |
 
 The job `database` in `tests.yml` runs them with MariaDB 10.11 and 11.8 and installs the same Ubuntu
 packages as `setup.sh`. New pages without URL parameters are tested automatically.

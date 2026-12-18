@@ -21,19 +21,26 @@ def decode_payload(raw):
     return json.loads(raw if raw.startswith("{") else encryption.decrypt(raw))
 
 
+def insert_job(cur, script_name, user_id, target, variables, credential, job_type, payload, dry_run=False):
+    """Inserts a queued job with the given cursor (for callers with their own transaction); returns the job id."""
+
+    cur.execute("""
+        INSERT INTO history_jobs
+        (script_name, user_id, target, variables, status, started_at, credential, job_type, ansible_dry_run, run_payload)
+        VALUES (%s, %s, %s, %s, 'planned', NOW(), %s, %s, %s, %s)
+    """, (script_name, user_id, target, variables, credential, job_type, bool(dry_run), encode_payload(payload)))
+    return cur.lastrowid
+
+
 def enqueue_job(script_name, user_id, target, variables, credential, job_type, payload, dry_run=False):
     """Adds a job to the queue (status 'planned'); the executor service starts it. Returns the job id."""
 
     conn = get_db()
     cur = conn.cursor()
     try:
-        cur.execute("""
-            INSERT INTO history_jobs
-            (script_name, user_id, target, variables, status, started_at, credential, job_type, ansible_dry_run, run_payload)
-            VALUES (%s, %s, %s, %s, 'planned', NOW(), %s, %s, %s, %s)
-        """, (script_name, user_id, target, variables, credential, job_type, bool(dry_run), encode_payload(payload)))
+        job_id = insert_job(cur, script_name, user_id, target, variables, credential, job_type, payload, dry_run)
         conn.commit()
-        return cur.lastrowid
+        return job_id
     finally:
         cur.close()
         conn.close()
