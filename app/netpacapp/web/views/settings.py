@@ -101,13 +101,14 @@ def index():
     api_tokens = []
     if is_admin or can_use_api:
         sql = """SELECT token_id, username, name, prefix, created_by, created_at, expires_at, last_used_at,
-                        expires_at <= NOW() FROM api_tokens"""
+                        expires_at <= NOW(), allow_jobs FROM api_tokens"""
         if is_admin:
             cur.execute(sql + " ORDER BY username, created_at DESC")
         else:
             cur.execute(sql + " WHERE username = %s ORDER BY created_at DESC", (current_user.id,))
         api_tokens = [{"id": r[0], "username": r[1], "name": r[2], "prefix": r[3], "created_by": r[4],
-                       "created_at": r[5], "expires_at": r[6], "last_used_at": r[7], "expired": bool(r[8])}
+                       "created_at": r[5], "expires_at": r[6], "last_used_at": r[7], "expired": bool(r[8]),
+                       "allow_jobs": bool(r[9])}
                       for r in cur.fetchall()]
     api_token_users = [u["name"] for u in users if may_use_api(u["name"], u["role"])]
 

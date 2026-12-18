@@ -134,6 +134,39 @@ JOB_INTERRUPTED_NOTE = "\n[NetPAC] Job was interrupted (process no longer runnin
 
 EXECUTOR_JOBS = {}
 
+
+def cancel_job(job_id):
+    """Cancels a queued or running job; returns its status before ('planned' or 'running'), or None if it has ended."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    previous = None
+    try:
+        # A queued job can start between the two statements; the second one then finds it running
+        cur.execute("""
+            UPDATE history_jobs SET status = 'cancelled', finished_at = NOW(), duration = 0, run_payload = NULL,
+                output = CONCAT(COALESCE(output, ''), %s)
+            WHERE job_id = %s AND status = 'planned'
+        """, (JOB_CANCELLED_NOTE, job_id))
+        if cur.rowcount == 1:
+            previous = "planned"
+        else:
+            cur.execute("""
+                UPDATE history_jobs
+                SET status = 'cancelled', finished_at = NOW(), duration = TIMESTAMPDIFF(SECOND, started_at, NOW()),
+                    output = CONCAT(COALESCE(output, ''), %s)
+                WHERE job_id = %s AND status = 'running'
+            """, (JOB_CANCELLED_NOTE, job_id))
+            if cur.rowcount == 1:
+                previous = "running"
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+    if previous:
+        notify_job_finished(job_id)
+    return previous
+
 EXECUTOR_JOBS_LOCK = threading.Lock()
 
 EXECUTOR_STOPPING = set()

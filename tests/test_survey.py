@@ -2,7 +2,7 @@ import json
 
 from werkzeug.datastructures import MultiDict
 
-from netpacapp.services.survey import MAX_TEMPLATE_FIELDS, collect_survey_values, parse_template_fields, survey_defaults_form, survey_env_value
+from netpacapp.services.survey import MAX_TEMPLATE_FIELDS, collect_survey_values, parse_template_fields, survey_defaults_form, survey_env_value, survey_form_from_values
 
 
 def field(var_name, field_type="text", **extra):
@@ -78,3 +78,23 @@ def test_env_values():
     assert survey_env_value(False) == "false"
     assert survey_env_value(["a", "b"]) == "a,b"
     assert survey_env_value(3) == "3"
+
+
+def test_values_from_the_api():
+    fields, _ = parse(field("version", required=True, default_value="17.6"), field("count", "number", default_value="2"),
+                      field("tags", "multiselect", options="a\nb", default_value="a"),
+                      field("force", "boolean", default_value="true"), field("pw", "password", required=True))
+
+    def collect(**values):
+        form, error = survey_form_from_values(fields, values)
+        return (None, error) if error else collect_survey_values(fields, form)
+
+    # Missing fields use their default; sent values replace it, also false and an empty list
+    assert collect(pw="x") == ({"version": "17.6", "count": 2, "tags": ["a"], "force": True, "pw": "x"}, None)
+    assert collect(pw="x", version=17.9, count=3, tags=[], force=False) == (
+        {"version": "17.9", "count": 3, "tags": [], "force": False, "pw": "x"}, None)
+    assert "required" in collect()[1]
+    assert "Unknown variable(s): other" in collect(pw="x", other=1)[1]
+    for wrong in ({"force": "yes"}, {"tags": "a"}, {"tags": [1]}, {"version": None}, {"version": ["x"]}, {"count": True},
+                  {"count": "many"}, {"tags": ["c"]}):
+        assert collect(pw="x", **wrong)[1], wrong

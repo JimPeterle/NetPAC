@@ -1,4 +1,4 @@
-"""REST API v1 for hosts and groups; API tokens instead of the session, no CSRF check."""
+"""REST API v1 for hosts and groups (jobs: api_jobs.py); API tokens instead of the session, no CSRF check."""
 
 import functools
 
@@ -46,7 +46,7 @@ def api_token_required(view):
         conn = get_db()
         cur = conn.cursor()
         try:
-            cur.execute("SELECT token_id, name, username, expires_at > NOW() FROM api_tokens WHERE token_hash = %s",
+            cur.execute("SELECT token_id, name, username, expires_at > NOW(), allow_jobs FROM api_tokens WHERE token_hash = %s",
                         (hash_token(token),))
             row = cur.fetchone()
             role = None
@@ -70,7 +70,7 @@ def api_token_required(view):
             audit("access.denied", request.endpoint, f"API token '{row[1]}', role {role or 'deleted'}", user=row[2])
             return api_error(403, "Only operators and admins may use the API, not the local user admin")
 
-        g.api_token, g.api_user = row[1], row[2]
+        g.api_token, g.api_user, g.api_allow_jobs = row[1], row[2], bool(row[4])
         return view(*args, **kwargs)
     return wrapper
 

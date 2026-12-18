@@ -12,8 +12,10 @@ PUBLIC_ROUTES = {"auth.login", "auth.totp_setup", "auth.totp_verify", "auth.totp
 POST_WITHOUT_ROLE = {"auth.login", "auth.totp_setup", "auth.totp_verify", "auth.totp_abort", "settings.index",
                      "users.change_password", "auth.logout"}
 
-# The API may only touch hosts and groups
-API_PATH_PREFIXES = ("/api/v1/hosts", "/api/v1/groups")
+# Every token may use these; everything else needs a token with the right 'jobs'
+INVENTORY_PATH_PREFIXES = ("/api/v1/hosts", "/api/v1/groups")
+
+JOB_PATH_PREFIXES = ("/api/v1/templates", "/api/v1/jobs", "/api/v1/workflows", "/api/v1/workflow_runs")
 
 
 ROUTES = [(r["endpoint"], r["paths"], r["decorators"], r["methods"]) for r in find_routes()]
@@ -43,6 +45,7 @@ def test_api_route_needs_token(name, paths, decorators):
     assert "csrf.exempt" in decorators and "login_required" not in decorators
 
 
-@pytest.mark.parametrize("name, paths", [(n, p) for n, p, _, _ in API_ROUTES])
-def test_api_only_touches_hosts_and_groups(name, paths):
-    assert all(p.startswith(API_PATH_PREFIXES) for p in paths)
+@pytest.mark.parametrize("name, paths, decorators", [(n, p, d) for n, p, d, _ in API_ROUTES])
+def test_api_jobs_need_their_own_right(name, paths, decorators):
+    expected = JOB_PATH_PREFIXES if "jobs_allowed" in decorators else INVENTORY_PATH_PREFIXES
+    assert all(p.startswith(expected) for p in paths)

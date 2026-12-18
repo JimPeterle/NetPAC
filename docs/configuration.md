@@ -71,7 +71,8 @@ runs with **Sync NetBox** on the Hosts page.
 
 ## REST API
 
-Operators and admins can manage hosts and groups through a REST API with an API token; the local user
+Operators and admins can manage hosts and groups and, if the token allows it, start templates and workflows
+through a REST API with an API token; the local user
 `admin` can't have a token. Admins create tokens for all of these users, operators for themselves, under
 **Settings → User → API tokens**. See [REST API](api.md).
 

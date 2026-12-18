@@ -155,3 +155,32 @@ def survey_env_value(value):
     if isinstance(value, list):
         return ",".join(str(v) for v in value)
     return str(value)
+
+
+def survey_form_from_values(fields, values):
+    """Builds form values from {variable: JSON value} (REST API); missing fields get their default. Returns (form, error)."""
+
+    known = {field["var_name"]: field for field in fields}
+    unknown = sorted(set(values) - set(known))
+    if unknown:
+        return None, f"Unknown variable(s): {', '.join(unknown)}"
+
+    form = survey_defaults_form(fields)
+    for name, value in values.items():
+        field_type, key = known[name]["field_type"], f"field_{name}"
+        form.values.pop(key, None)
+        if field_type == "boolean":
+            if not isinstance(value, bool):
+                return None, f"'{name}' must be true or false"
+            if value:
+                form.add(key, "on")
+        elif field_type == "multiselect":
+            if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+                return None, f"'{name}' must be a list of strings"
+            for item in value:
+                form.add(key, item)
+        elif isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            return None, f"'{name}' must be a string or number"
+        else:
+            form.add(key, str(value))
+    return form, None

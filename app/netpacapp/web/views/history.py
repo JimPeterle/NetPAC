@@ -10,9 +10,8 @@ from werkzeug.utils import secure_filename
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import exec_logger, sanitize_log
 from netpacapp.core.validation import forks_info
-from netpacapp.services.job_queue import decode_payload, enqueue_job
-from netpacapp.services.job_runner import JOB_CANCELLED_NOTE
-from netpacapp.services.notifications import notify_job_finished
+from netpacapp.services.job_queue import decode_payload, enqueue_job, read_job_output
+from netpacapp.services.job_runner import cancel_job
 from netpacapp.web.auth import audit, role_required
 
 bp = Blueprint("history", __name__)
@@ -238,35 +237,14 @@ def rerun_failed(job_id):
 def job_status(job_id):
     """Returns status and output of a job as JSON (live view)."""
 
-    offset = max(0, request.args.get("offset", 0, type=int))
-
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("""
-        SELECT status, CHAR_LENGTH(COALESCE(output, '')), finished_at, duration
-        FROM history_jobs WHERE job_id = %s
-    """, (job_id,))
-    row = cur.fetchone()
-    new_output = ""
-    if row and offset > row[1]:
-        offset = 0
-    if row:
-        cur.execute("SELECT SUBSTRING(COALESCE(output, ''), %s) FROM history_jobs WHERE job_id = %s", (offset + 1, job_id))
-        new_output = cur.fetchone()[0]
-    cur.close()
-    conn.close()
-
-    if not row:
-        return {"error": "not found"}, 404
-
-    return {
-        "status": row[0],
-        "output": new_output,
-        "offset": offset,
-        "length": offset + len(new_output),
-        "finished": row[2] is not None,
-        "duration": row[3]
-    }
+    try:
+        result = read_job_output(cur, job_id, max(0, request.args.get("offset", 0, type=int)))
+    finally:
+        cur.close()
+        conn.close()
+    return result or ({"error": "not found"}, 404)
 
 
 @bp.route("/history/<int:job_id>/cancel", methods=["POST"])
@@ -278,50 +256,24 @@ def cancel(job_id):
     conn = get_db()
     cur = conn.cursor()
     try:
-        cur.execute("SELECT status FROM history_jobs WHERE job_id = %s", (job_id,))
-        row = cur.fetchone()
-        if not row:
+        cur.execute("SELECT job_id FROM history_jobs WHERE job_id = %s", (job_id,))
+        if not cur.fetchone():
             abort(404)
-
-        status = row[0]
-        if status == 'planned':
-            cur.execute("""
-                UPDATE history_jobs SET status = 'cancelled', finished_at = NOW(), duration = 0, run_payload = NULL,
-                    output = CONCAT(COALESCE(output, ''), %s)
-                WHERE job_id = %s AND status = 'planned'
-            """, (JOB_CANCELLED_NOTE, job_id))
-            conn.commit()
-            if cur.rowcount == 1:
-                notify_job_finished(job_id)
-                exec_logger.info(f"Queued job {sanitize_log(job_id)} cancelled by {current_user.id}")
-                audit("job.cancel", f"job #{job_id}", "while queued")
-                flash(f"Job #{job_id} removed from the queue", "success")
-            else:
-                flash(f"Job #{job_id} has just been started — cancel it again to stop it", "warning")
-            return redirect(url_for("history.detail", job_id=job_id))
-
-        if status != 'running':
-            flash(f"Job #{job_id} is not running anymore", "warning")
-            return redirect(url_for("history.detail", job_id=job_id))
-
-        cur.execute("""
-            UPDATE history_jobs
-            SET status = 'cancelled',
-                finished_at = NOW(),
-                duration = TIMESTAMPDIFF(SECOND, started_at, NOW()),
-                output = CONCAT(COALESCE(output, ''), %s)
-            WHERE job_id = %s AND status = 'running'
-        """, (JOB_CANCELLED_NOTE, job_id))
-        conn.commit()
-        notify_job_finished(job_id)
-
-        exec_logger.info(f"Job {sanitize_log(job_id)} cancelled by {current_user.id}")
-        audit("job.cancel", f"job #{job_id}")
-        flash(f"Job #{job_id} cancelled — the executor stops its process within a few seconds", "success")
     finally:
         cur.close()
         conn.close()
 
+    previous = cancel_job(job_id)
+    if not previous:
+        flash(f"Job #{job_id} is not running anymore", "warning")
+    elif previous == "planned":
+        exec_logger.info(f"Queued job {sanitize_log(job_id)} cancelled by {current_user.id}")
+        audit("job.cancel", f"job #{job_id}", "while queued")
+        flash(f"Job #{job_id} removed from the queue", "success")
+    else:
+        exec_logger.info(f"Job {sanitize_log(job_id)} cancelled by {current_user.id}")
+        audit("job.cancel", f"job #{job_id}")
+        flash(f"Job #{job_id} cancelled — the executor stops its process within a few seconds", "success")
     return redirect(url_for("history.detail", job_id=job_id))
 
 

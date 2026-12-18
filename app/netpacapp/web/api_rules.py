@@ -227,3 +227,73 @@ def clean_group(data, partial=False):
     if partial and not values:
         return None, "Nothing to change"
     return values, None
+
+
+LAUNCH_FIELDS = {"vars", "dry_run"}
+
+# Names of the API for statuses that are only clear inside NetPAC
+PUBLIC_STATUSES = {"planned": "queued", "approval": "waiting_for_approval"}
+
+
+def public_status(status):
+    """Returns the status of a job, step or workflow run as the API names it."""
+
+    return PUBLIC_STATUSES.get(status, status)
+
+
+def clean_launch(data, allowed=LAUNCH_FIELDS):
+    """Returns (values, error) for the body of a launch request: survey values (vars) and dry_run, both optional."""
+
+    if not isinstance(data, dict):
+        return None, "Request body must be a JSON object"
+    error = unknown_fields(data, set(allowed))
+    if error:
+        return None, error
+    values = {"vars": data.get("vars", {}), "dry_run": data.get("dry_run", False)}
+    if not isinstance(values["vars"], dict):
+        return None, "vars must be an object, e.g. {\"version\": \"17.9\"}"
+    if not isinstance(values["dry_run"], bool):
+        return None, "dry_run must be true or false"
+    return values, None
+
+
+def api_time(value):
+    """Formats a date of the database (server time, no time zone) as ISO 8601."""
+
+    return value.isoformat(timespec="seconds") if value else None
+
+
+def template_to_dict(row, fields):
+    """Builds the API form of a template from (id, name, description, type, file, target) and its survey fields."""
+
+    return {"id": row[0], "name": row[1], "description": row[2] or "", "type": row[3], "file": row[4], "target": row[5] or "",
+            "fields": [{"name": f["var_name"], "label": f["label"], "type": f["field_type"], "required": f["required"],
+                        "default": f["default_value"], "options": f["options"]} for f in fields]}
+
+
+def job_to_dict(row):
+    """Builds the API form of a job from (id, type, file, target, user, status, dry run, started, finished, duration, variables)."""
+
+    try:
+        variables = json.loads(row[10] or "{}")
+    except ValueError:
+        variables = {}
+    if not isinstance(variables, dict):
+        variables = {}
+    # started_at of a queued job is the time it was added to the queue
+    return {"id": row[0], "type": row[1] or "python", "file": row[2], "target": row[3] or "", "user": row[4],
+            "status": public_status(row[5]), "dry_run": bool(row[6]),
+            "started_at": None if row[5] == "planned" else api_time(row[7]), "finished_at": api_time(row[8]), "duration": row[9],
+            "template": variables.get("template"), "workflow_run": variables.get("workflow_run")}
+
+
+def run_to_dict(run):
+    """Builds the API form of a workflow run from load_run() of the workflow service."""
+
+    waiting = run["status"] == "running" and any(node["status"] == "approval" for node in run["nodes"].values())
+    return {"id": run["run_id"], "workflow_id": run["workflow_id"], "name": run["name"], "user": run["user_id"],
+            "status": public_status("approval" if waiting else run["status"]),
+            "started_at": api_time(run["started_at"]), "finished_at": api_time(run["finished_at"]),
+            "steps": [{"key": key, "name": node["name"], "kind": node["kind"], "status": public_status(node["status"]),
+                       "job_id": node["job_id"], "message": node["message"], "values": node["values"]}
+                      for key, node in run["nodes"].items()]}
