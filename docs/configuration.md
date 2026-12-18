@@ -247,11 +247,20 @@ script or playbook, target, variables and secrets at every run, and the default 
 required survey field without default value, or with a required password field, can't be scheduled.
 Deleting a template also deletes the schedules that run it — the delete dialog lists them.
 
+**Workflows** are scheduled the same way (job type *Workflow*). Every run uses the current version of the workflow.
+A run is skipped while the previous run of the workflow has not ended; the audit log then shows `schedule.skipped`.
+Deleting a workflow also deletes its schedules.
+
 ## Notifications
 
-NetPAC sends e-mail or Matrix messages when jobs finish (completed, failed, timeout, cancelled).
+NetPAC sends e-mail or Matrix messages when jobs or workflows finish (completed, failed, timeout, cancelled).
 An admin configures the mail server and Matrix access under **Settings → Notifications** and defines
 rules per recipient, status and job type. Each rule can be tested.
+
+Rules with **Workflows** selected send one message at the end of a workflow, with the result of every step, instead
+of one message per step. A failed step counts as *failed* even if an *On failure* connection handled it: a rule for
+*failed* also reports a workflow whose rollback succeeded. Rules without **Workflows** (also all rules created
+before this option existed) treat the steps of a workflow like any other job.
 
 ## TLS certificate
 

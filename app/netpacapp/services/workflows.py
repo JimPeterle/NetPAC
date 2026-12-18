@@ -9,7 +9,7 @@ from netpacapp.core.logs import exec_logger, sanitize_log
 from netpacapp.core.redaction import REDACTED_VALUE, SENSITIVE_VAR_RE
 from netpacapp.services.job_queue import decode_payload, insert_job
 from netpacapp.services.job_runner import JOB_CANCELLED_NOTE
-from netpacapp.services.notifications import notify_job_finished
+from netpacapp.services.notifications import notify_job_finished, notify_workflow_finished
 from netpacapp.services.templates import build_template_job
 from netpacapp.services.workflow_rules import FINAL_STATUSES, check_graph, collect_inputs, next_steps, run_result
 
@@ -88,7 +88,7 @@ def load_workflow(cur, workflow_id):
 
 
 def delete_workflow(workflow_id):
-    """Deletes a workflow (its runs stay); returns its name, or None if it doesn't exist."""
+    """Deletes a workflow and its schedules (its runs stay); returns (name or None, ids of the deleted schedules)."""
 
     conn = get_db()
     cur = conn.cursor()
@@ -96,16 +96,21 @@ def delete_workflow(workflow_id):
         cur.execute("SELECT name FROM workflows WHERE workflow_id = %s", (workflow_id,))
         row = cur.fetchone()
         if not row:
-            return None
+            return None, []
+        conn.begin()
+        cur.execute("SELECT job_id FROM schedule_jobs WHERE workflow_id = %s", (workflow_id,))
+        schedule_ids = [r[0] for r in cur.fetchall()]
+        cur.execute("DELETE FROM schedule_jobs WHERE workflow_id = %s", (workflow_id,))
         cur.execute("DELETE FROM workflows WHERE workflow_id = %s", (workflow_id,))
-        return row[0]
+        conn.commit()
+        return row[0], schedule_ids
     finally:
         cur.close()
         conn.close()
 
 
 def load_workflow_list(cur):
-    """Returns all workflows with their number of steps and their last run."""
+    """Returns all workflows with their number of steps, last run and schedules."""
 
     cur.execute("""
         SELECT w.workflow_id, w.name, w.description, w.created_by,
@@ -116,7 +121,13 @@ def load_workflow_list(cur):
         ORDER BY w.name, w.workflow_id
     """)
     keys = ("workflow_id", "name", "description", "created_by", "steps", "run_id", "run_status", "run_started")
-    return [dict(zip(keys, row)) for row in cur.fetchall()]
+    workflows = [{**dict(zip(keys, row)), "schedules": []} for row in cur.fetchall()]
+    cur.execute("SELECT workflow_id, schedule_expression, is_active FROM schedule_jobs WHERE workflow_id IS NOT NULL ORDER BY job_id")
+    by_id = {workflow["workflow_id"]: workflow for workflow in workflows}
+    for workflow_id, expression, is_active in cur.fetchall():
+        if workflow_id in by_id:
+            by_id[workflow_id]["schedules"].append({"expression": expression, "active": bool(is_active)})
+    return workflows
 
 
 def load_recent_runs(cur, limit=50):
@@ -172,6 +183,32 @@ def load_step_templates(cur):
             for r in cur.fetchall()}
 
 
+def start_problem(cur, workflow):
+    """Returns why a loaded workflow can't be started, or None."""
+
+    nodes, edges = workflow["nodes"], workflow["edges"]
+    error = check_graph(nodes, edges)
+    if error:
+        return error
+    # Later steps can get missing survey values from earlier ones, so only the first steps are checked completely
+    with_input = {edge["to"] for edge in edges}
+    for key, node in nodes.items():
+        if node["template_id"] is None:
+            return f"The template of step '{node['name']}' was deleted"
+        if key not in with_input:
+            _, error = build_template_job(cur, node["template_id"])
+            if error:
+                return f"Step '{node['name']}': {error}"
+    return None
+
+
+def workflow_is_running(cur, workflow_id):
+    """True while a run of the workflow has not ended (schedules wait for it)."""
+
+    cur.execute("SELECT COUNT(*) FROM workflow_runs WHERE workflow_id = %s AND status = 'running'", (workflow_id,))
+    return cur.fetchone()[0] > 0
+
+
 def start_workflow(workflow_id, user_id):
     """Creates a run of a workflow; the executor starts its steps. Returns (run id, error)."""
 
@@ -182,20 +219,10 @@ def start_workflow(workflow_id, user_id):
         workflow = load_workflow(cur, workflow_id)
         if not workflow:
             return None, "Workflow not found"
-        nodes, edges = workflow["nodes"], workflow["edges"]
-        error = check_graph(nodes, edges)
+        error = start_problem(cur, workflow)
         if error:
             return None, error
-
-        # Later steps can get missing survey values from earlier ones, so only the first steps are checked completely
-        with_input = {edge["to"] for edge in edges}
-        for key, node in nodes.items():
-            if node["template_id"] is None:
-                return None, f"The template of step '{node['name']}' was deleted"
-            if key not in with_input:
-                _, error = build_template_job(cur, node["template_id"])
-                if error:
-                    return None, f"Step '{node['name']}': {error}"
+        nodes, edges = workflow["nodes"], workflow["edges"]
 
         # The run keeps its own copy of the graph: editing the workflow doesn't change a run
         cur.execute("INSERT INTO workflow_runs (workflow_id, name, user_id, edges) VALUES (%s, %s, %s, %s)",
@@ -249,6 +276,7 @@ def cancel_workflow_run(run_id):
 
     for job_id in cancelled:
         notify_job_finished(job_id)
+    notify_workflow_finished(run_id)
     return True
 
 
@@ -337,6 +365,7 @@ def advance_run(conn, cur, run_id):
     conn.commit()
     if result:
         exec_logger.info(f"Workflow run #{run_id} ('{sanitize_log(run_name)}') finished: {result}")
+        notify_workflow_finished(run_id)
 
 
 def advance_workflows():

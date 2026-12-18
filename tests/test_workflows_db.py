@@ -11,6 +11,7 @@ if os.environ.get("NETPAC_TEST_PAGES") != "1":
 
 from netpacapp.core.config import SCRIPTS_DIR
 from netpacapp.core.db import get_db, run_startup_migrations, set_app_setting
+from netpacapp.services import notifications
 from netpacapp.services.housekeeping import cleanup_job_history
 from netpacapp.services.job_queue import decode_payload
 from netpacapp.services.job_runner import execute_script_background
@@ -200,3 +201,63 @@ def test_old_runs_are_deleted(template):
     assert execute("SELECT run_id FROM workflow_runs WHERE run_id IN (%s, %s)", (run_id, active))[0] == ((active,),)
     assert step_statuses(run_id) == {}
     cancel_workflow_run(active)
+
+
+def notification_rule(name, workflows, job_type="all", **statuses):
+    """Adds a rule; statuses: completed=1, failed=1, …"""
+
+    flags = {status: statuses.get(status, 0) for status in ("completed", "failed", "timeout", "cancelled")}
+    return execute("INSERT INTO notification_rules (name, channel, target, job_type, workflows, on_completed, on_failed, "
+                   "on_timeout, on_cancelled, is_active) VALUES (%s, 'email', 'ops@example.com', %s, %s, %s, %s, %s, %s, 1)",
+                   (name, job_type, workflows, *flags.values()))[1]
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """Collects (rule id, subject, text) instead of sending; messages are built in the same thread."""
+
+    messages = []
+
+    def send(cfg, channel, target, subject, body, html_body, txn_id):
+        messages.append((int(txn_id.rsplit("-", 1)[1]), subject, body))
+
+    monkeypatch.setattr(notifications, "send_notification", send)
+    monkeypatch.setattr("netpacapp.services.workflows.notify_workflow_finished", notifications._notify_workflow_finished_worker)
+    yield messages
+    execute("DELETE FROM notification_rules")
+
+
+def test_one_message_at_the_end_of_a_workflow(template, sent):
+    everything = notification_rule("workflows", 1, completed=1)
+    jobs_only = notification_rule("jobs", 0, completed=1)
+    notification_rule("only failures", 1, "none", failed=1, timeout=1, cancelled=1)
+    _, run_id = start({"a": node(template, "Backup"), "b": node(template, "Check")}, [edge("a", "b")])
+    for key in ("a", "b"):
+        finish(run_id, key)
+        notifications._notify_job_finished_worker(job_of(run_id, key))
+    assert [rule for rule, _, _ in sent].count(everything) == 1
+    assert [rule for rule, _, _ in sent].count(jobs_only) == 2 and len(sent) == 3
+    subject, body = next(message[1:] for message in sent if message[0] == everything)
+    assert "completed" in subject and "workflow wf" in subject and f"#{run_id}" in subject
+    assert body.index("Backup: completed") < body.index("Check: completed")
+    # Only once per run
+    notifications._notify_workflow_finished_worker(run_id)
+    assert len(sent) == 3
+
+
+def test_handled_failure_is_still_reported(template, sent):
+    failures = notification_rule("failures", 1, failed=1)
+    _, run_id = start({"a": node(template, "Update"), "b": node(template, "Rollback")}, [edge("a", "b", "failure")])
+    finish(run_id, "a", "failed")
+    assert sent == []
+    finish(run_id, "b")
+    assert run_status(run_id) == "completed"
+    assert [message[0] for message in sent] == [failures]
+    assert "completed with 1 failed step(s)" in sent[0][1] and "Update: failed" in sent[0][2]
+
+
+def test_workflow_notify_statuses():
+    statuses = notifications.workflow_notify_statuses
+    assert statuses("completed", ["completed", "skipped"]) == ["completed"]
+    assert statuses("completed", ["failed", "completed"]) == ["completed", "failed"]
+    assert statuses("failed", ["timeout", "skipped"]) == ["failed", "timeout"]

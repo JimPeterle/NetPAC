@@ -27,7 +27,7 @@
         <div class="table-container">
             <table class="data-table">
                 <thead>
-                    <tr><th>Name</th><th>Steps</th><th>Last run</th><th>Created by</th><th class="wf-col-actions">Actions</th></tr>
+                    <tr><th>Name</th><th>Steps</th><th>Last run</th><th>Schedule</th><th>Created by</th><th class="wf-col-actions">Actions</th></tr>
                 </thead>
                 <tbody>
                     {% for w in workflows %}
@@ -43,6 +43,9 @@
                             <div class="text-muted-xs">{{ w.run_started.strftime('%Y-%m-%d %H:%M') }}</div>
                             {% else %}–{% endif %}
                         </td>
+                        <td>
+                            {% for s in w.schedules %}<div><code>{{ s.expression }}</code>{% if not s.active %} <span class="text-muted-xs">inactive</span>{% endif %}</div>{% else %}–{% endfor %}
+                        </td>
                         <td class="text-muted-sm">{{ w.created_by or '–' }}</td>
                         <td>
                             {% if can('operator') %}
@@ -52,8 +55,8 @@
                                     <button type="submit" class="action-button action-button-success btn-compact">Run</button>
                                 </form>
                                 <a href="{{ url_for('workflows.edit', workflow_id=w.workflow_id) }}" class="action-button action-button-secondary btn-compact">Edit</a>
-                                <form method="POST" action="{{ url_for('workflows.delete', workflow_id=w.workflow_id) }}" data-name="{{ w.name }}"
-                                      onsubmit="return confirm(`Delete the workflow &quot;${this.dataset.name}&quot;? Its runs stay visible.`);">
+                                <form method="POST" action="{{ url_for('workflows.delete', workflow_id=w.workflow_id) }}" data-name="{{ w.name }}" data-schedules="{{ w.schedules|length }}"
+                                      onsubmit="return confirm(`Delete the workflow &quot;${this.dataset.name}&quot;? ${this.dataset.schedules > 0 ? `Its ${this.dataset.schedules} schedule(s) are deleted too. ` : ''}Its runs stay visible.`);">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <button type="submit" class="action-button action-button-danger btn-compact">Delete</button>
                                 </form>

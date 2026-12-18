@@ -1,4 +1,4 @@
-"""E-mail and Matrix notifications when a job has finished."""
+"""E-mail and Matrix notifications when a job or a workflow has finished."""
 
 import json
 import re
@@ -23,7 +23,8 @@ NOTIFY_STATUS_ICONS = {'completed': '✅', 'failed': '❌', 'timeout': '⏱️',
 
 NOTIFY_CHANNELS = ('email', 'matrix')
 
-NOTIFY_JOB_TYPES = ('all', 'python', 'ansible')
+# 'none': the rule is only for workflows
+NOTIFY_JOB_TYPES = ('all', 'python', 'ansible', 'none')
 
 NOTIFY_SMTP_SECURITY = ('starttls', 'ssl', 'none')
 
@@ -197,6 +198,37 @@ def build_job_notification(cfg, job_id, job):
     return subject, body, "".join(html)
 
 
+def job_rules(cur, job_id, job):
+    """Returns the rules that want a message about a finished job.
+
+    Rules with workflows get one message at the end of a workflow, so they skip the jobs of its steps.
+    """
+
+    cur.execute("SELECT COUNT(*) FROM workflow_run_nodes WHERE job_id = %s", (job_id,))
+    is_step = cur.fetchone()[0] > 0
+    cur.execute(f"""
+        SELECT rule_id, name, channel, target FROM notification_rules
+        WHERE is_active = 1 AND on_{job['status']} = 1
+        AND (job_type IS NULL OR job_type IN ('all', %s)) {'AND workflows = 0' if is_step else ''}
+    """, (job['job_type'],))
+    return cur.fetchall()
+
+
+def send_to_rules(rules, label, message, txn_prefix):
+    """Sends a message (subject, text, HTML) to the targets of all rules."""
+
+    if not rules:
+        return
+    cfg = load_notification_settings(with_secrets=True)
+    subject, body, html_body = message(cfg)
+    for rule_id, rule_name, channel, target in rules:
+        try:
+            send_notification(cfg, channel, target, subject, body, html_body, f"{txn_prefix}-{rule_id}")
+            exec_logger.info(f"Notification for {label} sent via rule '{sanitize_log(rule_name)}' ({channel})")
+        except Exception as e:
+            exec_logger.error(f"Notification for {label} via rule '{sanitize_log(rule_name)}' ({channel}) failed: {sanitize_log(repr(e))}")
+
+
 def _notify_job_finished_worker(job_id):
     """Sends the notifications for a finished job (once per job)."""
 
@@ -223,13 +255,7 @@ def _notify_job_finished_worker(job_id):
 
         if job['status'] not in NOTIFY_STATUSES:
             return
-        status_column = f"on_{job['status']}"
-        cur.execute(f"""
-            SELECT rule_id, name, channel, target FROM notification_rules
-            WHERE is_active = 1 AND {status_column} = 1
-            AND (job_type IS NULL OR job_type IN ('all', %s))
-        """, (job['job_type'],))
-        rules = cur.fetchall()
+        rules = job_rules(cur, job_id, job)
     except Exception as e:
         exec_logger.error(f"Notification lookup for job {job_id} failed: {e}")
         return
@@ -237,18 +263,8 @@ def _notify_job_finished_worker(job_id):
         cur.close()
         conn.close()
 
-    if not rules:
-        return
-
-    cfg = load_notification_settings(with_secrets=True)
-    subject, body, html_body = build_job_notification(cfg, job_id, job)
-
-    for rule_id, rule_name, channel, target in rules:
-        try:
-            send_notification(cfg, channel, target, subject, body, html_body, f"netpac-{job_id}-{rule_id}")
-            exec_logger.info(f"Notification for job {job_id} ({job['status']}) sent via rule '{sanitize_log(rule_name)}' ({channel})")
-        except Exception as e:
-            exec_logger.error(f"Notification for job {job_id} via rule '{sanitize_log(rule_name)}' ({channel}) failed: {sanitize_log(repr(e))}")
+    send_to_rules(rules, f"job {job_id} ({job['status']})", lambda cfg: build_job_notification(cfg, job_id, job),
+                  f"netpac-{job_id}")
 
 
 def notify_job_finished(job_id):
@@ -256,3 +272,87 @@ def notify_job_finished(job_id):
 
     thread = threading.Thread(target=_notify_job_finished_worker, args=(job_id,), daemon=True)
     thread.start()
+
+
+def workflow_notify_statuses(run_status, step_statuses):
+    """Returns the statuses a workflow run counts for, in the order of NOTIFY_STATUSES.
+
+    A step that failed counts too, so a successful rollback doesn't hide that the update before it failed.
+    """
+
+    found = {run_status, *(status for status in step_statuses if status in ('failed', 'timeout', 'cancelled'))}
+    return [status for status in NOTIFY_STATUSES if status in found]
+
+
+def build_workflow_notification(cfg, run_id, run, steps):
+    """Builds subject, plain text and HTML for a finished workflow; steps: list of (name, status, job id, message)."""
+
+    status = run['status']
+    icon = NOTIFY_STATUS_ICONS.get(status, '')
+    failed = sum(1 for _, step_status, _, _ in steps if step_status in ('failed', 'timeout'))
+    result = f"{status} with {failed} failed step(s)" if status == 'completed' and failed else status
+    if status == 'completed' and failed:
+        icon = '⚠️'
+    subject = f"[NetPAC] {icon} {result} – workflow {run['name']} (run #{run_id})"
+
+    fields = [
+        ("Workflow", run['name']),
+        ("Started by", run['user_id']),
+        ("Started", str(run['started_at'] or "-")),
+        ("Finished", str(run['finished_at'] or "-")),
+    ]
+    if run['started_at'] and run['finished_at']:
+        fields.append(("Duration", format_duration((run['finished_at'] - run['started_at']).total_seconds())))
+    step_lines = [f"{NOTIFY_STATUS_ICONS.get(step_status, '⏭️')} {name}: {step_status}" + (f" (job #{job_id})" if job_id else "")
+                  + (f" – {message}" if message else "") for name, step_status, job_id, message in steps]
+    link = f"{cfg['base_url'].rstrip('/')}/workflows/runs/{run_id}" if cfg['base_url'] else None
+
+    lines = [f"NetPAC workflow run #{run_id} {result}", ""]
+    lines += [f"{label + ':':<12} {value}" for label, value in fields]
+    lines += ["", "Steps:", *step_lines]
+    if link:
+        lines += ["", f"Details: {link}"]
+
+    html = [f"<b>{icon} NetPAC workflow run #{run_id} {Markup.escape(result)}</b><br>"]
+    html += [f"<b>{label}:</b> {Markup.escape(value)}<br>" for label, value in fields]
+    html += ["<b>Steps:</b><br>", *(f"{Markup.escape(line)}<br>" for line in step_lines)]
+    if link:
+        html.append(f'<a href="{Markup.escape(link)}">Open workflow run</a>')
+    return " ".join(subject.split()), "\n".join(lines), "".join(html)
+
+
+def _notify_workflow_finished_worker(run_id):
+    """Sends the notifications for a finished workflow (once per run)."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("UPDATE workflow_runs SET notified_at = NOW() "
+                    "WHERE run_id = %s AND notified_at IS NULL AND status <> 'running'", (run_id,))
+        if cur.rowcount != 1:
+            return
+        cur.execute("SELECT name, user_id, status, started_at, finished_at FROM workflow_runs WHERE run_id = %s", (run_id,))
+        run = dict(zip(('name', 'user_id', 'status', 'started_at', 'finished_at'), cur.fetchone()))
+        # in the order the steps were started; skipped steps have no job and come last
+        cur.execute("SELECT name, status, job_id, message FROM workflow_run_nodes "
+                    "WHERE run_id = %s ORDER BY job_id IS NULL, job_id, node_key", (run_id,))
+        steps = cur.fetchall()
+        wanted = " OR ".join(f"on_{status} = 1" for status in workflow_notify_statuses(run['status'], [s[1] for s in steps]))
+        cur.execute(f"SELECT rule_id, name, channel, target FROM notification_rules "
+                    f"WHERE is_active = 1 AND workflows = 1 AND ({wanted})")
+        rules = cur.fetchall()
+    except Exception as e:
+        exec_logger.error(f"Notification lookup for workflow run {run_id} failed: {e}")
+        return
+    finally:
+        cur.close()
+        conn.close()
+
+    send_to_rules(rules, f"workflow run {run_id} ({run['status']})",
+                  lambda cfg: build_workflow_notification(cfg, run_id, run, steps), f"netpac-workflow-{run_id}")
+
+
+def notify_workflow_finished(run_id):
+    """Starts sending the notifications for a finished workflow in the background."""
+
+    threading.Thread(target=_notify_workflow_finished_worker, args=(run_id,), daemon=True).start()
