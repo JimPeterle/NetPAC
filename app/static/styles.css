@@ -3144,6 +3144,14 @@ a.group-chip:hover { border-color: var(--accent); }
     overflow-wrap: anywhere;
 }
 
+.netbox-disconnect-text {
+    margin: 0 0 16px;
+}
+
+.netbox-disconnect-choices {
+    margin-bottom: 20px;
+}
+
 .wf-step-message {
     color: var(--danger);
     font-size: 0.875rem;

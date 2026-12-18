@@ -67,6 +67,12 @@ runs with **Sync NetBox** on the Hosts page.
 - A host with a name that already exists as NetPAC host is skipped and reported.
 - A device that is deleted in NetBox, or no longer matches the filters, is labelled **Not in NetBox**:
   jobs skip it and it can be deleted. If it comes back, it keeps its groups and variables.
+- If NetBox is not reachable, the sync fails and changes nothing: jobs keep using the hosts as last read. A host that
+  jobs should skip in the meantime can be deactivated.
+- **Disconnect NetBox** (below the settings) is for when NetBox is no longer used; it works without NetBox. The hosts
+  either become normal NetPAC hosts, with `ansible_host` and `ansible_network_os` from NetBox saved as host variables and
+  hosts labelled **Not in NetBox** set to inactive, or they are deleted. If NetBox is connected again later, hosts that
+  were kept are skipped by the sync because their names already exist in NetPAC.
 - Every sync is recorded in the audit log.
 
 ## REST API

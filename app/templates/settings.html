@@ -258,7 +258,7 @@
                 <div class="form-group mb-16">
                     <label class="form-label">NetBox URL</label>
                     <input type="text" name="url" class="form-input" placeholder="https://netbox.example.com" value="{{ netbox_config.url }}">
-                    <span class="form-hint">Leave empty to switch the NetBox sync off. If you change the URL, enter the API token again.</span>
+                    <span class="form-hint">Leave empty to switch the NetBox sync off; the hosts stay NetBox hosts. If you change the URL, enter the API token again.</span>
                     {% if netbox_config.url.startswith('http://') %}
                     <span class="form-hint" style="color: var(--warning);">This address uses http:// — the API token is sent unencrypted. Use https:// if NetBox offers it.</span>
                     {% endif %}
@@ -315,6 +315,42 @@
             {% endif %}
         </div>
     </div>
+
+    {% if netbox_config.url or netbox_config.token_set or netbox_host_count %}
+    <div class="content-card">
+        <div class="card-header">
+            <h3 class="card-title">Disconnect NetBox</h3>
+            <span class="card-badge">{{ netbox_host_count }} NetBox hosts</span>
+        </div>
+        <div class="card-body p-30">
+            <p class="settings-description netbox-disconnect-text">
+                For when NetBox is no longer used; NetBox doesn't have to be reachable. This removes the URL and the API token.
+                If NetBox is only down for a while, don't disconnect: the hosts keep working, only the sync has to wait.
+            </p>
+            <form action="{{ url_for('settings.remove_netbox') }}" method="POST" data-count="{{ netbox_host_count }}"
+                  onsubmit="return confirm(this.elements.hosts.value === 'delete' ? `Disconnect NetBox and delete ${this.dataset.count} host(s) with their variables? This can't be undone.` : `Disconnect NetBox and turn ${this.dataset.count} host(s) into NetPAC hosts? This can't be undone.`);">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                <div class="wf-choices netbox-disconnect-choices">
+                    <label class="wf-choice">
+                        <input type="radio" name="hosts" value="keep" checked>
+                        <span>
+                            <strong>Keep the hosts</strong>
+                            <span class="form-hint">They become normal NetPAC hosts with their groups and variables. <code>ansible_host</code> and <code>ansible_network_os</code> from NetBox are saved as variables of the host. Hosts labelled "Not in NetBox" become inactive.</span>
+                        </span>
+                    </label>
+                    <label class="wf-choice">
+                        <input type="radio" name="hosts" value="delete">
+                        <span>
+                            <strong>Delete the hosts</strong>
+                            <span class="form-hint">All hosts from NetBox are deleted with their variables. Hosts created in NetPAC stay.</span>
+                        </span>
+                    </label>
+                </div>
+                <button type="submit" class="action-button action-button-danger">Disconnect NetBox</button>
+            </form>
+        </div>
+    </div>
+    {% endif %}
 </div>
 {% endif %}
 

@@ -401,12 +401,45 @@ def test_netbox_settings_are_open_to_operators(client, netbox_url):
     assert b'id="tabRadius"' not in response.data
 
 
+
 def test_changed_netbox_url_removes_the_saved_token(client, netbox_url):
     response = post(client, "/settings/netbox", {"url": "https://other.example", "include_devices": "on",
                                                  "filter_status": "active"})
     assert response.status_code == 302
     rows = execute_rows("SELECT url, encrypted_token FROM netbox_settings WHERE id = 1")
     assert rows == (("https://other.example", None),)
+
+
+def test_disconnect_netbox(client, netbox_url):
+    def hosts():
+        return dict((row[0], row[1:]) for row in execute_rows(
+            "SELECT hostname, type, host_vars, is_active, netbox_id, netbox_missing FROM hosts WHERE hostname LIKE 'nbx-%%'"))
+
+    def import_hosts():
+        for name, netbox_id, missing in (("nbx-1", "device:901", 0), ("nbx-2", "device:902", 1)):
+            execute("INSERT INTO hosts (hostname, type, host_vars, netbox_id, netbox_data, netbox_missing) "
+                    "VALUES (%s, 'netbox', 'port: 22', %s, %s, %s)",
+                    (name, netbox_id, json.dumps({"primary_ip": "10.7.0.1", "platform_slug": "cisco-ios"}), missing))
+
+    execute("INSERT INTO hosts (hostname, type) VALUES ('nbx-own', 'netpac')")
+    execute("UPDATE netbox_settings SET platform_map = 'cisco-ios=cisco.ios.ios' WHERE id = 1")
+    import_hosts()
+    assert "Disconnect NetBox" in log_in(client, "admin").get("/settings?tab=netbox").data.decode()
+    post(client, "/settings/netbox/disconnect", {"hosts": "other"})
+    assert hosts()["nbx-1"][0] == "netbox"
+
+    post(client, "/settings/netbox/disconnect", {"hosts": "keep"})
+    kept = hosts()
+    assert kept["nbx-1"] == ("netpac", "ansible_host: 10.7.0.1\nansible_network_os: cisco.ios.ios\nport: 22", 1, None, 0)
+    # Jobs skipped this one before, so it must not become a target now
+    assert kept["nbx-2"][0] == "netpac" and kept["nbx-2"][2] == 0
+    assert execute_rows("SELECT url, encrypted_token FROM netbox_settings WHERE id = 1")[0] == (None, None)
+
+    execute("DELETE FROM hosts WHERE hostname IN ('nbx-1', 'nbx-2')")
+    import_hosts()
+    post(client, "/settings/netbox/disconnect", {"hosts": "delete"})
+    assert set(hosts()) == {"nbx-own"}
+    execute("DELETE FROM hosts WHERE hostname = 'nbx-own'")
 
 
 def test_history_retention_is_saved_and_used(client):

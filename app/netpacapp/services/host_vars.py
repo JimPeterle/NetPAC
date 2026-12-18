@@ -88,6 +88,19 @@ def dump_vars(variables):
     return yaml.safe_dump(variables, default_flow_style=False, sort_keys=False, allow_unicode=True)
 
 
+def add_missing_vars(stored, extra):
+    """Returns the stored host variables with those of 'extra' that the host doesn't set itself; its own text stays as written."""
+
+    own = load_host_vars(stored)
+    missing = {name: value for name, value in extra.items() if name not in own}
+    if not missing:
+        return stored
+    wanted = {**missing, **own}
+    text = dump_vars(missing) + (stored or "")
+    # e.g. old 'name=value' lines or {a: 1} can't simply follow other lines
+    return text if parse_host_vars(text) == (wanted, None) else dump_vars(wanted)
+
+
 def group_vars(text):
     """Returns the variables of a group ('name=value' lines) with the types Ansible's INI inventory gave them."""
 

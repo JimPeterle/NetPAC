@@ -2,7 +2,7 @@
 
 import json
 
-from netpacapp.services.host_vars import load_host_vars
+from netpacapp.services.host_vars import add_missing_vars, load_host_vars
 from netpacapp.services.netbox_sync import (FILTER_KEYS, NetBoxError, fetch_objects, load_data, netbox_vars, parse_filter,
                          parse_platform_map, plan_sync, to_host)
 
@@ -146,3 +146,63 @@ def sync_netbox(config):
                f"{len(conflicts)} skipped")
     record_netbox_sync(summary)
     return summary, conflicts
+
+
+def count_netbox_hosts():
+    """Returns how many hosts come from NetBox."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT COUNT(*) FROM hosts WHERE type = 'netbox'")
+        return cur.fetchone()[0]
+    finally:
+        cur.close()
+        conn.close()
+
+
+def disconnect_netbox(keep_hosts):
+    """Removes the connection to NetBox for good; returns the number of its hosts, or None while a sync is running.
+
+    keep_hosts: the hosts become normal NetPAC hosts and keep the variables NetBox gave them; hosts that are no
+    longer in NetBox become inactive, so jobs still skip them. Otherwise all NetBox hosts are deleted.
+    Filters and platform mapping stay saved. NetBox itself is not contacted.
+    """
+
+    platform_map = parse_platform_map(load_netbox_settings()["platform_map"])[0] or {}
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT GET_LOCK(%s, 0)", (NETBOX_SYNC_LOCK,))
+        if cur.fetchone()[0] != 1:
+            return None
+        try:
+            conn.begin()
+            cur.execute("SELECT host_id, host_vars, netbox_data FROM hosts WHERE type = 'netbox' FOR UPDATE")
+            hosts = cur.fetchall()
+            if keep_hosts:
+                for host_id, stored, data in hosts:
+                    variables = add_missing_vars(stored, netbox_vars(load_data(data), platform_map))
+                    cur.execute("UPDATE hosts SET host_vars = %s WHERE host_id = %s", (variables or None, host_id))
+                cur.execute("UPDATE hosts SET is_active = 0 WHERE type = 'netbox' AND netbox_missing = 1")
+                cur.execute("""
+                    UPDATE hosts SET type = 'netpac', netbox_id = NULL, netbox_data = NULL, netbox_missing = 0,
+                                     netbox_synced_at = NULL
+                    WHERE type = 'netbox'
+                """)
+            else:
+                cur.execute("DELETE FROM hosts WHERE type = 'netbox'")
+            cur.execute("""
+                UPDATE netbox_settings SET url = NULL, encrypted_token = NULL, last_sync_at = NULL, last_sync_result = NULL
+                WHERE id = 1
+            """)
+            conn.commit()
+            return len(hosts)
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cur.execute("SELECT RELEASE_LOCK(%s)", (NETBOX_SYNC_LOCK,))
+    finally:
+        cur.close()
+        conn.close()

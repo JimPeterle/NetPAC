@@ -3,7 +3,7 @@ import io
 import pytest
 import yaml
 
-from netpacapp.services.host_vars import (MAX_HOST_VARS_BYTES, build_inventory, dump_inventory, dump_vars, group_vars, host_vars_text,
+from netpacapp.services.host_vars import (MAX_HOST_VARS_BYTES, add_missing_vars, build_inventory, dump_inventory, dump_vars, group_vars, host_vars_text,
                        load_host_vars, merge_vars, parse_host_vars, show_value)
 
 CONFIG = """# Interfaces for the config template
@@ -113,3 +113,17 @@ def test_group_named_targets_keeps_hosts_and_variables():
 def test_dump_vars():
     assert dump_vars({}) == ""
     assert yaml.safe_load(dump_vars({"vlans": [10, 20], "name": "core"})) == {"vlans": [10, 20], "name": "core"}
+
+
+def test_add_missing_vars():
+    extra = {"ansible_host": "10.0.0.1", "ansible_network_os": "cisco.ios.ios"}
+    assert load_host_vars(add_missing_vars(None, extra)) == extra
+    # The host's own values win, its text and comments stay
+    text = "# my router\nansible_host: 10.9.9.9\nvlans: [10, 20]\n"
+    result = add_missing_vars(text, extra)
+    assert result.endswith(text) and load_host_vars(result) == {
+        "ansible_network_os": "cisco.ios.ios", "ansible_host": "10.9.9.9", "vlans": [10, 20]}
+    assert add_missing_vars(text, {"ansible_host": "10.0.0.1"}) == text and add_missing_vars(None, {}) is None
+    # Text that can't follow other lines is written again
+    for stored in ("{port: 22}", "port=22", "---\nport: 22\n", "  port: 22"):
+        assert load_host_vars(add_missing_vars(stored, extra)) == {**extra, "port": 22}, stored
