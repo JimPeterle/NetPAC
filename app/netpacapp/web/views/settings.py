@@ -23,7 +23,7 @@ from netpacapp.services.housekeeping import get_history_retention_days
 from netpacapp.services.job_secrets import load_secret_backends
 from netpacapp.services.metrics import METRICS_ENABLED_SETTING, METRICS_TOKEN_SETTING
 from netpacapp.services.monitoring import get_ssl_info
-from netpacapp.services.netbox import load_netbox_settings
+from netpacapp.services.netbox import count_netbox_hosts, disconnect_netbox, load_netbox_settings
 from netpacapp.services.netbox_sync import FILTER_KEYS, clean_token, clean_url, format_platform_map, parse_filter, parse_platform_map
 from netpacapp.services.notifications import NOTIFY_EVENTS, load_notification_settings
 from netpacapp.services.retention import HISTORY_RETENTION_SETTING, parse_retention_days
@@ -156,7 +156,8 @@ def index():
                         api_token_users=api_token_users, api_token_days=TOKEN_DAYS,
                         new_api_token=session.pop("new_api_token", None),
                         api_base_url=request.url_root.rstrip("/") + "/api/v1",
-                        netbox_config=load_netbox_settings() if current_user.has_role("operator") else {})
+                        netbox_config=load_netbox_settings() if current_user.has_role("operator") else {},
+                        netbox_host_count=count_netbox_hosts() if current_user.has_role("operator") else 0)
 
 
 @bp.route("/settings/git", methods=["POST"])
@@ -327,6 +328,35 @@ def save_netbox():
     flash("NetBox settings saved", "success")
     if drop_token:
         flash("The NetBox URL changed, so the saved API token was removed — enter the token again", "warning")
+    return redirect(url_for("settings.index", tab="netbox"))
+
+
+@bp.route("/settings/netbox/disconnect", methods=["POST"])
+@login_required
+@role_required("operator", tab="netbox")
+def remove_netbox():
+    """Disconnects NetBox for good; its hosts stay as NetPAC hosts or are deleted."""
+
+    choice = request.form.get("hosts")
+    if choice not in ("keep", "delete"):
+        flash("Choose what happens to the NetBox hosts", "danger")
+        return redirect(url_for("settings.index", tab="netbox"))
+
+    url = load_netbox_settings()["url"]
+    try:
+        count = disconnect_netbox(choice == "keep")
+    except Exception as e:
+        logger.error(f"NetBox could not be disconnected: {sanitize_log(e)}")
+        flash("NetBox could not be disconnected, nothing was changed", "danger")
+        return redirect(url_for("settings.index", tab="netbox"))
+    if count is None:
+        flash("A NetBox sync is running — try again in a moment", "warning")
+        return redirect(url_for("settings.index", tab="netbox"))
+
+    result = f"{count} host(s) {'kept as NetPAC hosts' if choice == 'keep' else 'deleted'}"
+    logger.info(f"NetBox disconnected by {current_user.id}: {result}")
+    audit("netbox.disconnect", url or "no URL", result)
+    flash(f"NetBox disconnected, {result}", "success")
     return redirect(url_for("settings.index", tab="netbox"))
 
 

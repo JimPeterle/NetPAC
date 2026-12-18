@@ -393,7 +393,7 @@ def delete():
         if not row:
             return redirect(url_for("hosts.index"))
         if row[1] == "netbox" and not row[2]:
-            flash(f"'{hostname}' is managed by NetBox — it can be deleted once a sync marks it 'Not in NetBox'", "warning")
+            flash(f"'{hostname}' is managed by NetBox — it can be deleted once a sync marks it 'Not in NetBox', or with all others under Settings → NetBox → Disconnect NetBox", "warning")
             return redirect(url_for("hosts.index"))
 
         cur.execute("DELETE FROM hosts WHERE host_id = %s", (row[0],))
