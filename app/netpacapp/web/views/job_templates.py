@@ -42,7 +42,15 @@ def index():
         schedules_by_template = {}
         for template_id, job_id, expression in cur.fetchall():
             schedules_by_template.setdefault(template_id, []).append(f"#{job_id} ({expression})")
+        cur.execute("""
+            SELECT DISTINCT n.template_id, w.name FROM workflow_nodes n
+            JOIN workflows w ON w.workflow_id = n.workflow_id WHERE n.template_id IS NOT NULL ORDER BY w.name
+        """)
+        workflows_by_template = {}
+        for template_id, workflow_name in cur.fetchall():
+            workflows_by_template.setdefault(template_id, []).append(workflow_name)
         for template in templates:
+            template['workflows'] = workflows_by_template.get(template['template_id'], [])
             template['fields'] = load_template_fields(cur, template['template_id'])
             template['schedules'] = schedules_by_template.get(template['template_id'], [])
     finally:

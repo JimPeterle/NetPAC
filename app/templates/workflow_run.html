@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+
+{% block title %}Workflow Run #{{ run.run_id }} - NetPAC{% endblock %}
+
+{% block content %}
+<div class="wf-page">
+    <div class="wf-bar">
+        <a href="{{ url_for('workflows.index') }}" class="action-button action-button-secondary" title="Back to Workflows">←</a>
+        <div class="wf-run-title">
+            <h1 class="page-title m-0">{{ run.name }}</h1>
+            <span class="text-muted-xs">Run #{{ run.run_id }} · {{ run.user_id }} · {{ run.started_at.strftime('%Y-%m-%d %H:%M:%S') }}<span id="wfFinished"></span></span>
+        </div>
+        <span id="wfRunStatus" class="status-badge" role="status"></span>
+        {% if run.workflow_id %}
+        <a href="{{ url_for('workflows.edit', workflow_id=run.workflow_id) }}" class="action-button action-button-secondary">{{ 'Edit workflow' if can('operator') else 'Show workflow' }}</a>
+        {% endif %}
+        {% if can('operator') %}
+        <form method="POST" action="{{ url_for('workflows.cancel', run_id=run.run_id) }}" id="wfCancelForm" onsubmit="return confirm('Cancel this workflow? Its running jobs are stopped.');" hidden>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="action-button action-button-danger">Cancel workflow</button>
+        </form>
+        {% endif %}
+    </div>
+    <div id="wfCanvas">
+        <div id="wfMessage" class="wf-message wf-message-error" role="alert" hidden>The status can't be updated at the moment, trying again…</div>
+        <aside id="wfPanel" class="wf-panel wf-no-pan" hidden></aside>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ static_file('workflow_graph.js') }}"></script>
+<script>
+(() => {
+    const RUN_BADGES = { running: 'status-running', completed: 'status-success', failed: 'status-error', cancelled: 'status-cancelled' };
+    const STEP_BADGES = { queued: 'status-queued', running: 'status-running', completed: 'status-success', failed: 'status-error',
+                          timeout: 'status-warning' };
+    const panel = document.getElementById('wfPanel');
+    let state = {{ state|tojson }};
+    let shown = null;
+
+    const graph = new WorkflowGraph(document.getElementById('wfCanvas'), {
+        nodes: {{ run.nodes|tojson }},
+        edges: {{ run.edges|tojson }},
+        templates: {{ step_templates|tojson }},
+        editable: false,
+        onSelect: showStep,
+    });
+
+    function showStep(selected) {
+        panel.hidden = !selected;
+        shown = null;
+        if (!selected) return;
+        const node = graph.nodes[selected.id];
+        const step = state.nodes[selected.id];
+        shown = JSON.stringify(step);
+        const head = wfElement('div', 'wf-panel-head');
+        const close = wfElement('button', 'wf-panel-close', '×');
+        close.type = 'button';
+        close.setAttribute('aria-label', 'Close');
+        close.addEventListener('click', () => graph.select(null));
+        head.append(wfElement('h2', 'wf-panel-title', node.name), close);
+
+        const body = wfElement('div', 'wf-panel-body');
+        const status = wfElement('div');
+        status.appendChild(wfElement('span', `status-badge ${STEP_BADGES[step.status] || 'status-cancelled'}`, WF_STATUS[step.status]));
+        body.appendChild(status);
+        if (step.message) body.appendChild(wfElement('p', 'wf-step-message', step.message));
+        const template = graph.templates[node.template_id];
+        const info = wfElement('div', 'wf-info');
+        const add = (label, value) => info.append(wfElement('span', '', label), wfElement('span', '', value));
+        add('Template', template ? template.name : 'deleted');
+        if (step.duration !== null) add('Duration', `${step.duration} s`);
+        body.appendChild(info);
+        if (step.job_id) {
+            const link = wfElement('a', 'action-button action-button-secondary', `Open job #${step.job_id}`);
+            link.href = `/history/${step.job_id}`;
+            body.appendChild(link);
+        }
+        const values = Object.entries(step.values);
+        if (values.length) {
+            body.appendChild(wfElement('div', 'form-label', 'Values for the next steps'));
+            const list = wfElement('div', 'wf-info');
+            values.forEach(([key, value]) => list.append(wfElement('code', '', key),
+                wfElement('span', '', typeof value === 'string' ? value : JSON.stringify(value))));
+            body.appendChild(list);
+        }
+        panel.replaceChildren(head, body);
+    }
+
+    function show() {
+        const badge = document.getElementById('wfRunStatus');
+        badge.className = `status-badge ${RUN_BADGES[state.status]}`;
+        badge.textContent = state.status;
+        document.getElementById('wfFinished').textContent = state.finished_at ? ` – ${state.finished_at}` : '';
+        const cancelForm = document.getElementById('wfCancelForm');
+        if (cancelForm) cancelForm.hidden = state.status !== 'running';
+        graph.setStatuses(state.nodes);
+        if (graph.selected && shown !== JSON.stringify(state.nodes[graph.selected.id])) showStep(graph.selected);
+    }
+
+    async function refresh() {
+        const message = document.getElementById('wfMessage');
+        try {
+            const response = await fetch({{ url_for('workflows.run_status', run_id=run.run_id)|tojson }});
+            if (!response.ok || !(response.headers.get('Content-Type') || '').includes('application/json')) throw new Error();
+            const next = await response.json();
+            message.hidden = true;
+            // drawing again only after a change keeps the keyboard focus on a step
+            const changed = JSON.stringify(next) !== JSON.stringify(state);
+            state = next;
+            if (changed) show();
+        } catch (error) {
+            message.hidden = false;
+        }
+        if (state.status === 'running') setTimeout(refresh, 2000);
+    }
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') graph.select(null);
+    });
+    show();
+    if (state.status === 'running') setTimeout(refresh, 2000);
+})();
+</script>
+{% endblock %}

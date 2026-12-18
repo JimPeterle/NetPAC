@@ -29,6 +29,7 @@ Everything the background services need lives in `app/netpacapp/core/` and `app/
 | `netpacapp/core/crypto.py`, `audit.py`, `paths.py`, `environment.py`, `totp.py` | Encryption, audit log, safe paths, environments of child processes, TOTP secrets and codes |
 | `netpacapp/services/executor.py`, `job_runner.py`, `job_queue.py`, `job_secrets.py` | Job queue, running scripts and playbooks, secrets for jobs |
 | `netpacapp/services/workflows.py`, `workflow_rules.py`, `workflow_values.py` | Workflows: graphs and runs in the database, which step starts next, values passed between steps |
+| `static/workflow_graph.js`, `workflow_editor.js` | Draws the workflow graph (editor and live view); side panel, step picker and saving of the editor |
 | `netpacapp/ansible_plugins/callback/` | Ansible callback that hands `set_stats` values to the next workflow step (loaded by Ansible, not by NetPAC) |
 | `netpacapp/services/scheduling.py`, `housekeeping.py`, `heartbeat.py` | Schedules, daily cleanup, service heartbeats |
 | `netpacapp/services/notifications.py`, `netbox.py`, `templates.py`, `monitoring.py`, `backup.py`, `git_sync.py` | Notifications, NetBox sync, job templates, metrics, backups, Git settings |

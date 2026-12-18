@@ -87,6 +87,91 @@ def load_workflow(cur, workflow_id):
     return workflow
 
 
+def delete_workflow(workflow_id):
+    """Deletes a workflow (its runs stay); returns its name, or None if it doesn't exist."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT name FROM workflows WHERE workflow_id = %s", (workflow_id,))
+        row = cur.fetchone()
+        if not row:
+            return None
+        cur.execute("DELETE FROM workflows WHERE workflow_id = %s", (workflow_id,))
+        return row[0]
+    finally:
+        cur.close()
+        conn.close()
+
+
+def load_workflow_list(cur):
+    """Returns all workflows with their number of steps and their last run."""
+
+    cur.execute("""
+        SELECT w.workflow_id, w.name, w.description, w.created_by,
+               (SELECT COUNT(*) FROM workflow_nodes n WHERE n.workflow_id = w.workflow_id),
+               r.run_id, r.status, r.started_at
+        FROM workflows w
+        LEFT JOIN workflow_runs r ON r.run_id = (SELECT MAX(l.run_id) FROM workflow_runs l WHERE l.workflow_id = w.workflow_id)
+        ORDER BY w.name, w.workflow_id
+    """)
+    keys = ("workflow_id", "name", "description", "created_by", "steps", "run_id", "run_status", "run_started")
+    return [dict(zip(keys, row)) for row in cur.fetchall()]
+
+
+def load_recent_runs(cur, limit=50):
+    """Returns the newest workflow runs."""
+
+    cur.execute("""
+        SELECT run_id, workflow_id, name, user_id, status, started_at, finished_at
+        FROM workflow_runs ORDER BY run_id DESC LIMIT %s
+    """, (limit,))
+    keys = ("run_id", "workflow_id", "name", "user_id", "status", "started_at", "finished_at")
+    return [dict(zip(keys, row)) for row in cur.fetchall()]
+
+
+def load_run(cur, run_id):
+    """Returns a run with its graph, the status of each step and the values it passed on, or None."""
+
+    cur.execute("SELECT workflow_id, name, user_id, status, edges, started_at, finished_at FROM workflow_runs WHERE run_id = %s",
+                (run_id,))
+    row = cur.fetchone()
+    if not row:
+        return None
+    run = {"run_id": run_id, "workflow_id": row[0], "name": row[1], "user_id": row[2], "status": row[3],
+           "edges": json.loads(row[4]), "started_at": row[5], "finished_at": row[6], "nodes": {}}
+    cur.execute("""
+        SELECT n.node_key, n.name, n.template_id, n.run_if, n.pos_x, n.pos_y, n.status, n.job_id, n.message, n.outputs,
+               j.job_id, j.status, j.duration
+        FROM workflow_run_nodes n LEFT JOIN history_jobs j ON j.job_id = n.job_id
+        WHERE n.run_id = %s ORDER BY n.node_key
+    """, (run_id,))
+    for r in cur.fetchall():
+        # A started step is 'queued' until the executor has a free slot for its job
+        status = "queued" if r[6] == "running" and r[11] == "planned" else r[6]
+        try:
+            values = decode_payload(r[9])
+        except Exception:
+            # stored with another encryption key
+            values = {}
+        run["nodes"][r[0]] = {
+            "name": r[1], "template_id": r[2], "run_if": r[3], "x": r[4], "y": r[5], "status": status, "job_id": r[10],
+            "message": r[8], "duration": r[12],
+            "values": {k: (REDACTED_VALUE if SENSITIVE_VAR_RE.search(k) else v) for k, v in values.items()}}
+    return run
+
+
+def load_step_templates(cur):
+    """Returns the templates a step can start, for the graph: {template id: name, type, file and target}."""
+
+    cur.execute("""
+        SELECT template_id, name, COALESCE(job_type, 'ansible'), playbook_path, target, description
+        FROM playbook_templates ORDER BY name
+    """)
+    return {r[0]: {"name": r[1], "type": r[2], "file": r[3], "target": r[4] or "", "description": r[5] or ""}
+            for r in cur.fetchall()}
+
+
 def start_workflow(workflow_id, user_id):
     """Creates a run of a workflow; the executor starts its steps. Returns (run id, error)."""
 

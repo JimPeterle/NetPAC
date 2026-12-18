@@ -176,6 +176,60 @@ Vaultwarden doesn't offer the Secrets Manager and can't be used as a backend.
 - Ansible collections are installed, updated and removed in the web interface. Collections of the
   system installation are shown separately as read-only.
 
+## Workflows
+
+A workflow connects templates (scripts and playbooks, also mixed) to a chain, e.g. backup → update → check,
+with a rollback if the update fails. Operators build it under **Workflows** in a graph editor:
+
+- **Add step** shows all templates. Clicking one of the three points on the right of a step adds the next step;
+  dragging a point to another step connects the two:
+
+  | Point | The next step runs |
+  |---|---|
+  | grey, top | always |
+  | green, middle | if the step completed |
+  | red, bottom | if the step failed, timed out or was cancelled |
+
+- A click on a step or connection opens its settings; `Del` removes it, `Ctrl+Z` undoes, `Ctrl+S` saves.
+- Steps without a connection on the left start with the workflow. Several connections from one step start the
+  next steps in parallel; jobs on the same host still wait for each other in the job queue.
+- A step with several connections on the left waits until all steps before it have ended. It then runs if one of
+  the connections matches, or only if all match (setting of the step).
+- Each step uses target, variables and secrets of its template and the default values of its survey fields.
+
+**Run** starts the workflow and shows the same graph with the live status. A run fails if a step fails that has no
+*On failure* connection. Changing a workflow doesn't affect runs that have already started. Old runs are deleted
+together with the job history.
+
+### Passing values to the next steps
+
+Values of a step are available in all steps after it, as extra vars in playbooks and as environment variables
+`NETPAC_VAR_<NAME>` in scripts. They also fill survey fields with the same name, including required ones.
+
+In a playbook, set them with `set_stats`:
+
+```yaml
+- ansible.builtin.set_stats:
+    data:
+      version: "17.9"
+```
+
+In a script, write a JSON object to the file in `NETPAC_OUTPUT_FILE` (only set in workflows):
+
+```python
+import json, os
+
+if path := os.environ.get("NETPAC_OUTPUT_FILE"):
+    with open(path, "w") as f:
+        json.dump({"version": "17.9"}, f)
+```
+
+- Names consist of letters, digits and `_`; all values of a step together can have up to 64 KB.
+- Values whose name looks like a password or token are hidden in the web interface.
+- `{{ … }}` inside a passed value is not evaluated by Ansible, because values can come from devices.
+- In workflows, NetPAC sets `ANSIBLE_CALLBACK_PLUGINS`; callback plugins from another folder set in an
+  `ansible.cfg` are not loaded there.
+
 ## Git sync
 
 Scripts and playbooks can be synced from a Git repository. An admin sets repository, branch and

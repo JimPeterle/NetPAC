@@ -254,6 +254,25 @@
                 </div>
             </div>
 
+            {% if job.variables and job.variables.workflow_run %}
+            <div class="job-info-row">
+                <div class="job-info-col">
+                    <span class="job-info-label">Workflow</span>
+                    <span class="job-info-value"><a href="{{ url_for('workflows.run', run_id=job.variables.workflow_run) }}">{{ job.variables.workflow }} (run #{{ job.variables.workflow_run }})</a></span>
+                </div>
+                <div class="job-info-col">
+                    <span class="job-info-label">Values from earlier steps</span>
+                    <span class="job-info-value job-info-variables">
+                        {% for key, value in (job.variables.workflow_vars or {}).items() %}
+                        <div><span class="var-label">{{ key }}={{ value }}</span></div>
+                        {% else %}
+                        <div><span class="var-label">None</span></div>
+                        {% endfor %}
+                    </span>
+                </div>
+            </div>
+            {% endif %}
+
             <div class="job-info-row">
                 <div class="job-info-col">
                     <span class="job-info-label">Secrets</span>

@@ -1,6 +1,6 @@
 import pytest
 
-from netpacapp.services.workflow_rules import (MAX_WORKFLOW_NODES, check_graph, collect_inputs, next_steps, run_result,
+from netpacapp.services.workflow_rules import (MAX_WORKFLOW_NODES, check_graph, collect_inputs, next_steps, parse_graph, run_result,
                                                topological_order)
 
 
@@ -103,3 +103,41 @@ def test_inputs_come_from_all_steps_before_and_the_later_one_wins():
     assert topological_order(nodes, connections).index("z") < topological_order(nodes, connections).index("b")
     assert collect_inputs(nodes, connections, "c", outputs) == {"version": "2", "site": "x"}
     assert collect_inputs(nodes, connections, "z", outputs) == {}
+
+
+def editor_data(**changes):
+    """What the graph editor sends for a workflow with one step."""
+
+    return {"name": " Update ", "description": "", "edges": [],
+            "nodes": [{"key": "n1", "name": "Backup", "template_id": 3, "run_if": "any", "x": 20, "y": -40}], **changes}
+
+
+def test_graph_from_the_editor():
+    workflow, error = parse_graph(editor_data())
+    assert error is None and workflow["name"] == "Update" and workflow["edges"] == []
+    assert workflow["nodes"] == {"n1": {"name": "Backup", "template_id": 3, "run_if": "any", "x": 20, "y": -40}}
+
+
+NODE = editor_data()["nodes"][0]
+
+
+@pytest.mark.parametrize("data, problem", [
+    (None, "could not be read"),
+    ([], "could not be read"),
+    (editor_data(nodes={}), "could not be read"),
+    (editor_data(name="  "), "needs a name"),
+    (editor_data(nodes=[]), "no steps"),
+    (editor_data(nodes=["n1"]), "A step"),
+    (editor_data(nodes=[NODE, NODE]), "A step"),
+    (editor_data(nodes=[{**NODE, "key": ["n1"]}]), "A step"),
+    (editor_data(nodes=[{**NODE, "x": "left"}]), "A step"),
+    (editor_data(nodes=[{**NODE, "x": float("inf")}]), "A step"),
+    (editor_data(nodes=[{**NODE, "y": 10 ** 12}]), "A step"),
+    (editor_data(nodes=[{**NODE, "name": ""}]), "needs a name"),
+    (editor_data(nodes=[{**NODE, "run_if": ["any"]}]), "several inputs"),
+    (editor_data(edges=[{"from": "n1", "to": ["n1"], "on": "success"}]), "A connection"),
+    (editor_data(edges=[{"from": "n1", "to": "n1", "on": "success"}]), "loop"),
+])
+def test_invalid_data_from_the_editor(data, problem):
+    workflow, error = parse_graph(data)
+    assert workflow is None and problem in error

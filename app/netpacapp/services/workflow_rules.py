@@ -11,12 +11,51 @@ RUN_IF_MODES = ("any", "all")
 
 MAX_WORKFLOW_NODES = 50
 
+MAX_NAME_LENGTH = 255
+
+MAX_DESCRIPTION_LENGTH = 2000
+
+MAX_POSITION = 1_000_000
+
 NODE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,36}\Z")
 
 FINAL_STATUSES = ("completed", "failed", "timeout", "cancelled", "skipped")
 
 # A cancelled or timed out job counts as a failed step
 FAILED_STATUSES = ("failed", "timeout", "cancelled")
+
+
+def parse_graph(data):
+    """Reads the JSON the graph editor sends; returns (workflow, error), workflow with name, description, nodes, edges."""
+
+    if not isinstance(data, dict) or not isinstance(data.get("nodes"), list) or not isinstance(data.get("edges"), list):
+        return None, "The workflow could not be read"
+    name = str(data.get("name") or "").strip()[:MAX_NAME_LENGTH]
+    if not name:
+        return None, "The workflow needs a name"
+
+    nodes, edges = {}, []
+    for item in data["nodes"]:
+        try:
+            key, position = item["key"], {axis: int(item[axis]) for axis in ("x", "y")}
+            if not isinstance(key, str) or key in nodes or max(map(abs, position.values())) > MAX_POSITION:
+                raise ValueError
+            nodes[key] = {"name": str(item.get("name") or "").strip()[:MAX_NAME_LENGTH],
+                          "template_id": int(item["template_id"] or 0), "run_if": item.get("run_if"), **position}
+        except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
+            return None, "A step could not be read"
+        if not nodes[key]["name"]:
+            return None, "Every step needs a name"
+    for item in data["edges"]:
+        if not isinstance(item, dict) or not all(isinstance(item.get(part), str) for part in ("from", "to", "on")):
+            return None, "A connection could not be read"
+        edges.append({part: item[part] for part in ("from", "to", "on")})
+
+    error = check_graph(nodes, edges)
+    if error:
+        return None, error
+    description = str(data.get("description") or "").strip()[:MAX_DESCRIPTION_LENGTH]
+    return {"name": name, "description": description, "nodes": nodes, "edges": edges}, None
 
 
 def topological_order(nodes, edges):
