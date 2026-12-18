@@ -191,7 +191,7 @@ def syntax_check(subpath):
 
     env = tool_env()
 
-    result = run_tool([ansible, '--syntax-check', target], env=env, timeout=LIST_SECONDS)
+    result = run_tool(ansible, ['--syntax-check', target], env=env, timeout=LIST_SECONDS)
 
     if result.returncode == 0:
         flash(f"Syntax check passed — {subpath} is valid", "success")

@@ -33,7 +33,7 @@ def index():
     system_collections = []
 
     try:
-        result = run_tool([ANSIBLE_GALAXY, 'collection', 'list', '--format', 'json'], env=tool_env(), timeout=LIST_SECONDS)
+        result = run_tool(ANSIBLE_GALAXY, ['collection', 'list', '--format', 'json'], env=tool_env(), timeout=LIST_SECONDS)
     except FileNotFoundError:
         logger.error(f"ansible-galaxy not found ({ANSIBLE_GALAXY})")
         flash("ansible-galaxy was not found — is Ansible installed?", "danger")
@@ -78,7 +78,7 @@ def install():
         flash("Invalid collection name (expected namespace.name, optionally namespace.name:version)", "danger")
         return redirect(url_for("collections.index"))
 
-    result = run_tool([ANSIBLE_GALAXY, 'collection', 'install', collection], env=tool_env())
+    result = run_tool(ANSIBLE_GALAXY, ['collection', 'install', collection], env=tool_env())
 
     if result.returncode == 0:
         logger.info(f"Ansible collection '{sanitize_log(collection)}' installed by {current_user.id}")
@@ -146,7 +146,7 @@ def update():
     netpac_home = pwd.getpwuid(os.getuid()).pw_dir
     env = tool_env(ANSIBLE_COLLECTIONS_PATH=f'{netpac_home}/.ansible/collections:/usr/lib/python3/dist-packages/ansible_collections')
 
-    result = run_tool([ANSIBLE_GALAXY, 'collection', 'install', collection, '--upgrade'], env=env)
+    result = run_tool(ANSIBLE_GALAXY, ['collection', 'install', collection, '--upgrade'], env=env)
 
     if result.returncode == 0:
         logger.info(f"Ansible collection '{sanitize_log(collection)}' updated by {current_user.id}")
@@ -165,13 +165,13 @@ def update():
 def update_all():
     """Updates all user-installed Ansible collections."""
 
-    result = run_tool([ANSIBLE_GALAXY, 'collection', 'list', '--format', 'json'], env=tool_env(), timeout=LIST_SECONDS)
+    result = run_tool(ANSIBLE_GALAXY, ['collection', 'list', '--format', 'json'], env=tool_env(), timeout=LIST_SECONDS)
 
     if result.returncode == 0:
         try:
             raw = json.loads(result.stdout)
             names = [name for path, cols in raw.items() if '.ansible/collections' in path for name in cols]
-            done, failed, skipped = run_for_each(names, lambda name: [ANSIBLE_GALAXY, 'collection', 'install', name, '--upgrade'],
+            done, failed, skipped = run_for_each(names, ANSIBLE_GALAXY, lambda name: ['collection', 'install', name, '--upgrade'],
                                                  tool_env(), PAGE_TOOL_SECONDS - LIST_SECONDS)
             for name, error in failed.items():
                 logger.error(f"Ansible collection '{sanitize_log(name)}' update failed (by {current_user.id}): {sanitize_log(error)}")

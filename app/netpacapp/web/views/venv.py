@@ -35,7 +35,7 @@ def index():
     if venv_exists:
         env = tool_env()
 
-        result = run_tool([VENV_PIP, 'list', '--format=json'], env=env, timeout=LIST_SECONDS)
+        result = run_tool(VENV_PIP, ['list', '--format=json'], env=env, timeout=LIST_SECONDS)
         if result.returncode == 0:
             packages = json.loads(result.stdout)
 
@@ -60,7 +60,7 @@ def install():
 
     env = tool_env()
 
-    result = run_tool([VENV_PIP, 'install', package], env=env)
+    result = run_tool(VENV_PIP, ['install', package], env=env)
 
     if result.returncode == 0:
         logger.info(f"venv package '{sanitize_log(package)}' installed by {current_user.id}")
@@ -91,7 +91,7 @@ def uninstall():
 
     env = tool_env()
 
-    result = run_tool([VENV_PIP, 'uninstall', '-y', package], env=env)
+    result = run_tool(VENV_PIP, ['uninstall', '-y', package], env=env)
 
     if result.returncode == 0:
         logger.info(f"venv package '{sanitize_log(package)}' removed by {current_user.id}")
@@ -122,7 +122,7 @@ def update():
 
     env = tool_env()
 
-    result = run_tool([VENV_PIP, 'install', '--upgrade', package], env=env)
+    result = run_tool(VENV_PIP, ['install', '--upgrade', package], env=env)
 
     if result.returncode == 0:
         logger.info(f"venv package '{sanitize_log(package)}' updated by {current_user.id}")
@@ -143,12 +143,12 @@ def update_all():
 
     env = tool_env()
 
-    result = run_tool([VENV_PIP, 'list', '--outdated', '--format=json'], env=env, timeout=PAGE_TOOL_SECONDS / 2)
+    result = run_tool(VENV_PIP, ['list', '--outdated', '--format=json'], env=env, timeout=PAGE_TOOL_SECONDS / 2)
     
     if result.returncode == 0:
         outdated = json.loads(result.stdout)
         done, failed, skipped = run_for_each([pkg['name'] for pkg in outdated],
-                                             lambda name: [VENV_PIP, 'install', '--upgrade', name], env,
+                                             VENV_PIP, lambda name: ['install', '--upgrade', name], env,
                                              PAGE_TOOL_SECONDS / 2)
         for name, error in failed.items():
             logger.error(f"venv package '{sanitize_log(name)}' update failed (by {current_user.id}): {sanitize_log(error)}")

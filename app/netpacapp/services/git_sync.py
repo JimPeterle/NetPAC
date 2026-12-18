@@ -41,7 +41,7 @@ def build_git_env(token: str) -> dict:
 def run_git(args, git_dir, env, timeout):
     """Runs git in the checkout (git_dir None: without one); returns (ok, error text)."""
 
-    result = run_tool(["/usr/bin/git", *args], env=env, timeout=timeout, cwd=git_dir)
+    result = run_tool("/usr/bin/git", args, env=env, timeout=timeout, cwd=git_dir)
     return result.returncode == 0, result.stderr
 
 

@@ -4,7 +4,7 @@ import re
 
 WEEKDAYS = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
 
-WEEKDAY_PART_RE = re.compile(r"(?:(?P<all>\*)|(?P<first>[a-z]+|\d)(?:-(?P<last>[a-z]+|\d))?)(?:/(?P<step>\d+))?\Z")
+WEEKDAY_PART_RE = re.compile(r"(?:(?P<all>\*)|(?P<first>[a-z]{3}|\d)(?:-(?P<last>[a-z]{3}|\d))?)(?:/(?P<step>\d+))?\Z")
 
 
 def weekday_number(value):

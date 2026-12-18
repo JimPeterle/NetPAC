@@ -22,13 +22,14 @@ def signal_group(process, signum):
         pass
 
 
-def run_tool(args, env=None, timeout=PAGE_TOOL_SECONDS, cwd=None):
+def run_tool(program, args, env=None, timeout=PAGE_TOOL_SECONDS, cwd=None):
     """Runs a program and returns a CompletedProcess; after the time limit it is stopped and counts as failed.
 
+    There is no shell, and the program is separate from its arguments: form input may only end up in args.
     It is asked to stop first (SIGTERM), so git can remove its lock files; subprocess.run() would kill it.
     """
 
-    process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    process = subprocess.Popen([program, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True, encoding="utf-8", errors="replace", env=env, cwd=cwd, start_new_session=True)
     try:
         stdout, stderr = process.communicate(timeout=timeout)
@@ -48,8 +49,8 @@ def run_tool(args, env=None, timeout=PAGE_TOOL_SECONDS, cwd=None):
         raise
 
 
-def run_for_each(names, command, env=None, seconds=PAGE_TOOL_SECONDS):
-    """Runs command(name) for every name within a common time limit.
+def run_for_each(names, program, make_args, env=None, seconds=PAGE_TOOL_SECONDS):
+    """Runs the program with the arguments make_args(name) for every name within a common time limit.
 
     Returns (names that worked, {name: error}, names not started because the time was over).
     """
@@ -60,7 +61,7 @@ def run_for_each(names, command, env=None, seconds=PAGE_TOOL_SECONDS):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return done, failed, list(names[index:])
-        result = run_tool(command(name), env=env, timeout=remaining)
+        result = run_tool(program, make_args(name), env=env, timeout=remaining)
         if result.returncode == 0:
             done.append(name)
         else:
