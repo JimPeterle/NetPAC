@@ -1,0 +1,25 @@
+{# Bar at the top of the new design: search and "New" (see web/views/design.py and static/design-new.js) #}
+<div class="topbar">
+    <div class="topbar-search">
+        <svg class="topbar-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="search" id="topbarSearch" class="search-input" placeholder="Search hosts, templates, jobs …" autocomplete="off"
+               role="combobox" aria-expanded="false" aria-controls="topbarResults" aria-label="Search in NetPAC"
+               data-url="{{ url_for('design.search') }}">
+        <kbd class="topbar-key">/</kbd>
+        <div class="topbar-results" id="topbarResults" role="listbox" hidden></div>
+    </div>
+    {% if can('operator') %}
+    <details class="topbar-new" id="topbarNew">
+        <summary class="action-button action-button-primary">+ New</summary>
+        <div class="topbar-menu">
+            <a href="{{ url_for('workflows.new') }}">Workflow</a>
+            <a href="{{ url_for('templates.index', mode='python', _anchor='new') }}">Script template</a>
+            <a href="{{ url_for('templates.index', mode='ansible', _anchor='new') }}">Playbook template</a>
+            <a href="{{ url_for('schedule.index', _anchor='new') }}">Schedule</a>
+            <a href="{{ url_for('hosts.index', _anchor='new') }}">Host</a>
+            <a href="{{ url_for('groups.index', _anchor='new') }}">Group</a>
+            <a href="{{ url_for('secrets.create') }}">Secret</a>
+        </div>
+    </details>
+    {% endif %}
+</div>

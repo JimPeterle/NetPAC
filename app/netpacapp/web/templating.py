@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 
-from flask import url_for
+from flask import has_request_context, request, url_for
 from flask_login import current_user
 
 from netpacapp.core.config import APP_DIR, APP_VERSION
@@ -47,6 +47,15 @@ def static_file_hash(filename):
     return _static_hashes[filename]
 
 
+DESIGN_COOKIE = "netpac_design"
+
+
+def new_design():
+    """True if this browser uses the preview of the new design (see web/views/design.py)."""
+
+    return has_request_context() and request.cookies.get(DESIGN_COOKIE) == "new"
+
+
 def inject_app_info():
     """Provides version, static_file() and limits to all templates."""
 
@@ -59,7 +68,7 @@ def inject_app_info():
 
         return current_user.is_authenticated and current_user.has_role(role)
 
-    return {"app_version": APP_VERSION, "static_file": static_file, "can": can, "role_labels": ROLE_LABELS,
+    return {"app_version": APP_VERSION, "static_file": static_file, "can": can, "new_design": new_design(), "role_labels": ROLE_LABELS,
             "max_script_vars": MAX_SCRIPT_VARS, "max_username_length": MAX_USERNAME_LENGTH, "max_forks": MAX_FORKS}
 
 

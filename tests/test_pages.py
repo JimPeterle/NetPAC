@@ -823,7 +823,7 @@ def test_restore_attempts_are_limited(client):
     assert 429 not in answers[:5] and answers[5] == 429
 
 
-def test_hidden_switch_of_the_new_design(client):
+def test_new_design_is_switched_on_by_its_address(client):
     assert location_path(client.get("/design/new")) == "/", "only for logged-in users"
     log_in(client, "vera")
     assert b"design-new.css" not in client.get("/dashboard").data
@@ -832,3 +832,58 @@ def test_hidden_switch_of_the_new_design(client):
     client.get("/design/old", base_url="https://localhost")
     assert b"design-new.css" not in client.get("/dashboard", base_url="https://localhost").data
     assert client.get("/design/other").status_code == 404
+
+
+@pytest.fixture
+def preview(client):
+    """A client with the new design."""
+
+    client.set_cookie("netpac_design", "new")
+    return client
+
+
+@pytest.mark.parametrize("username", ["admin", "vera"])
+@pytest.mark.parametrize("path", PAGES)
+def test_new_design_opens_every_page(preview, username, path):
+    assert_opens(log_in(preview, username).get(path), path)
+
+
+def test_new_design_dashboard(preview):
+    page = log_in(preview, "vera").get("/dashboard").data.decode()
+    assert "Latest jobs" in page and "hello.py" in page and "site.yml" in page
+    assert 'id="modePython"' not in page
+    assert "+ New" not in page, "viewers can't create anything"
+    assert "+ New" in log_in(preview, "admin").get("/dashboard").data.decode()
+
+
+def test_new_design_shows_schedules_and_approvals(preview):
+    schedule_id = execute("INSERT INTO schedule_jobs (script_name, user_id, target, variables, is_active, schedule_expression, "
+                          "job_type) VALUES ('soon.py', 'admin', 'r1', '{}', 1, '0 3 * * *', 'python')")
+    execute("INSERT INTO apscheduler_jobs (id, next_run_time, job_state) VALUES (%s, %s, %s)",
+            (str(schedule_id), time.time() + 7260, b"x"))
+    try:
+        page = log_in(preview, "admin").get("/dashboard").data.decode()
+        assert "soon.py" in page and "in 2 h" in page
+    finally:
+        execute("DELETE FROM apscheduler_jobs WHERE id = %s", (str(schedule_id),))
+        execute("DELETE FROM schedule_jobs WHERE job_id = %s", (schedule_id,))
+
+
+def test_new_design_search(preview):
+    log_in(preview, "vera")
+
+    def found(text):
+        return {group["title"]: [item["name"] for item in group["items"]] for group in preview.get("/design/search", query_string={"q": text}).get_json()}
+
+    assert found("r1")["Hosts"] == ["r1"]
+    assert "Hello" in found("hello")["Templates"] and any("hello.py" in name for name in found("hello")["Jobs"])
+    assert found("%%") == {} and found("__") == {}, "placeholders are searched literally"
+    assert found("x") == {}, "at least two characters"
+
+
+def test_new_design_history_shows_both_types(preview):
+    log_in(preview, "admin")
+    page = preview.get("/history").data.decode()
+    assert "hello.py" in page and "site.yml" in page
+    page = preview.get("/history?mode=python").data.decode()
+    assert "hello.py" in page and "site.yml" not in page

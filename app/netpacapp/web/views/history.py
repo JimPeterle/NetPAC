@@ -13,6 +13,7 @@ from netpacapp.core.validation import forks_info
 from netpacapp.services.job_queue import decode_payload, enqueue_job, read_job_output
 from netpacapp.services.job_runner import cancel_job
 from netpacapp.web.auth import audit, role_required
+from netpacapp.web.templating import new_design
 
 bp = Blueprint("history", __name__)
 
@@ -24,7 +25,7 @@ def index():
 
     page = max(1, request.args.get("page", 1, type=int))
     search = request.args.get("search", "").strip()
-    mode = request.args.get("mode", "python").strip()
+    mode = request.args.get("mode", "all" if new_design() else "python").strip()
     per_page = 100
     offset = (page - 1) * per_page
 

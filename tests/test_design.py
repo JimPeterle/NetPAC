@@ -1,9 +1,10 @@
 """The preview of the new design is hidden and only loaded on request (see web/views/design.py)."""
 
+import re
 from pathlib import Path
 
 APP = Path(__file__).parents[1] / "app"
-PREVIEW = {"_design.html"}
+PREVIEW = {"_design.html", "_design_nav.html", "_design_topbar.html", "_design_filter.html", "dashboard_new.html"}
 
 
 def test_every_page_with_the_stylesheet_offers_the_preview():
@@ -23,4 +24,21 @@ def test_no_page_links_to_the_preview():
 
 def test_preview_is_only_loaded_with_the_cookie():
     text = (APP / "templates" / "_design.html").read_text()
-    assert text.index("request.cookies.get('netpac_design') == 'new'") < text.index("design-new.css")
+    assert text.index("{% if new_design %}") < text.index("design-new.css")
+
+
+def test_other_pages_use_the_preview_only_behind_the_switch():
+    for path in (APP / "templates").glob("*.html"):
+        if path.name in PREVIEW:
+            continue
+        for line in path.read_text().splitlines():
+            if "_design_" in line or "design-new" in line:
+                assert line.strip().startswith("{% if new_design %}"), f"{path.name}: {line.strip()}"
+
+
+def test_new_navigation_has_every_page_of_the_old_one():
+    links = re.compile(r"url_for\('([\w.]+)'")
+    base = (APP / "templates" / "base.html").read_text()
+    old = base[base.index('<nav class="sidebar-nav">'):base.index("</nav>")]
+    new = (APP / "templates" / "_design_nav.html").read_text()
+    assert set(links.findall(old)) == set(links.findall(new))
