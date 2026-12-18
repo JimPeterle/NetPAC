@@ -9,7 +9,7 @@ from netpacapp.core.roles import PROTECTED_ADMIN, ROLE_LABELS, ROLE_LEVELS, role
 from netpacapp.core.validation import MAX_USERNAME_LENGTH, validate_password
 from netpacapp.services.scheduling import pause_user_schedules
 from netpacapp.web.api_rules import may_create_token, may_use_api, new_token, token_expiry, validate_token_name
-from netpacapp.web.auth import audit, remember_auth_state, role_required
+from netpacapp.web.auth import audit, password_matches, remember_auth_state, role_required
 from netpacapp.web.extensions import bcrypt, limiter
 
 bp = Blueprint("users", __name__)
@@ -55,7 +55,7 @@ def change_password():
             flash("Password change is only available for local users", "danger")
             return redirect(url_for("settings.index", tab="user"))
 
-        if not bcrypt.check_password_hash(user_password, current_password):
+        if not password_matches(user_password, current_password):
             flash("Current password is incorrect", "danger")
             return redirect(url_for("settings.index", tab="user"))
 

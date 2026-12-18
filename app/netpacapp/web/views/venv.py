@@ -12,6 +12,7 @@ from netpacapp.core.config import VENV_DIR
 from netpacapp.core.environment import tool_env
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.web.auth import audit, role_required
+from netpacapp.web.messages import error_excerpt
 
 bp = Blueprint("venv", __name__)
 
@@ -75,7 +76,7 @@ def install():
         flash(f"Package '{package}' installed successfully", "success")
     else:
         logger.error(f"venv package '{sanitize_log(package)}' install failed (by {current_user.id}): {sanitize_log(result.stderr)}")
-        flash(f"Failed to install '{package}': {result.stderr}", "danger")
+        flash(f"Failed to install '{package}': {error_excerpt(result.stderr)}", "danger")
 
     return redirect(url_for("venv.index"))
 
@@ -110,7 +111,7 @@ def uninstall():
         flash(f"Package '{package}' removed", "success")
     else:
         logger.error(f"venv package '{sanitize_log(package)}' removal failed (by {current_user.id}): {sanitize_log(result.stderr)}")
-        flash(f"Failed to remove '{package}': {result.stderr}", "danger")
+        flash(f"Failed to remove '{package}': {error_excerpt(result.stderr)}", "danger")
 
     return redirect(url_for("venv.index"))
 
@@ -145,7 +146,7 @@ def update():
         flash(f"Package '{package}' updated", "success")
     else:
         logger.error(f"venv package '{sanitize_log(package)}' update failed (by {current_user.id}): {sanitize_log(result.stderr)}")
-        flash(f"Failed to update '{package}': {result.stderr}", "danger")
+        flash(f"Failed to update '{package}': {error_excerpt(result.stderr)}", "danger")
 
     return redirect(url_for("venv.index"))
 

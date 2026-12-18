@@ -260,6 +260,10 @@ Scripts and playbooks can be synced from a Git repository. An admin sets reposit
 access token under **Settings → Git**; operators start the sync with the **Sync** button. Scripts
 and playbooks share the same repository.
 
+A sync sets the checkout to exactly the state of the branch on the server, also after choosing another branch or
+after a force push. Files you changed directly on the server are kept; if the sync would overwrite one of them, it
+stops with an error. Don't commit in the checkout on the server: such commits are dropped by the next sync.
+
 ## Schedules
 
 Scripts and playbooks can be scheduled with cron expressions (hourly, daily, weekly or custom),

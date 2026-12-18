@@ -3,6 +3,7 @@
 import functools
 import hashlib
 import hmac
+import secrets
 import urllib.parse
 
 from flask import current_app, flash, has_request_context, jsonify, redirect, request, session, url_for
@@ -14,7 +15,8 @@ from netpacapp.core.config import flask_key
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger
 from netpacapp.core.roles import ROLE_DENIED_MESSAGES, effective_role, role_at_least
-from netpacapp.web.extensions import get_real_ip
+from netpacapp.core.validation import MAX_PASSWORD_BYTES
+from netpacapp.web.extensions import bcrypt, get_real_ip
 
 
 class User(UserMixin):
@@ -87,6 +89,12 @@ def audit(action, target=None, details=None, user=None):
     write_audit(action, target, details, user, ip)
 
 
+def password_matches(password_hash, password):
+    """Checks a password. bcrypt only uses the first 72 bytes, newer versions raise an error for longer passwords."""
+
+    return bcrypt.check_password_hash(password_hash, password.encode()[:MAX_PASSWORD_BYTES])
+
+
 def auth_fingerprint(password_hash, totp_secret):
     """Returns a fingerprint that changes when password or TOTP secret change."""
 
@@ -102,7 +110,7 @@ def load_auth_row(cur, username):
 
 
 def remember_auth_state(username):
-    """Stores the current fingerprint in the session."""
+    """Stores the current fingerprint in the session and gives it an id, so a logout can end it."""
 
     conn = get_db()
     cur = conn.cursor()
@@ -113,19 +121,40 @@ def remember_auth_state(username):
         conn.close()
     if row:
         session["auth_fp"] = auth_fingerprint(row[0], row[1])
+        session.setdefault("sid", secrets.token_urlsafe(24))
+
+
+def revoke_session():
+    """Ends the current session for good: the cookie holds the whole session, so a copy would still work after a logout."""
+
+    if not session.get("sid"):
+        return
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("INSERT IGNORE INTO revoked_sessions (session_id) VALUES (%s)", (session["sid"],))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
 
 
 def load_user(user_id):
-    """Loads the user for each request; logs out sessions with an outdated fingerprint."""
+    """Loads the user for each request; ends sessions after a logout or with an outdated fingerprint."""
 
     conn = get_db()
     cur = conn.cursor()
     try:
         row = load_auth_row(cur, user_id)
+        cur.execute("SELECT COUNT(*) FROM revoked_sessions WHERE session_id = %s", (session.get("sid", ""),))
+        revoked = cur.fetchone()[0] > 0
     finally:
         cur.close()
         conn.close()
 
+    if revoked:
+        session.clear()
+        return None
     if row is None:
         return None
 

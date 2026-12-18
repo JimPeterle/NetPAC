@@ -15,6 +15,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from netpacapp.core.validation import same_server
+
 
 BACKEND_TYPES = {"vault": "Vault / OpenBao", "bitwarden": "Bitwarden"}
 
@@ -105,6 +107,9 @@ def parse_backend_form(form, existing=None):
             role_id = ""
         data.update(vault_mount=mount, vault_namespace=namespace or None, auth_method=auth_method, role_id=role_id or None)
 
+    # A saved credential is only for the server it was entered for
+    if existing is not None and not credential and not same_server(url, existing.get("url")):
+        return None, "The URL points to another server — enter the credential again"
     credential_needed = existing is None or not existing.get("credential_set") or \
         (existing.get("auth_method") or None) != data["auth_method"]
     if credential_needed and not credential:

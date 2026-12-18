@@ -36,6 +36,7 @@ Everything the background services need lives in `app/netpacapp/core/` and `app/
 | `netpacapp/web/factory.py`, `extensions.py`, `templating.py` | Web interface only: `create_app()` (Flask configuration, ProxyFix, blueprints), login manager, CSRF, rate limiter, bcrypt, template filters and helpers |
 | `netpacapp/web/auth.py` | User object, `role_required`, `audit()` with user and IP of the request, session fingerprint |
 | `netpacapp/web/forms.py` | Form helpers used by several areas (secret choices, playbook target) |
+| `netpacapp/web/messages.py` | Shortens long error output for messages on the page |
 | `netpacapp/web/radius.py` | RADIUS login: settings, client, Message-Authenticator check (login and settings) |
 | `netpacapp/web/hooks.py` | Error page and the checks before every request (default password, long-running jobs) |
 | `netpacapp/web/views/*.py` | One blueprint per area; endpoints are named `<area>.<function>`, e.g. `url_for('health.index')` |
@@ -72,7 +73,7 @@ fails — on purpose, so no page is public by accident. Both static tests find t
 name compared with `request.endpoint` (active menu entries) in templates and code names an existing route, the scheduler and executor don't load the web interface, and
 modules import the submodules they use (`import urllib.parse`, not only `import urllib`).
 
-Four test files need a MariaDB and run only on GitHub Actions (locally they are skipped):
+Five test files need a MariaDB and run only on GitHub Actions (locally they are skipped):
 
 | File | Checks |
 |---|---|
@@ -80,6 +81,7 @@ Four test files need a MariaDB and run only on GitHub Actions (locally they are 
 | `tests/test_api_db.py` | Uses the REST API with tokens of different roles: only operators and admins get in (not the local user `admin`), jobs only start with a token that allows it, variables that could run commands are refused, every change works and is in the audit log |
 | `tests/test_pages.py` | Imports NetPAC with a real database, fills in test data and opens every page as admin and as viewer; a page with an error (500) fails the test and shows the end of `netpac.log` |
 | `tests/test_workflows_db.py` | Saves and runs workflows: order of the steps, rollback after an error, cancelling, values passed between steps, approvals, notifications |
+| `tests/test_services_db.py` | Git sync between branches, job output, jobs that can't start, schedules of the same script |
 
 The job `database` in `tests.yml` runs them with MariaDB 10.11 and 11.8 and installs the same Ubuntu
 packages as `setup.sh`. New pages without URL parameters are tested automatically.

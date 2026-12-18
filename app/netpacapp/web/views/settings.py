@@ -18,6 +18,7 @@ from netpacapp.core.db import get_app_setting, get_db, set_app_setting
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.core.paths import is_safe_path
 from netpacapp.core.roles import PROTECTED_ADMIN, ROLE_LEVELS
+from netpacapp.core.validation import same_server
 from netpacapp.services.git_sync import GIT_CONFIG_FILE, load_git_config
 from netpacapp.services.housekeeping import get_history_retention_days
 from netpacapp.services.job_secrets import load_secret_backends
@@ -199,6 +200,11 @@ def save_git():
 
         token_encrypted = existing.get("token_encrypted", "")
 
+    # A saved token is only for the server it was entered for
+    drop_token = bool(token_encrypted) and not token_input and not same_server(repo_url, existing.get("repo_url"))
+    if drop_token:
+        token_encrypted = ""
+
     try:
         with open(GIT_CONFIG_FILE, "w") as f:
             json.dump({
@@ -207,8 +213,10 @@ def save_git():
                 "token_encrypted": token_encrypted
             }, f)
         logger.info(f"Git config saved by {current_user.id}: {sanitize_log(repo_url)} @ {sanitize_log(branch)}")
-        audit("git.config_save", repo_url, f"branch: {branch}")
+        audit("git.config_save", repo_url, f"branch: {branch}" + (", token removed" if drop_token else ""))
         flash("Git config saved!", "success")
+        if drop_token:
+            flash("The repository is on another server now, so the saved access token was removed — enter the token again", "warning")
     except Exception as e:
         logger.error(f"Error saving git config: {e}")
         flash("Error saving git config", "danger")

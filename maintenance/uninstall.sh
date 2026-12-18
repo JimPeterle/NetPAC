@@ -205,7 +205,7 @@ if confirm "Remove scripts, playbooks, git checkout and graphs ($LIB_DIR)?"; the
         print_status "Group netpacscript removed"
     fi
 
-    sudo rm -f /tmp/netpac_hosts_*.txt /tmp/netpac_inventory_*.ini
+    sudo rm -f /tmp/netpac_hosts_*.txt /tmp/netpac_inventory_*.yml
 else
     print_warning "Skipped removing data directories"
 fi

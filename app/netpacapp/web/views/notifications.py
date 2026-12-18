@@ -9,6 +9,7 @@ from markupsafe import Markup
 from netpacapp.core.crypto import encryption
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
+from netpacapp.core.validation import same_server
 from netpacapp.services.notifications import (NOTIFY_CHANNELS, NOTIFY_EMAIL_RE, NOTIFY_JOB_TYPES,
                                               NOTIFY_MATRIX_ROOM_RE, NOTIFY_SMTP_SECURITY, NOTIFY_EVENTS,
                                               load_notification_settings, send_notification)
@@ -115,11 +116,16 @@ def save_settings():
     conn = get_db()
     cur = conn.cursor()
     try:
-        cur.execute("SELECT smtp_encrypted_password, matrix_encrypted_token FROM notification_settings WHERE id = 1")
-        existing = cur.fetchone() or (None, None)
+        cur.execute("SELECT smtp_encrypted_password, matrix_encrypted_token, smtp_host, matrix_homeserver FROM notification_settings WHERE id = 1")
+        existing = cur.fetchone() or (None, None, None, None)
 
-        smtp_pw_enc = encryption.encrypt(smtp_password) if smtp_password else existing[0]
-        matrix_token_enc = encryption.encrypt(matrix_token) if matrix_token else existing[1]
+        # A saved password or token is only for the server it was entered for
+        keep_smtp = smtp_host.lower() == (existing[2] or "").lower()
+        keep_matrix = same_server(matrix_homeserver, existing[3])
+        smtp_pw_enc = encryption.encrypt(smtp_password) if smtp_password else existing[0] if keep_smtp else None
+        matrix_token_enc = encryption.encrypt(matrix_token) if matrix_token else existing[1] if keep_matrix else None
+        dropped = [label for label, old, new in (("SMTP password", existing[0], smtp_pw_enc),
+                                                 ("Matrix token", existing[1], matrix_token_enc)) if old and not new]
 
         cur.execute("""
             INSERT INTO notification_settings
@@ -142,6 +148,8 @@ def save_settings():
         logger.info(f"Notification settings updated by {current_user.id}")
         audit("notification.settings_save")
         flash("Notification settings saved", "success")
+        if dropped:
+            flash(f"The server changed, so the saved {' and '.join(dropped)} was removed — enter it again", "warning")
     except Exception as e:
         logger.error(f"Error saving notification settings: {e}")
         conn.rollback()
