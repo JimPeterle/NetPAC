@@ -3,10 +3,12 @@
 import base64
 import json
 import os
-import subprocess
+import time
 
 from netpacapp.core.config import STATE_DIR, config_path
 from netpacapp.core.environment import tool_env
+from netpacapp.core.logs import logger
+from netpacapp.core.process import run_tool
 
 
 GIT_CONFIG_FILE = config_path("git_config.json", STATE_DIR)
@@ -39,9 +41,25 @@ def build_git_env(token: str) -> dict:
 def run_git(args, git_dir, env, timeout):
     """Runs git in the checkout (git_dir None: without one); returns (ok, error text)."""
 
-    result = subprocess.run(["/usr/bin/git", *args], capture_output=True, text=True, errors="replace", timeout=timeout,
-                            cwd=git_dir, env=env)
+    result = run_tool("/usr/bin/git", args, env=env, timeout=timeout, cwd=git_dir)
     return result.returncode == 0, result.stderr
+
+
+# Every git command of a sync is stopped much earlier, so an older lock file belongs to no running sync
+STALE_LOCK_SECONDS = 600
+
+
+def remove_stale_locks(git_dir):
+    """Removes lock files left behind by a killed git; with them every further sync would fail."""
+
+    for name in ("index.lock", "HEAD.lock"):
+        path = os.path.join(git_dir, ".git", name)
+        try:
+            if time.time() - os.path.getmtime(path) > STALE_LOCK_SECONDS:
+                os.remove(path)
+                logger.warning(f"Git sync: removed the old lock file {path}")
+        except FileNotFoundError:
+            continue
 
 
 def sync_repository(repo_url, branch, git_dir, env):
@@ -54,6 +72,7 @@ def sync_repository(repo_url, branch, git_dir, env):
     if not os.path.isdir(os.path.join(git_dir, ".git")):
         return run_git(["clone", "--branch", branch, repo_url, git_dir], None, env, 120)
 
+    remove_stale_locks(git_dir)
     if os.path.exists(os.path.join(git_dir, ".git", "MERGE_HEAD")):
         # left behind by a 'git pull' of an older version that ended in a conflict
         run_git(["merge", "--abort"], git_dir, env, 30)

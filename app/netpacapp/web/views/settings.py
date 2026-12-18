@@ -17,6 +17,7 @@ from netpacapp.core.crypto import encryption
 from netpacapp.core.db import get_app_setting, get_db, set_app_setting
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.core.paths import is_safe_path
+from netpacapp.core.redaction import hide_url_login
 from netpacapp.core.roles import PROTECTED_ADMIN, ROLE_LEVELS
 from netpacapp.core.validation import same_server
 from netpacapp.services.git_sync import GIT_CONFIG_FILE, load_git_config
@@ -177,6 +178,10 @@ def save_git():
 
     if not repo_url.startswith("https://"):
         flash("The URL must begin with https://", "danger")
+        return redirect(url_for("settings.index", tab="git"))
+
+    if hide_url_login(repo_url) != repo_url:
+        flash("The URL must not contain login data — enter the access token in its own field", "danger")
         return redirect(url_for("settings.index", tab="git"))
 
     if not re.match(r'^[A-Za-z0-9][A-Za-z0-9_\-/.]*\Z', branch):

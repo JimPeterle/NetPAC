@@ -3,6 +3,8 @@
 import os
 import subprocess
 import sys
+import time
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -110,6 +112,16 @@ def test_sync_of_a_missing_branch_fails(repo):
     assert (repo[1] / "play.yml").read_text() == "stable"
 
 
+def test_only_old_lock_files_are_removed(repo):
+    assert sync(repo, "main")[0]
+    lock = repo[1] / ".git" / "index.lock"
+    lock.write_text("")
+    assert not sync(repo, "main")[0] and lock.exists()
+    old = time.time() - 3600
+    os.utime(lock, (old, old))
+    assert sync(repo, "main")[0] and not lock.exists()
+
+
 # --------------------
 #   Job output
 # --------------------
@@ -177,6 +189,46 @@ def test_one_job_that_cant_start_does_not_block_the_others(monkeypatch):
 # --------------------
 #   Schedules
 # --------------------
+def next_weekdays(expression, count):
+    """The weekdays of the next runs of a schedule."""
+
+    trigger = scheduling.CronTrigger(timezone="UTC", **scheduling.parse_schedule(expression))
+    run, days = datetime(2026, 12, 13, tzinfo=trigger.timezone), []  # a Sunday
+    for _ in range(count):
+        run = trigger.get_next_fire_time(None, run)
+        days.append(run.strftime("%a"))
+        run += timedelta(minutes=1)
+    return days
+
+
+def test_schedules_run_on_the_weekday_of_the_form():
+    assert next_weekdays("0 3 * * 0", 2) == ["Sun", "Sun"]
+    assert next_weekdays("0 3 * * 1", 1) == ["Mon"]
+    assert next_weekdays("0 3 * * 1-5", 6) == ["Mon", "Tue", "Wed", "Thu", "Fri", "Mon"]
+
+
+def test_run_missed_during_a_restart_is_caught_up():
+    now = time.time()
+    minute = now - now % 60
+    assert scheduling.due_run_time("* * * * *", minute).timestamp() == minute
+    assert scheduling.due_run_time("* * * * *", minute - 600) is None, "too late"
+    assert scheduling.due_run_time("* * * * *", minute + 60) is None, "not due yet"
+    assert scheduling.due_run_time("* * * * *", None) is None
+    other_day = (datetime.now().weekday() + 4) % 7
+    assert scheduling.due_run_time(f"* * * * {other_day}", minute) is None, "the schedule no longer runs on this day"
+
+
+def test_registered_schedules_may_start_late():
+    due = datetime.now(scheduling.scheduler.timezone).replace(microsecond=0) + timedelta(days=1)
+    scheduling.register_schedule_job(987654, "x.py", "admin", "", "{}", "{}", False, "python", "0 3 * * 1", due=due)
+    try:
+        job = scheduling.scheduler.get_job("987654")
+        assert job.misfire_grace_time == scheduling.SCHEDULE_GRACE_SECONDS and job.coalesce
+        assert job.next_run_time == due
+    finally:
+        scheduling.scheduler.remove_job("987654")
+
+
 def test_schedules_of_the_same_script_are_both_queued():
     schedules = []
     for target, variables in (("", '{"variable1": "a"}'), ("", '{"variable1": "A"}'), ("r1", "{}")):

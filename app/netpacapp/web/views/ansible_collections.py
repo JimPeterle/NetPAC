@@ -6,15 +6,15 @@ import os
 import pwd
 import re
 import shutil
-import subprocess
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from netpacapp.core.environment import ANSIBLE_GALAXY, tool_env
 from netpacapp.core.logs import logger, sanitize_log
+from netpacapp.core.process import LIST_SECONDS, PAGE_TOOL_SECONDS, run_for_each, run_tool
 from netpacapp.web.auth import audit, role_required
-from netpacapp.web.messages import error_excerpt
+from netpacapp.web.messages import error_excerpt, update_messages
 
 bp = Blueprint("collections", __name__)
 
@@ -33,11 +33,7 @@ def index():
     system_collections = []
 
     try:
-        result = subprocess.run(
-            [ANSIBLE_GALAXY, 'collection', 'list', '--format', 'json'],
-            capture_output=True, text=True,
-            env=tool_env()
-        )
+        result = run_tool(ANSIBLE_GALAXY, ['collection', 'list', '--format', 'json'], env=tool_env(), timeout=LIST_SECONDS)
     except FileNotFoundError:
         logger.error(f"ansible-galaxy not found ({ANSIBLE_GALAXY})")
         flash("ansible-galaxy was not found — is Ansible installed?", "danger")
@@ -82,11 +78,7 @@ def install():
         flash("Invalid collection name (expected namespace.name, optionally namespace.name:version)", "danger")
         return redirect(url_for("collections.index"))
 
-    result = subprocess.run(
-        [ANSIBLE_GALAXY, 'collection', 'install', collection],
-        capture_output=True, text=True,
-        env=tool_env()
-    )
+    result = run_tool(ANSIBLE_GALAXY, ['collection', 'install', collection], env=tool_env())
 
     if result.returncode == 0:
         logger.info(f"Ansible collection '{sanitize_log(collection)}' installed by {current_user.id}")
@@ -154,11 +146,7 @@ def update():
     netpac_home = pwd.getpwuid(os.getuid()).pw_dir
     env = tool_env(ANSIBLE_COLLECTIONS_PATH=f'{netpac_home}/.ansible/collections:/usr/lib/python3/dist-packages/ansible_collections')
 
-    result = subprocess.run(
-        [ANSIBLE_GALAXY, 'collection', 'install', collection, '--upgrade'],
-        capture_output=True, text=True,
-        env=env
-    )
+    result = run_tool(ANSIBLE_GALAXY, ['collection', 'install', collection, '--upgrade'], env=env)
 
     if result.returncode == 0:
         logger.info(f"Ansible collection '{sanitize_log(collection)}' updated by {current_user.id}")
@@ -177,29 +165,20 @@ def update():
 def update_all():
     """Updates all user-installed Ansible collections."""
 
-    result = subprocess.run(
-        [ANSIBLE_GALAXY, 'collection', 'list', '--format', 'json'],
-        capture_output=True, text=True,
-        env=tool_env()
-    )
+    result = run_tool(ANSIBLE_GALAXY, ['collection', 'list', '--format', 'json'], env=tool_env(), timeout=LIST_SECONDS)
 
     if result.returncode == 0:
         try:
             raw = json.loads(result.stdout)
-            count = 0
-            for path, cols in raw.items():
-                if '.ansible/collections' not in path:
-                    continue
-                for name in cols:
-                    subprocess.run(
-                        [ANSIBLE_GALAXY, 'collection', 'install', name, '--upgrade'],
-                        capture_output=True, text=True,
-                        env=tool_env()
-                    )
-                    count += 1
-            logger.info(f"Ansible: {count} collections updated by {current_user.id}")
-            audit("collection.update_all", None, f"{count} collections")
-            flash(f"Updated {count} collections", "success")
+            names = [name for path, cols in raw.items() if '.ansible/collections' in path for name in cols]
+            done, failed, skipped = run_for_each(names, ANSIBLE_GALAXY, lambda name: ['collection', 'install', name, '--upgrade'],
+                                                 tool_env(), PAGE_TOOL_SECONDS - LIST_SECONDS)
+            for name, error in failed.items():
+                logger.error(f"Ansible collection '{sanitize_log(name)}' update failed (by {current_user.id}): {sanitize_log(error)}")
+            logger.info(f"Ansible: {len(done)} of {len(names)} collections updated by {current_user.id}")
+            audit("collection.update_all", None, f"{len(done)} of {len(names)} collections")
+            for text, category in update_messages("collections", done, failed, skipped):
+                flash(text, category)
         except Exception as e:
             logger.error(f"Ansible collection update failed (by {current_user.id}): {e}")
             flash(f"Failed to update collections: {e}", "danger")

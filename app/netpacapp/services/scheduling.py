@@ -3,10 +3,14 @@ and run by the netpac-scheduler service."""
 
 import hashlib
 import json
+import time
 import urllib.parse
+from datetime import datetime
 
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
 from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.cron import CronTrigger
+from netpacapp.core.cron import cron_weekdays
 from netpacapp.core.redaction import history_variables
 from netpacapp.core.roles import PROTECTED_ADMIN, role_at_least
 from netpacapp.core.validation import forks_info
@@ -47,7 +51,7 @@ def parse_schedule(expression):
         'hour': parts[1],
         'day': parts[2],
         'month': parts[3],
-        'day_of_week': parts[4]
+        'day_of_week': cron_weekdays(parts[4])
     }
 
 
@@ -197,14 +201,36 @@ def trigger_scheduled_workflow(cur, job_id, workflow_id, user_id):
 SCHEDULE_JOB_COLUMNS = "job_id, script_name, user_id, target, variables, credential, use_venv, job_type, schedule_expression"
 
 
-def register_schedule_job(job_id, script_name, user_id, target, variables, secrets_json, use_venv, job_type, schedule_expression):
-    """Adds or replaces a schedule in APScheduler."""
+# How late a schedule may start. The service notices new and changed schedules only every 30 seconds, and
+# APScheduler itself drops a run that is more than a second late.
+SCHEDULE_GRACE_SECONDS = 300
+
+
+def due_run_time(schedule_expression, stored_time):
+    """Returns the start time of a run that came due while the service was not running, or None.
+
+    stored_time is the next start time (timestamp) APScheduler had stored. It only counts if it still fits the
+    schedule: the stored one may be older than a change of the schedule or of the way it is read.
+    """
+
+    if stored_time is None or not 0 <= time.time() - float(stored_time) < SCHEDULE_GRACE_SECONDS:
+        return None
+    due = datetime.fromtimestamp(round(stored_time), scheduler.timezone)
+    trigger = CronTrigger(timezone=scheduler.timezone, **parse_schedule(schedule_expression))
+    return due if trigger.get_next_fire_time(None, due) == due else None
+
+
+def register_schedule_job(job_id, script_name, user_id, target, variables, secrets_json, use_venv, job_type, schedule_expression,
+                          due=None):
+    """Adds or replaces a schedule in APScheduler; with due, it first starts the run of that time."""
 
     scheduler.add_job(
         trigger_schedule_job,
         trigger='cron',
         id=str(job_id),
         max_instances=1,
+        misfire_grace_time=SCHEDULE_GRACE_SECONDS,
+        coalesce=True,
         replace_existing=True,
         kwargs={
             'job_id': job_id,
@@ -216,6 +242,7 @@ def register_schedule_job(job_id, script_name, user_id, target, variables, secre
             'use_venv': bool(use_venv),
             'job_type': job_type or 'python'
         },
+        **({'next_run_time': due} if due else {}),
         **parse_schedule(schedule_expression)
     )
 
@@ -230,17 +257,21 @@ def load_jobs_from_db():
         cur.execute(f"SELECT {SCHEDULE_JOB_COLUMNS} FROM schedule_jobs WHERE is_active = TRUE")
         jobs = cur.fetchall()
         scheduler_logger.info(f"Found {len(jobs)} active jobs")
-        # Stored schedules that are no longer active; read only their ids, as older versions stored them
-        # with a reference to netpac.py that this process doesn't load
-        cur.execute("SELECT id FROM apscheduler_jobs")
+        # Stored schedules that are no longer active; read only their ids and times, as older versions stored
+        # them with a reference to netpac.py that this process doesn't load
+        cur.execute("SELECT id, next_run_time FROM apscheduler_jobs")
+        stored_times = dict(cur.fetchall())
         active_ids = {str(job[0]) for job in jobs}
-        stale_ids = [row[0] for row in cur.fetchall() if row[0] not in active_ids]
+        stale_ids = [stored_id for stored_id in stored_times if stored_id not in active_ids]
         cur.close()
         conn.close()
 
         for job in jobs:
             try:
-                register_schedule_job(*job)
+                due = due_run_time(job[8], stored_times.get(str(job[0])))
+                register_schedule_job(*job, due=due)
+                if due:
+                    scheduler_logger.warning(f"Job-ID {job[0]}: the run of {due:%Y-%m-%d %H:%M} is started late")
                 scheduler_logger.info(f"Job-ID {job[0]} loaded: {job[1]} with schedule plan {job[8]}")
             except Exception as e:
                 scheduler_logger.error(f"Error loading job {job[0]}: {e}")

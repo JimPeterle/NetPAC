@@ -264,11 +264,22 @@ A sync sets the checkout to exactly the state of the branch on the server, also 
 after a force push. Files you changed directly on the server are kept; if the sync would overwrite one of them, it
 stops with an error. Don't commit in the checkout on the server: such commits are dropped by the next sync.
 
+The repository URL must not contain a user name or password; the access token has its own field and is stored encrypted.
+
 ## Schedules
 
 Scripts and playbooks can be scheduled with cron expressions (hourly, daily, weekly or custom),
 each with target, variables and secrets. A schedule is skipped while its previous run is still
 waiting in the queue.
+
+- Weekdays count like in cron: `0` or `7` is Sunday, `1` Monday, `1-5` Monday to Friday. Names (`mon`, `sun`) work too.
+- If an expression limits both day and weekday, both must match (cron itself runs when one of them matches).
+- If the service is restarted or busy at the start time, the run is started up to 5 minutes late; after that it is
+  dropped.
+
+> [!NOTE]
+> Up to version 9.6.1 numeric weekdays ran one day late (Sunday on Monday). After the update, schedules run on the day
+> they show. If you had moved a schedule by a day to make up for it, move it back.
 
 A schedule can also run a **template** (script or playbook). It uses the template's current
 script or playbook, target, variables and secrets at every run, and the default values of its survey fields. Templates with a
