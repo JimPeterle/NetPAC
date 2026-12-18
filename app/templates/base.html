@@ -43,6 +43,7 @@
                 <span class="toggle-icon">☰</span>
             </button>
         </div>
+        {% if new_design %}{% include '_design_nav.html' %}{% else %}
         <div class="mode-toggle-container">
             <button class="mode-btn" id="modePython" onclick="setMode('python')">
                 <span class="sidebar-text">Python</span>
@@ -106,6 +107,7 @@
                 <span class="sidebar-text">Collections</span>
             </a>
         </nav>
+        {% endif %}
 
         <div class="sidebar-footer">
             <div class="user-menu">
@@ -151,6 +153,7 @@
             }
         } catch (e) {}
     </script>
+        {% if new_design %}{% include '_design_topbar.html' %}{% endif %}
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
                 {% for category, message in messages %}
@@ -318,5 +321,6 @@
         
     </script>
     {% block extra_js %}{% endblock %}
+    {% if new_design %}<script src="{{ static_file('design-new.js') }}"></script>{% endif %}
 </body>
 </html>

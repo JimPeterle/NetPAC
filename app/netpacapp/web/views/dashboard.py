@@ -9,6 +9,8 @@ from flask_login import login_required
 
 from netpacapp.core.config import APP_DIR
 from netpacapp.core.db import get_db
+from netpacapp.web.templating import new_design
+from netpacapp.web.views.design import load_overview
 
 bp = Blueprint("dashboard", __name__)
 
@@ -33,6 +35,14 @@ def index():
 
     conn = get_db()
     cur = conn.cursor()
+
+    if new_design():
+        try:
+            overview = load_overview(cur)
+        finally:
+            cur.close()
+            conn.close()
+        return render_template("dashboard_new.html", overview=overview, md_python=md_python, md_ansible=md_ansible)
 
     cur.execute("SELECT COUNT(*) FROM hosts")
     all_hosts = cur.fetchone()[0]

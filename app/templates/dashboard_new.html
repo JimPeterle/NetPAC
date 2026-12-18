@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{# Dashboard of the new design (see web/views/design.py) #}
+
+{% block title %}Dashboard - NetPAC{% endblock %}
+
+{% macro badge(status) %}
+{% set styles = {'planned': ('queued', 'Queued'), 'running': ('running', 'Running'), 'completed': ('success', 'Completed'), 'failed': ('error', 'Failed'), 'timeout': ('warning', 'Timeout'), 'cancelled': ('cancelled', 'Cancelled')} %}
+{% set style = styles.get(status, ('cancelled', status)) %}
+<span class="status-badge status-{{ style[0] }}">{{ style[1] }}</span>
+{% endmacro %}
+
+{% block content %}
+<div class="page-header">
+    <div class="page-header-content">
+        <h1 class="page-title">Dashboard</h1>
+    </div>
+</div>
+
+{% for approval in overview.approvals %}
+<a href="{{ url_for('workflows.run', run_id=approval.run_id) }}" class="dash-approval">
+    <span><strong>{{ approval.workflow }}</strong> is waiting for an approval: {{ approval.step }}</span>
+    <span class="dash-muted">{% if approval.since %}since {{ approval.since.strftime('%Y-%m-%d %H:%M') }}{% endif %} →</span>
+</a>
+{% endfor %}
+
+<div class="dash-figures">
+    <a href="{{ url_for('history.index', mode='all', search='running') }}" class="dash-figure">
+        <span class="dash-figure-title">Running jobs</span>
+        <span class="dash-figure-value">{{ overview.running }}</span>
+        <span class="dash-muted">{{ overview.queued }} in the queue</span>
+    </a>
+    <a href="{{ url_for('history.index', mode='all', search='failed') }}" class="dash-figure">
+        <span class="dash-figure-title">Failed today</span>
+        <span class="dash-figure-value{{ ' dash-bad' if overview.failed_today else '' }}">{{ overview.failed_today }}</span>
+        <span class="dash-muted">including timeouts</span>
+    </a>
+    <div class="dash-figure">
+        <span class="dash-figure-title">Success rate, 7 days</span>
+        <span class="dash-figure-value">{{ '%d %%'|format(overview.success_rate) if overview.success_rate is not none else '–' }}</span>
+        <span class="dash-muted">{{ overview.finished }} finished jobs</span>
+    </div>
+    <a href="{{ url_for('schedule.index') }}" class="dash-figure">
+        <span class="dash-figure-title">Next schedule</span>
+        {% if overview.schedules %}
+        <span class="dash-figure-value">{{ overview.schedules[0].start.strftime('%H:%M') }}</span>
+        <span class="dash-muted dash-cut">in {{ overview.schedules[0].wait }} · {{ overview.schedules[0].name }}</span>
+        {% else %}
+        <span class="dash-figure-value">–</span>
+        <span class="dash-muted">no active schedule</span>
+        {% endif %}
+    </a>
+    <a href="{{ url_for('hosts.index') }}" class="dash-figure">
+        <span class="dash-figure-title">Hosts</span>
+        <span class="dash-figure-value">{{ overview.hosts }}</span>
+        <span class="dash-muted">{{ overview.hosts_inactive }} inactive</span>
+    </a>
+</div>
+
+<div class="dash-columns">
+    <section class="dash-panel">
+        <header class="dash-panel-head">
+            <h2 class="card-title">Latest jobs</h2>
+            <a href="{{ url_for('history.index') }}" class="dash-more">All jobs</a>
+        </header>
+        {% for job in overview.jobs %}
+        <a href="{{ url_for('history.detail', job_id=job.job_id) }}" class="dash-job dash-job-{{ job.status }}">
+            <span class="dash-job-main">
+                <span class="dash-job-name">{{ job.name }}</span>
+                <span class="dash-muted dash-cut">#{{ job.job_id }} · {{ 'Playbook' if job.type == 'ansible' else 'Script' }}{% if job.target %} · {{ job.target }}{% endif %}{% if job.user %} · {{ job.user }}{% endif %}</span>
+            </span>
+            <span class="dash-job-time dash-muted">
+                {% if job.started_at %}{{ job.started_at.strftime('%m-%d %H:%M') }}{% endif %}
+                {% if job.duration is not none and job.status not in ('running', 'planned') %}<br>{{ '< 1' if job.duration < 1 else job.duration }} s{% endif %}
+            </span>
+            {{ badge(job.status) }}
+        </a>
+        {% else %}
+        <p class="dash-empty">No jobs yet. Start a script, a playbook or a template and it appears here.</p>
+        {% endfor %}
+    </section>
+
+    <div class="dash-side">
+        <section class="dash-panel">
+            <header class="dash-panel-head">
+                <h2 class="card-title">Up next</h2>
+                <a href="{{ url_for('schedule.index') }}" class="dash-more">Schedule</a>
+            </header>
+            {% for schedule in overview.schedules %}
+            <div class="dash-next">
+                <span class="dash-job-main">
+                    <span class="dash-job-name">{{ schedule.name }}</span>
+                    <span class="dash-muted dash-cut">{{ {'workflow': 'Workflow', 'ansible': 'Playbook'}.get(schedule.kind, 'Script') }}{% if schedule.target %} · {{ schedule.target }}{% endif %}</span>
+                </span>
+                <span class="dash-job-time dash-muted">{{ schedule.start.strftime('%a %H:%M') }}<br>in {{ schedule.wait }}</span>
+            </div>
+            {% else %}
+            <p class="dash-empty">Nothing is scheduled.</p>
+            {% endfor %}
+        </section>
+
+        <section class="dash-panel">
+            <header class="dash-panel-head">
+                <h2 class="card-title">Jobs, last 7 days</h2>
+            </header>
+            <div class="dash-chart"><canvas id="jobsChart" role="img" aria-label="Completed and failed jobs per day"></canvas></div>
+        </section>
+    </div>
+</div>
+
+<details class="dash-help">
+    <summary>How to use secrets and variables in Python scripts</summary>
+    <div class="dashboard-markdown-block markdown-body">{{ md_python | safe }}</div>
+</details>
+<details class="dash-help">
+    <summary>How to use secrets and variables in playbooks</summary>
+    <div class="dashboard-markdown-block markdown-body">{{ md_ansible | safe }}</div>
+</details>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ vendor('chartjs', 'js') }}"></script>
+<script>
+(function () {
+    const days = {{ overview.days|tojson }};
+    const perDay = {{ overview.per_day|tojson }};
+    const color = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    const bars = (label, key, name) => ({ label: label, data: days.map(day => perDay[day][key]), backgroundColor: color(name), borderRadius: 3, maxBarThickness: 26 });
+    const chart = new Chart(document.getElementById('jobsChart'), {
+        type: 'bar',
+        data: { labels: days.map(day => day.slice(5)), datasets: [bars('Completed', 'completed', '--success'), bars('Failed', 'failed', '--danger')] },
+        options: {
+            maintainAspectRatio: false,
+            animation: false,
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, boxHeight: 10 } } },
+            scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } } }
+        }
+    });
+    function paint() {
+        chart.data.datasets[0].backgroundColor = color('--success');
+        chart.data.datasets[1].backgroundColor = color('--danger');
+        chart.options.plugins.legend.labels.color = color('--text-muted');
+        ['x', 'y'].forEach(axis => { chart.options.scales[axis].ticks.color = color('--text-muted'); });
+        chart.options.scales.y.grid.color = color('--border');
+        chart.update();
+    }
+    paint();
+    new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+    // Reload while jobs are active, but not while someone is reading the help or using the bar at the top
+    if ({{ (overview.running + overview.queued)|tojson }} > 0) {
+        setInterval(() => {
+            const busy = document.hidden || document.querySelector('.main-content details[open]') || document.activeElement.matches('input')
+                || document.querySelector('.user-dropdown.show');
+            if (!busy) location.reload();
+        }, 10000);
+    }
+})();
+</script>
+{% endblock %}

@@ -7,9 +7,10 @@
 <div class="page-header">
     <div class="page-header-content">
         <h1 class="page-title">History</h1>
-        <p class="page-subtitle" id="historySubtitle">{{ 'Playbook execution history' if mode == 'ansible' else 'Script execution history' }}</p>
+        <p class="page-subtitle" id="historySubtitle">{{ 'Playbook execution history' if mode == 'ansible' else 'Script execution history' if mode == 'python' else 'All script and playbook jobs' }}</p>
     </div>
     <div class="page-header-actions">
+        {% if new_design %}{% with filters = [('all', 'All'), ('python', 'Scripts'), ('ansible', 'Playbooks')] %}{% include '_design_filter.html' %}{% endwith %}{% endif %}
         <button class="action-button action-button-secondary" onclick="location.reload()">
             <span>Refresh</span>
         </button>
@@ -27,7 +28,7 @@
 
 <div class="content-card">
     <div class="card-header">
-        <h3 class="card-title" id="historyCardTitle">{{ 'Playbook History' if mode == 'ansible' else 'Script History' }}</h3>
+        <h3 class="card-title" id="historyCardTitle">{{ 'Playbook History' if mode == 'ansible' else 'Script History' if mode == 'python' else 'All jobs' }}</h3>
         <span class="card-badge" id="historyBadge">{{ total_jobs }} Entries</span>
     </div>
 
@@ -38,7 +39,7 @@
                 <thead>
                     <tr>
                         <th>ID</th>
-                        <th>{{ 'Playbook' if mode == 'ansible' else 'Script' }}</th>
+                        <th>{{ 'Playbook' if mode == 'ansible' else 'Script' if mode == 'python' else 'Job' }}</th>
                         <th>Target</th>
                         <th>Status</th>
                         <th>Started</th>
