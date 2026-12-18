@@ -9,6 +9,7 @@ if os.environ.get("NETPAC_TEST_PAGES") != "1":
 
 import netpac
 from netpacapp.core.db import get_db
+from netpacapp.services.workflows import advance_workflows, save_workflow
 from netpacapp.web.api_rules import new_token
 from netpacapp.web.extensions import limiter
 
@@ -29,12 +30,13 @@ def add_user(name, role):
     execute("INSERT IGNORE INTO user (name, password, method, role) VALUES (%s, NULL, 'local', %s)", (name, role))
 
 
-def add_token(username, days_valid=30):
+def add_token(username, days_valid=30, allow_jobs=False):
     """Stores a token for a user and returns the Authorization header."""
 
     token, token_hash, prefix = new_token()
-    execute("""INSERT INTO api_tokens (username, name, token_hash, prefix, created_by, expires_at)
-               VALUES (%s, 'test', %s, %s, 'admin', NOW() + INTERVAL %s DAY)""", (username, token_hash, prefix, days_valid))
+    execute("""INSERT INTO api_tokens (username, name, token_hash, prefix, allow_jobs, created_by, expires_at)
+               VALUES (%s, 'test', %s, %s, %s, 'admin', NOW() + INTERVAL %s DAY)""",
+            (username, token_hash, prefix, allow_jobs, days_valid))
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -138,7 +140,7 @@ def test_changes_are_in_the_audit_log(client, operator):
 
 
 def test_no_other_endpoints(client, operator):
-    for path in ("/api/v1/schedules", "/api/v1/secrets", "/api/v1/jobs", "/api/v1/users"):
+    for path in ("/api/v1/schedules", "/api/v1/secrets", "/api/v1/settings", "/api/v1/users"):
         response = client.get(path, headers=operator)
         assert response.status_code == 404 and response.is_json
 
@@ -163,3 +165,87 @@ def test_netbox_hosts_are_protected(client, operator):
     assert client.delete("/api/v1/hosts/api-nb1", headers=operator).status_code == 409
     execute("UPDATE hosts SET netbox_missing = 1 WHERE hostname = 'api-nb1'")
     assert client.delete("/api/v1/hosts/api-nb1", headers=operator).status_code == 204
+
+
+@pytest.fixture(scope="module")
+def runner(client):
+    """A token that may run jobs."""
+
+    return add_token("otto", allow_jobs=True)
+
+
+@pytest.fixture
+def template():
+    """A script template with a required survey field."""
+
+    execute("INSERT INTO playbook_templates (name, playbook_path, job_type, target) VALUES ('api job', 'api_job.py', 'python', '')")
+    template_id = execute("SELECT MAX(template_id) FROM playbook_templates")[0][0]
+    execute("INSERT INTO template_fields (template_id, var_name, label, field_type, required) "
+            "VALUES (%s, 'version', 'Version', 'text', 1)", (template_id,))
+    yield template_id
+    execute("DELETE FROM playbook_templates WHERE template_id = %s", (template_id,))
+
+
+def test_jobs_need_a_token_with_this_right(client, operator, template):
+    for method, path in (("get", "/templates"), ("get", "/workflows"), ("get", "/jobs/1"), ("get", "/jobs/1/output"),
+                         ("get", "/workflow_runs/1"), ("post", f"/templates/{template}/launch"), ("post", "/jobs/1/cancel")):
+        response = getattr(client, method)(f"/api/v1{path}", headers=operator)
+        assert response.status_code == 403 and "May run jobs" in response.get_json()["error"], path
+
+
+def test_launch_template(client, runner, template):
+    found = client.get("/api/v1/templates?name=api job", headers=runner).get_json()
+    assert [t["id"] for t in found] == [template] and found[0]["fields"][0]["name"] == "version"
+    launch = f"/api/v1/templates/{template}/launch"
+    assert "required" in client.post(launch, headers=runner).get_json()["error"]
+    for wrong in ({"vars": {"other": 1}}, {"target": "all"}, {"vars": {"version": "1"}, "dry_run": True}, []):
+        assert client.post(launch, json=wrong, headers=runner).status_code == 400, wrong
+    assert client.post(launch, data="{broken", headers=runner).status_code == 400
+    assert client.post("/api/v1/templates/999999/launch", json={}, headers=runner).status_code == 404
+
+    response = client.post(launch, json={"vars": {"version": "17.9"}}, headers=runner)
+    assert response.status_code == 202
+    job = response.get_json()
+    assert (job["status"], job["user"], job["template"], job["file"]) == ("queued", "otto", "api job", "api_job.py")
+    path = f"/api/v1/jobs/{job['id']}"
+    assert response.headers["Location"].endswith(path)
+    assert "17.9" in execute("SELECT variables FROM history_jobs WHERE job_id = %s", (job["id"],))[0][0]
+    rows = execute("SELECT username, details FROM audit_log WHERE action = 'template.launch' AND target = 'api job'")
+    assert rows[-1][0] == "otto" and f"job #{job['id']}" in rows[-1][1]
+
+    execute("UPDATE history_jobs SET status = 'running', output = 'line one' WHERE job_id = %s", (job["id"],))
+    assert client.get(path, headers=runner).get_json()["status"] == "running"
+    assert client.get(f"{path}/output?offset=5", headers=runner).get_json() == {
+        "status": "running", "output": "one", "offset": 5, "next_offset": 8}
+    assert client.post(f"{path}/cancel", headers=runner).get_json()["status"] == "cancelled"
+    assert client.post(f"{path}/cancel", headers=runner).status_code == 409
+    for missing in ("/api/v1/jobs/999999", "/api/v1/jobs/999999/output"):
+        assert client.get(missing, headers=runner).status_code == 404
+    assert client.post("/api/v1/jobs/999999/cancel", headers=runner).status_code == 404
+
+
+def test_launch_workflow(client, runner, template):
+    place = {"run_if": "any", "x": 0, "y": 0}
+    nodes = {"ask": {"name": "Go?", "kind": "approval", "template_id": None, **place},
+             "run": {"name": "Run", "template_id": template, **place}}
+    workflow_id, error = save_workflow(None, "api flow", "", nodes, [{"from": "ask", "to": "run", "on": "success"}], "admin")
+    assert error is None
+    response = client.post(f"/api/v1/workflows/{workflow_id}/launch", headers=runner)
+    assert response.status_code == 202 and response.get_json()["status"] == "running"
+    path = f"/api/v1/workflow_runs/{response.get_json()['id']}"
+    assert response.headers["Location"].endswith(path)
+    advance_workflows()
+    run = client.get(path, headers=runner).get_json()
+    assert run["status"] == "waiting_for_approval" and run["user"] == "otto"
+    assert {step["key"]: step["status"] for step in run["steps"]} == {"ask": "waiting_for_approval", "run": "waiting"}
+    listed = client.get("/api/v1/workflows?name=API flow", headers=runner).get_json()
+    assert listed[0]["id"] == workflow_id and listed[0]["last_run"] == {"id": run["id"], "status": "waiting_for_approval"}
+
+    assert client.post(f"{path}/cancel", headers=runner).get_json()["status"] == "cancelled"
+    assert client.post(f"{path}/cancel", headers=runner).status_code == 409
+    assert client.post("/api/v1/workflows/999999/launch", headers=runner).status_code == 404
+    assert client.get("/api/v1/workflow_runs/999999", headers=runner).status_code == 404
+
+    # A first step with a required field but without a value can't run unattended
+    workflow_id, _ = save_workflow(None, "api flow 2", "", {"run": nodes["run"]}, [], "admin")
+    assert client.post(f"/api/v1/workflows/{workflow_id}/launch", headers=runner).status_code == 409

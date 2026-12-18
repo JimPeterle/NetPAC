@@ -2,8 +2,8 @@ from datetime import datetime
 
 import pytest
 
-from netpacapp.web.api_rules import (TOKEN_PREFIX, bearer_token, clean_group, clean_host, clean_vars, hash_token, may_create_token,
-                       may_use_api, new_token, token_expiry, validate_token_name, vars_to_dict)
+from netpacapp.web.api_rules import (TOKEN_PREFIX, bearer_token, clean_group, clean_host, clean_launch, clean_vars, hash_token,
+                       job_to_dict, may_create_token, may_use_api, new_token, token_expiry, validate_token_name, vars_to_dict)
 
 
 def test_new_token_is_random_and_only_hash_is_stored():
@@ -123,3 +123,20 @@ def test_vars_round_trip():
     text, error = clean_vars({"ntp_server": "10.0.0.1", "url": "http://x/?a=b"})
     assert error is None
     assert vars_to_dict(text) == {"ntp_server": "10.0.0.1", "url": "http://x/?a=b"}
+
+
+def test_clean_launch():
+    assert clean_launch({}) == ({"vars": {}, "dry_run": False}, None)
+    assert clean_launch({"vars": {"a": 1}, "dry_run": True}) == ({"vars": {"a": 1}, "dry_run": True}, None)
+    for wrong in (None, [], {"vars": []}, {"dry_run": "yes"}, {"target": "all"}):
+        assert clean_launch(wrong)[1], wrong
+    assert "Unknown field" in clean_launch({"vars": {}}, allowed=())[1]
+
+
+def test_job_to_dict():
+    queued = datetime(2026, 12, 18, 14, 3, 11)
+    row = (5, "ansible", "update.yml", None, "olga", "planned", 0, queued, None, None, '{"template": "Update", "password": "***"}')
+    job = job_to_dict(row)
+    assert job["status"] == "queued" and job["started_at"] is None and job["template"] == "Update" and "password" not in job
+    assert job_to_dict((*row[:5], "running", *row[6:]))["started_at"] == "2026-12-18T14:03:11"
+    assert job_to_dict((*row[:10], "broken"))["template"] is None

@@ -46,6 +46,25 @@ def enqueue_job(script_name, user_id, target, variables, credential, job_type, p
         conn.close()
 
 
+def read_job_output(cur, job_id, offset=0):
+    """Returns status and output of a job from a character offset on, or None if the job doesn't exist."""
+
+    cur.execute("""
+        SELECT status, CHAR_LENGTH(COALESCE(output, '')), finished_at, duration
+        FROM history_jobs WHERE job_id = %s
+    """, (job_id,))
+    row = cur.fetchone()
+    if not row:
+        return None
+    if offset > row[1]:
+        offset = 0
+    cur.execute("SELECT SUBSTRING(COALESCE(output, ''), %s) FROM history_jobs WHERE job_id = %s", (offset + 1, job_id))
+    output_row = cur.fetchone()
+    output = output_row[0] if output_row else ""
+    return {"status": row[0], "output": output, "offset": offset, "length": offset + len(output),
+            "finished": row[2] is not None, "duration": row[3]}
+
+
 def resolve_job_hosts(cur, target, job_type):
     """Returns the hostnames a job targets, using the same rules as the job execution."""
 

@@ -3223,3 +3223,11 @@ a.group-chip:hover { border-color: var(--accent); }
         animation: none;
     }
 }
+
+.token-jobs {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding-bottom: 0.6rem;
+    cursor: pointer;
+}

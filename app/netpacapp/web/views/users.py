@@ -236,6 +236,7 @@ def create_token():
     owner = request.form.get("username", "").strip() or current_user.id
     name = request.form.get("name", "").strip()
     expires_at = token_expiry(request.form.get("days"))
+    allow_jobs = bool(request.form.get("allow_jobs"))
 
     error = validate_token_name(name)
     if error or expires_at is None:
@@ -253,16 +254,16 @@ def create_token():
 
         token, token_hash, prefix = new_token()
         cur.execute("""
-            INSERT INTO api_tokens (username, name, token_hash, prefix, created_by, expires_at)
-            VALUES (%s, %s, %s, %s, %s, %s)
-        """, (owner, name, token_hash, prefix, current_user.id, expires_at))
+            INSERT INTO api_tokens (username, name, token_hash, prefix, allow_jobs, created_by, expires_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """, (owner, name, token_hash, prefix, allow_jobs, current_user.id, expires_at))
         conn.commit()
     finally:
         cur.close()
         conn.close()
 
     logger.info(f"API token '{sanitize_log(name)}' for {sanitize_log(owner)} created by {current_user.id}")
-    audit("api_token.create", owner, f"'{name}', valid until {expires_at:%Y-%m-%d}")
+    audit("api_token.create", owner, f"'{name}', valid until {expires_at:%Y-%m-%d}" + (", may run jobs" if allow_jobs else ""))
     session["new_api_token"] = {"token": token, "username": owner, "name": name}
     return redirect(url_for("settings.index", tab="user"))
 

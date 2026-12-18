@@ -77,6 +77,7 @@
                         {% if is_admin %}<th>User</th>{% endif %}
                         <th>Name</th>
                         <th>Token</th>
+                        <th>Rights</th>
                         <th>Valid until</th>
                         <th>Last used</th>
                         <th style="text-align: right; padding-right: 1.5rem;">Actions</th>
@@ -88,6 +89,7 @@
                         {% if is_admin %}<td style="font-weight: 600;">{{ token.username }}</td>{% endif %}
                         <td>{{ token.name }}{% if token.created_by != token.username %} <span style="color: var(--text-muted);">(by {{ token.created_by }})</span>{% endif %}</td>
                         <td style="font-family: monospace; color: var(--text-muted);">{{ token.prefix }}…</td>
+                        <td>Hosts, groups{{ ', jobs' if token.allow_jobs }}</td>
                         <td>
                             {% if token.expired %}
                             <span class="status-badge status-error">Expired {{ token.expires_at.strftime('%Y-%m-%d') }}</span>
@@ -136,12 +138,16 @@
                         {% endfor %}
                     </select>
                 </div>
+                <label class="token-jobs">
+                    <input type="checkbox" name="allow_jobs" value="1" class="checkbox">
+                    May run jobs
+                </label>
                 <button type="submit" class="action-button action-button-primary">Create token</button>
             </form>
             {% endif %}
 
             <p class="form-hint card-body-plain">
-                With an API token, scripts can view, create, change and delete hosts and groups — nothing else.
+                With an API token, scripts can view, create, change and delete hosts and groups. With <strong>May run jobs</strong>, they can also start templates and workflows, read the status and output of jobs and cancel them.
                 Operators and admins can use tokens, the local user {{ protected_admin }} can't{% if is_admin %}; admins create them for every one of these users{% else %}; you can create tokens for yourself{% endif %}.
                 Tokens are deleted when their user is deleted or becomes a viewer.
                 Send it as <code>Authorization: Bearer nppat-…</code> to <code>{{ api_base_url }}</code>.
