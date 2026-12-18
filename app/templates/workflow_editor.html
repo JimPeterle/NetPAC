@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+
+{% set editable = can('operator') %}
+{% block title %}{{ workflow.name or 'New Workflow' }} - NetPAC{% endblock %}
+
+{% block content %}
+<div class="wf-page">
+    <div class="wf-bar">
+        <a href="{{ url_for('workflows.index') }}" class="action-button action-button-secondary" title="Back to Workflows">←</a>
+        <input type="text" id="wfName" class="form-input wf-title-input" value="{{ workflow.name }}" placeholder="Workflow name" aria-label="Workflow name" maxlength="255" {% if not editable %}disabled{% endif %}>
+        <input type="text" id="wfDescription" class="form-input wf-description-input" value="{{ workflow.description }}" placeholder="Description (optional)" aria-label="Description" maxlength="2000" {% if not editable %}disabled{% endif %}>
+        {% if editable %}
+        <span id="wfState" class="wf-state" role="status"></span>
+        <button type="button" id="wfAdd" class="action-button action-button-secondary">+ Add step</button>
+        <button type="button" id="wfSave" class="action-button action-button-primary" title="Ctrl+S">Save</button>
+        <button type="button" id="wfRun" class="action-button action-button-success">Run</button>
+        <form id="wfLaunchForm" method="POST" hidden><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"></form>
+        {% endif %}
+    </div>
+    <div id="wfCanvas">
+        <div id="wfEmpty" class="wf-empty wf-no-pan" hidden>
+            {% if editable %}
+            <button type="button" id="wfAddFirst" class="wf-empty-tile" aria-label="Add first step">+</button>
+            <span>Add first step</span>
+            {% else %}
+            <span>This workflow has no steps</span>
+            {% endif %}
+        </div>
+        <div id="wfMessage" class="wf-message" role="alert" hidden></div>
+        <aside id="wfPanel" class="wf-panel wf-no-pan" hidden></aside>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    const WORKFLOW_PAGE = {
+        workflow: {{ workflow|tojson }},
+        templates: {{ step_templates|tojson }},
+        editable: {{ editable|tojson }},
+        csrf: {{ csrf_token()|tojson }},
+    };
+</script>
+<script src="{{ static_file('workflow_graph.js') }}"></script>
+<script src="{{ static_file('workflow_editor.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+
+{% block title %}Workflows - NetPAC{% endblock %}
+
+{% macro run_badge(status) %}<span class="status-badge {{ {'running': 'status-running', 'completed': 'status-success', 'failed': 'status-error'}.get(status, 'status-cancelled') }}">{{ status }}</span>{% endmacro %}
+
+{% block content %}
+<div class="page-header">
+    <div class="page-header-content">
+        <h1 class="page-title">Workflows</h1>
+        <p class="page-subtitle">Templates connected to a chain: the next step depends on how the last one ended</p>
+    </div>
+    <div class="page-header-actions">
+        {% if can('operator') %}
+        <a href="{{ url_for('workflows.new') }}" class="action-button action-button-primary">+ New Workflow</a>
+        {% endif %}
+    </div>
+</div>
+
+<div class="content-card">
+    <div class="card-header">
+        <h3 class="card-title">Workflows</h3>
+        <span class="card-badge">{{ workflows|length }} Workflows</span>
+    </div>
+    <div class="card-body p-0">
+        {% if workflows %}
+        <div class="table-container">
+            <table class="data-table">
+                <thead>
+                    <tr><th>Name</th><th>Steps</th><th>Last run</th><th>Created by</th><th class="wf-col-actions">Actions</th></tr>
+                </thead>
+                <tbody>
+                    {% for w in workflows %}
+                    <tr>
+                        <td>
+                            <a href="{{ url_for('workflows.edit', workflow_id=w.workflow_id) }}" class="wf-link fw-600">{{ w.name }}</a>
+                            {% if w.description %}<div class="text-muted-xs">{{ w.description }}</div>{% endif %}
+                        </td>
+                        <td>{{ w.steps }}</td>
+                        <td>
+                            {% if w.run_id %}
+                            <a href="{{ url_for('workflows.run', run_id=w.run_id) }}">{{ run_badge(w.run_status) }}</a>
+                            <div class="text-muted-xs">{{ w.run_started.strftime('%Y-%m-%d %H:%M') }}</div>
+                            {% else %}–{% endif %}
+                        </td>
+                        <td class="text-muted-sm">{{ w.created_by or '–' }}</td>
+                        <td>
+                            {% if can('operator') %}
+                            <div class="wf-actions">
+                                <form method="POST" action="{{ url_for('workflows.launch', workflow_id=w.workflow_id) }}">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="action-button action-button-success btn-compact">Run</button>
+                                </form>
+                                <a href="{{ url_for('workflows.edit', workflow_id=w.workflow_id) }}" class="action-button action-button-secondary btn-compact">Edit</a>
+                                <form method="POST" action="{{ url_for('workflows.delete', workflow_id=w.workflow_id) }}" data-name="{{ w.name }}"
+                                      onsubmit="return confirm(`Delete the workflow &quot;${this.dataset.name}&quot;? Its runs stay visible.`);">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="action-button action-button-danger btn-compact">Delete</button>
+                                </form>
+                            </div>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <h3 class="empty-title">No workflows yet</h3>
+            <p class="empty-text">A workflow runs several templates, e.g. backup → update → check, with a rollback if the update fails</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+{% if runs %}
+<div class="content-card">
+    <div class="card-header">
+        <h3 class="card-title">Recent runs</h3>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-container">
+            <table class="data-table">
+                <thead>
+                    <tr><th>Run</th><th>Workflow</th><th>Status</th><th>Started by</th><th>Started</th><th>Finished</th></tr>
+                </thead>
+                <tbody>
+                    {% for r in runs %}
+                    <tr>
+                        <td><a class="wf-link" href="{{ url_for('workflows.run', run_id=r.run_id) }}">#{{ r.run_id }}</a></td>
+                        <td>{{ r.name }}</td>
+                        <td>{{ run_badge(r.status) }}</td>
+                        <td>{{ r.user_id }}</td>
+                        <td>{{ r.started_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+                        <td>{{ r.finished_at.strftime('%Y-%m-%d %H:%M:%S') if r.finished_at else '–' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endif %}
+{% endblock %}

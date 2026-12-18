@@ -27,6 +27,7 @@ from netpacapp.services.job_queue import resolve_job_hosts
 from netpacapp.services.netbox import load_inventory_vars
 from netpacapp.services.scheduling import load_jobs_from_db
 from netpacapp.services.templates import build_template_job
+from netpacapp.services.workflows import advance_workflows
 from netpacapp.web.auth import auth_fingerprint, load_auth_row
 from netpacapp.web.extensions import limiter
 from netpacapp.web.views import metrics as metrics_view
@@ -44,8 +45,8 @@ PAGES = sorted(rule.rule for rule in netpac.app.url_map.iter_rules()
                and not rule.rule.startswith("/api/"))
 
 VIEWER_ALLOWED = ["/dashboard", "/hosts", "/groups", "/scripts", "/playbooks/", "/playbook_templates",
-                  "/history", "/schedule", "/secrets", "/settings"]
-VIEWER_DENIED = ["/health", "/audit", "/secrets/create"]
+                  "/history", "/schedule", "/secrets", "/settings", "/workflows"]
+VIEWER_DENIED = ["/health", "/audit", "/secrets/create", "/workflows/new"]
 
 ANSIBLE_OUTPUT = """PLAY [all] *********************************************************************
 
@@ -528,3 +529,47 @@ def test_scheduler_start_removes_inactive_stored_schedules_without_reading_them(
             (b"not a pickled job",))
     load_jobs_from_db()
     assert execute_rows("SELECT COUNT(*) FROM apscheduler_jobs WHERE id = 'stale-test'")[0][0] == 0
+
+
+def test_workflow_from_the_editor_to_the_run(client, data):
+    template_id = execute_rows("SELECT template_id FROM playbook_templates WHERE name = 'Hello'")[0][0]
+    graph = {"name": "Nightly <b>", "description": "", "edges": [{"from": "n1", "to": "n2", "on": "failure"}],
+             "nodes": [{"key": key, "name": f"Step {key}", "template_id": template_id, "run_if": "any", "x": 0, "y": 0}
+                       for key in ("n1", "n2")]}
+    netpac.app.config["WTF_CSRF_ENABLED"] = False
+    try:
+        answer = log_in(client, "admin").post("/workflows/create", json=graph).get_json()
+        assert answer["success"], answer
+        workflow_id = answer["workflow_id"]
+        page = client.get(f"/workflows/{workflow_id}").data.decode()
+        assert "Nightly &lt;b&gt;" in page and "Nightly <b>" not in page
+        assert client.post(f"/workflows/{workflow_id}/save", json={**graph, "name": "Nightly"}).get_json()["success"]
+        refused = client.post(f"/workflows/{workflow_id}/save", json={**graph, "nodes": []})
+        assert refused.status_code == 400 and "no steps" in refused.get_json()["message"]
+
+        # Viewers see everything but change nothing
+        log_in(client, "vera")
+        page = client.get(f"/workflows/{workflow_id}").data.decode()
+        assert "editable: false" in page and 'id="wfSave"' not in page
+        assert client.post(f"/workflows/{workflow_id}/save", json=graph).status_code == 403
+
+        log_in(client, "admin")
+        run_path = location_path(client.post(f"/workflows/{workflow_id}/launch"))
+        assert re.fullmatch(r"/workflows/runs/\d+", run_path)
+        advance_workflows()
+        status = client.get(f"{run_path}/status").get_json()
+        assert status["status"] == "running"
+        assert {key: node["status"] for key, node in status["nodes"].items()} == {"n1": "queued", "n2": "waiting"}
+        assert "Nightly" in client.get(run_path).data.decode()
+        # The job page leads back to the run, the template page warns before deleting
+        assert run_path in client.get(f"/history/{status['nodes']['n1']['job_id']}").data.decode()
+        assert '["Nightly"]' in client.get("/playbook_templates?mode=python").data.decode()
+
+        client.post(f"{run_path}/cancel")
+        assert client.get(f"{run_path}/status").get_json()["status"] == "cancelled"
+        client.post(f"/workflows/{workflow_id}/delete")
+        assert client.get(f"/workflows/{workflow_id}").status_code == 404
+        # The run stays visible after its workflow is deleted
+        assert client.get(run_path).status_code == 200 and run_path in client.get("/workflows").data.decode()
+    finally:
+        netpac.app.config["WTF_CSRF_ENABLED"] = True
