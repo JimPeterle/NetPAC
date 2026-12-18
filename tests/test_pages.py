@@ -230,6 +230,20 @@ def test_playbook_graph_is_drawn(client):
 
 
 @pytest.mark.parametrize("referrer, target", [
+    ("http://localhost/playbooks/", "/playbooks/"),
+    ("http://localhost/scripts", "/scripts"),
+    (None, "/scripts"),
+])
+def test_git_sync_returns_to_the_page_it_was_started_on(client, referrer, target):
+    netpac.app.config["WTF_CSRF_ENABLED"] = False
+    try:
+        response = log_in(client, "admin").post("/scripts/sync", headers={"Referer": referrer} if referrer else {})
+    finally:
+        netpac.app.config["WTF_CSRF_ENABLED"] = True
+    assert response.status_code == 302 and location_path(response) == target
+
+
+@pytest.mark.parametrize("referrer, target", [
     ("http://localhost/hosts/{group}?view=all", "/hosts/{group}?view=all"),
     ("https://evil.example/hosts", "/hosts"),
     ("http://localhost//evil.example/", "/hosts"),
