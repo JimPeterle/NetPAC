@@ -7,7 +7,7 @@
 <div class="page-header">
     <div class="page-header-content">
         <h1 class="page-title">History</h1>
-        <p class="page-subtitle" id="historySubtitle">{{ 'Playbook execution history' if mode == 'ansible' else 'Script execution history' if mode == 'python' else 'All script and playbook jobs' }}</p>
+        <p class="page-subtitle" id="historySubtitle">{{ 'Script and playbook jobs' if new_design else 'Playbook execution history' if mode == 'ansible' else 'Script execution history' }}</p>
     </div>
     <div class="page-header-actions">
         {% if new_design %}{% with filters = [('all', 'All'), ('python', 'Scripts'), ('ansible', 'Playbooks')] %}{% include '_design_filter.html' %}{% endwith %}{% endif %}
@@ -28,18 +28,18 @@
 
 <div class="content-card">
     <div class="card-header">
-        <h3 class="card-title" id="historyCardTitle">{{ 'Playbook History' if mode == 'ansible' else 'Script History' if mode == 'python' else 'All jobs' }}</h3>
+        <h3 class="card-title" id="historyCardTitle">{{ 'Jobs' if new_design else 'Playbook History' if mode == 'ansible' else 'Script History' }}</h3>
         <span class="card-badge" id="historyBadge">{{ total_jobs }} Entries</span>
     </div>
 
     <div class="card-body p-0">
         {% if jobs %}
         <div class="table-container">
-            <table class="data-table">
+            <table class="data-table history-table">
                 <thead>
                     <tr>
                         <th>ID</th>
-                        <th>{{ 'Playbook' if mode == 'ansible' else 'Script' if mode == 'python' else 'Job' }}</th>
+                        <th>{{ 'Name' if new_design else 'Playbook' if mode == 'ansible' else 'Script' }}</th>
                         <th>Target</th>
                         <th>Status</th>
                         <th>Started</th>
@@ -51,13 +51,13 @@
                     {% for job in jobs %}
                     <tr data-jobtype="{{ job.job_type }}">
                         <td>#{{ job.job_id }}</td>
-                        <td>
+                        <td title="{{ job.script_name }}">
                             {{ job.script_name }}
                             {% if job.dry_run %}
                             <span style="background: var(--warning-dim); color: var(--warning); font-size: 0.75rem; padding: 0.1rem 0.4rem; border-radius: 3px; margin-left: 0.4rem;">DRY</span>
                             {% endif %}
                         </td>
-                        <td>{{ job.target if job.target else '-' }}</td>
+                        <td title="{{ job.target or '' }}">{{ job.target if job.target else '-' }}</td>
                         <td>
                             {% if job.status == 'planned' %}
                                 <span class="status-badge status-queued">Queued</span>
@@ -141,7 +141,7 @@
         }
     };
 
-    {% if search == "" and page == 1 %}
+    {% if search == "" and page == 1 and not new_design %}
     anime.animate('.data-table tbody tr:first-child', {
         backgroundColor: [getComputedStyle(document.documentElement).getPropertyValue('--success-dim').trim() || 'rgba(47,147,80,0.1)', 'rgba(0,0,0,0)'],
         duration: 1500,

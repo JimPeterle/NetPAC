@@ -889,6 +889,14 @@ def test_new_design_history_shows_both_types(preview):
     page = preview.get("/history?mode=python").data.decode()
     assert "hello.py" in page and "site.yml" not in page
 
+    def headings(mode):
+        """Returns the texts above the list, they stay the same for every filter."""
+
+        page = preview.get(f"/history?mode={mode}").data.decode()
+        return re.findall(r"<th>.*?</th>|<h[13].*?</h[13]>|<p class=.page-subtitle.*?</p>", page)
+
+    assert headings("all") == headings("python") == headings("ansible")
+
 
 def test_new_design_host_panel(preview):
     log_in(preview, "vera")
