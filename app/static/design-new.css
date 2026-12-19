@@ -553,6 +553,56 @@
     padding: 10px 14px;
 }
 
+/* Pages with and without a scrollbar are equally wide */
+html {
+    scrollbar-gutter: stable;
+}
+
+/* History: the columns stay where they are when the filter changes */
+.history-table {
+    table-layout: fixed;
+    min-width: 820px;
+}
+
+.history-table th:nth-child(1) {
+    width: 8%;
+}
+
+.history-table th:nth-child(2) {
+    width: 22%;
+}
+
+.history-table th:nth-child(3) {
+    width: 14%;
+}
+
+.history-table th:nth-child(4) {
+    width: 17%;
+}
+
+.history-table th:nth-child(5) {
+    width: 16%;
+}
+
+.history-table th:nth-child(6) {
+    width: 9%;
+}
+
+.history-table th:nth-child(7) {
+    width: 14%;
+}
+
+.history-table td:nth-child(2),
+.history-table td:nth-child(3) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.history-table .status-badge {
+    white-space: nowrap;
+}
+
 /* Runs: the colour of the status on the left edge */
 .data-table > tbody > tr[data-jobtype]:has(.status-success) > td:first-child {
     box-shadow: inset 4px 0 0 var(--success);
@@ -861,7 +911,6 @@
     border-color: var(--border);
     background: var(--bg-card);
     color: var(--text-primary);
-    font-weight: 600;
 }
 
 /* ============================================================
