@@ -1,8 +1,9 @@
 """Preview of the new design: /design/new switches it on in this browser, /design/old switches it off.
 
-No page links to it. The preview consists of this file, static/design-new.css, static/design-new.js, the templates
-_design*.html, *_new.html, and tests/test_design.py. The other files use it through new_design() in Python and
-{% if new_design %} in templates, "design" in web/factory.py and the tests named test_new_design_… in test_pages.py.
+No page links to it. The preview consists of this file, static/design-new.css, static/design-new.js,
+static/design-login.svg, the templates _design*.html and *_new.html, and tests/test_design.py. The other files use it
+through new_design() in Python and {% if new_design %} in templates, "design" in web/factory.py and the tests named
+test_new_design_… in test_pages.py.
 """
 
 from datetime import date, datetime, timedelta

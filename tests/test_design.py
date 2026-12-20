@@ -43,3 +43,11 @@ def test_new_navigation_has_every_page_of_the_old_one():
     old = base[base.index('<nav class="sidebar-nav">'):base.index("</nav>")]
     new = (APP / "templates" / "_design_nav.html").read_text()
     assert set(links.findall(old)) == set(links.findall(new))
+
+
+def test_pictures_of_the_new_design_exist():
+    css = (APP / "static" / "design-new.css").read_text()
+    pictures = re.findall(r'url\("([^"]+)"\)', css)
+    assert "design-login.svg" in pictures
+    for name in pictures:
+        assert (APP / "static" / name).is_file(), name
