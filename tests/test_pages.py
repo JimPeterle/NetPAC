@@ -916,3 +916,90 @@ def test_old_design_shows_users_and_tokens_in_one_tab(client, tab):
     assert "Users and roles" in page and "Tokens are deleted when" in page and "Change Password" in page
     assert settings_menu(page) == []
     assert '<div id="tabUser" style="">' in page, "the tab is open"
+
+
+def preview_post(preview, path, form, username="admin"):
+    """Posts a form in the new design without the CSRF token."""
+
+    netpac.app.config["WTF_CSRF_ENABLED"] = False
+    try:
+        return log_in(preview, username).post(path, data=form)
+    finally:
+        netpac.app.config["WTF_CSRF_ENABLED"] = True
+
+
+def host_groups_of(hostname):
+    """Returns the group names of a host."""
+
+    return {row[0] for row in execute_rows("""
+        SELECT g.name FROM host_groups g JOIN host_group_membership m ON m.group_id = g.group_id
+        JOIN hosts h ON h.host_id = m.host_id WHERE h.hostname = %s""", (hostname,))}
+
+
+def test_new_design_host_page_saves_everything(preview, data):
+    form = {"hostname": "edge-1", "description": "Edge router", "is_active": "on", "group_ids": [str(data["group"])],
+            "host_vars": "ansible_port: 2222"}
+    response = preview_post(preview, "/hosts/new", form)
+    assert response.status_code == 302
+    try:
+        assert host_row("edge-1") == ("netpac", "Edge router", "ansible_port: 2222", 0)
+        assert host_groups_of("edge-1") == {"core"}
+        page = preview.get("/host/edge-1").data.decode()
+        assert 'id="hostForm"' in page and "ntp_server" in page, "the form and the variables of the group"
+
+        # one form: rename, deactivate, leave the groups, change the variables
+        response = preview_post(preview, "/host/edge-1", {"hostname": "edge-2", "description": "", "host_vars": "x: 1"})
+        assert location_path(response) == "/host/edge-2"
+        assert host_row("edge-2") == ("netpac", "", "x: 1", 0) and host_groups_of("edge-2") == set()
+        assert execute_rows("SELECT is_active FROM hosts WHERE hostname = 'edge-2'")[0][0] == 0
+
+        # an error keeps everything that was entered and saves nothing
+        response = preview_post(preview, "/host/edge-2", {"hostname": "edge-3", "host_vars": "vlans: [10"})
+        assert response.status_code == 200 and b"vlans: [10" in response.data and b'value="edge-3"' in response.data
+        assert host_row("edge-3") is None and host_row("edge-2")[2] == "x: 1"
+        response = preview_post(preview, "/host/edge-2", {"hostname": "r1"})
+        assert b"already exists" in response.data and host_row("edge-2") is not None
+        response = preview_post(preview, "/hosts/new", {"hostname": "bad name"})
+        assert response.status_code == 200 and host_row("bad name") is None
+    finally:
+        execute("DELETE FROM hosts WHERE hostname LIKE 'edge-%%'")
+
+
+def test_new_design_host_page_for_viewers(preview):
+    page = log_in(preview, "vera").get("/host/r1").data.decode()
+    assert 'id="hostForm"' not in page and "Effective variables" in page
+    assert preview_post(preview, "/host/r1", {"hostname": "taken-over"}, "vera").status_code == 302
+    assert host_row("taken-over") is None and host_row("r1") is not None
+    assert "Edit host" not in page
+
+
+def test_new_design_lists_python_and_ansible_templates_together(preview, data):
+    page = log_in(preview, "admin").get("/playbook_templates").data.decode()
+    assert "Ping core" in page and "Hello" in page
+    assert "kind-python" in page and "kind-ansible" in page
+    assert 'data-kind="python" data-value="hello.py"' in page and 'data-kind="ansible" data-value="site.yml"' in page
+
+    # a Python template made in the new design keeps its type
+    response = preview_post(preview, "/playbook_templates/create", {"name": "New one", "job_type": "python",
+                                                                     "playbook_path": "hello.py", "target": ""})
+    assert response.status_code == 302
+    try:
+        assert execute_rows("SELECT job_type FROM playbook_templates WHERE name = 'New one'")[0][0] == "python"
+    finally:
+        execute("DELETE FROM playbook_templates WHERE name = 'New one'")
+
+
+def test_new_design_lists_scripts_and_playbooks_together(preview):
+    page = log_in(preview, "vera").get("/scripts").data.decode()
+    assert "<h1 class=\"page-title\">Code</h1>" in page
+    assert 'href="/scripts/hello.py"' in page and 'href="/playbooks/site.yml"' in page
+    assert location_path(preview.get("/playbooks/")) == "/scripts"
+    assert preview.get("/playbooks/site.yml").status_code == 200
+
+
+def test_old_design_keeps_scripts_playbooks_and_templates_apart(client, data):
+    page = log_in(client, "admin").get("/scripts").data.decode()
+    assert "<h1 class=\"page-title\">Scripts</h1>" in page and "site.yml" not in page
+    assert client.get("/playbooks/").status_code == 200
+    page = client.get("/playbook_templates?mode=python").data.decode()
+    assert "Hello" in page and "Ping core" not in page

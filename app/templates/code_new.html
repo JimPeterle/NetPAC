@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{# Code page of the new design: Python scripts and Ansible playbooks in one list (see web/views/design.py) #}
+{% from "_file_list.html" import icon %}
+
+{% block title %}Code - NetPAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div class="page-header-content">
+        <h1 class="page-title">Code</h1>
+        <p class="page-subtitle">Python scripts and Ansible playbooks</p>
+    </div>
+    <div class="page-header-actions">
+        <div class="segmented" role="group" aria-label="Type">
+            {% for value, label in [('all', 'All'), ('python', 'Python'), ('ansible', 'Ansible')] %}
+            <button type="button" class="segmented-btn{{ ' active' if kind == value else '' }}" data-kind="{{ value }}">{{ label }}</button>
+            {% endfor %}
+        </div>
+        <div class="search-container relative">
+            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><input type="text" id="codeSearch" class="search-input pl-32" placeholder="Search files...">
+        </div>
+        {% if git_config.repo_url and can('operator') %}
+        <form action="{{ url_for('scripts.sync') }}" method="POST" class="m-0">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+            <button type="submit" class="action-button action-button-secondary" title="Git Pull: {{ git_config.repo_url }} @ {{ git_config.branch }}">Sync</button>
+        </form>
+        {% endif %}
+    </div>
+</div>
+
+<div class="content-card">
+    <div class="card-header">
+        <h3 class="card-title">Files</h3>
+        <span class="card-badge"><span id="codeCount">{{ files|length }}</span> Files</span>
+    </div>
+    <div class="card-body">
+        {% if files %}
+        <ul class="script-list" id="codeList">
+            {% for file in files %}
+            {% set python = file.kind == 'python' %}
+            <li class="script-item" data-kind="{{ file.kind }}" data-path="{{ file.path|lower }}">
+                <a href="{{ url_for('scripts.view', subpath=file.path) if python else url_for('playbooks.browse', subpath=file.path) }}" class="file-link">
+                    <span class="file-icon">{{ icon(file, 'Python script' if python else 'Playbook') }}</span>
+                    <span class="file-main">
+                        <span class="file-name">{{ file.path }}</span>
+                        <span class="file-meta">
+                            <span class="source-chip kind-chip kind-{{ file.kind }}">{{ 'Python' if python else 'Ansible' }}</span>
+                            {% if file.size is not none %}{{ file.size|filesize }}{% endif %}
+                        </span>
+                    </span>
+                    {% if file.modified %}<span class="file-date">{{ file.modified.strftime('%Y-%m-%d %H:%M') }}</span>{% endif %}
+                    <svg class="file-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+                </a>
+            </li>
+            {% endfor %}
+        </ul>
+        <div id="noCodeMatch" class="empty-state" style="display: none;">
+            <p class="empty-text">No file matches</p>
+        </div>
+        {% else %}
+        <div class="empty-state">
+            <h3 class="empty-title">No scripts or playbooks yet</h3>
+            <p class="empty-text">Sync a Git repository, or add .py files to /var/lib/netpac/scripts and .yml files to /var/lib/netpac/playbooks</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let kind = {{ kind|tojson }};
+const search = document.getElementById('codeSearch');
+
+// shows the files of the chosen type that contain the search text
+function filterCode() {
+    const text = search.value.trim().toLowerCase();
+    let shown = 0;
+    document.querySelectorAll('#codeList li').forEach(item => {
+        const match = (kind === 'all' || item.dataset.kind === kind) && item.dataset.path.includes(text);
+        item.style.display = match ? '' : 'none';
+        if (match) shown++;
+    });
+    document.getElementById('codeCount').textContent = shown;
+    const none = document.getElementById('noCodeMatch');
+    if (none) none.style.display = shown ? 'none' : '';
+}
+
+document.querySelectorAll('.segmented-btn[data-kind]').forEach(btn => {
+    btn.addEventListener('click', () => {
+        kind = btn.dataset.kind;
+        document.querySelectorAll('.segmented-btn[data-kind]').forEach(b => b.classList.toggle('active', b === btn));
+        const url = new URL(window.location);
+        if (kind === 'all') url.searchParams.delete('kind'); else url.searchParams.set('kind', kind);
+        history.replaceState(null, '', url);
+        filterCode();
+    });
+});
+search.addEventListener('input', filterCode);
+filterCode();
+</script>
+{% endblock %}

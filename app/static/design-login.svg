@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
 <defs>
 <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1b1d22"/><stop offset="1" stop-color="#101114"/></linearGradient>
-<radialGradient id="warm"><stop offset="0" stop-color="#ff8360" stop-opacity="0.30"/><stop offset="1" stop-color="#ff8360" stop-opacity="0"/></radialGradient>
+<radialGradient id="warm"><stop offset="0" stop-color="#6f9ad6" stop-opacity="0.30"/><stop offset="1" stop-color="#6f9ad6" stop-opacity="0"/></radialGradient>
 <radialGradient id="cold"><stop offset="0" stop-color="#5b7fd6" stop-opacity="0.26"/><stop offset="1" stop-color="#5b7fd6" stop-opacity="0"/></radialGradient>
 </defs>
 <rect width="1600" height="1000" fill="url(#bg)"/>
@@ -265,7 +265,7 @@
 <circle cx="1320" cy="479" r="2.5"/>
 <circle cx="-18" cy="834" r="2.5"/>
 </g>
-<g fill="#ff8360">
+<g fill="#6f9ad6">
 <circle cx="238" cy="-4" r="11" fill-opacity="0.16"/>
 <circle cx="238" cy="-4" r="4" fill-opacity="0.9"/>
 <circle cx="292" cy="232" r="11" fill-opacity="0.16"/>

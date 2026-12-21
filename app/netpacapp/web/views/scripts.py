@@ -6,7 +6,7 @@ import os
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
-from netpacapp.core.config import GIT_DIR, SCRIPTS_DIR
+from netpacapp.core.config import GIT_DIR, PLAYBOOK_EXTENSIONS, PLAYBOOKS_DIR, SCRIPTS_DIR
 from netpacapp.core.crypto import encryption
 from netpacapp.core.logs import exec_logger, logger, sanitize_log
 from netpacapp.core.paths import resolve_repo_path
@@ -18,6 +18,7 @@ from netpacapp.services.repo_files import file_entry, list_dir_entries, repo_fil
 from netpacapp.web.auth import audit, role_required, safe_back_url
 from netpacapp.web.forms import load_secret_choices
 from netpacapp.web.messages import error_excerpt
+from netpacapp.web.templating import new_design
 
 bp = Blueprint("scripts", __name__)
 
@@ -25,7 +26,7 @@ bp = Blueprint("scripts", __name__)
 @bp.route("/scripts")
 @login_required
 def index():
-    """Script overview with folders and all Python scripts."""
+    """Script overview with folders and all Python scripts; in the new design all scripts and playbooks."""
 
     if not os.path.isdir(SCRIPTS_DIR):
         logger.error(f"Script directory {SCRIPTS_DIR} does not exist")
@@ -36,6 +37,13 @@ def index():
         entries = sort_entries(entries + [file_entry(GIT_DIR, "git", "git", ('.py',))])
 
     all_scripts = repo_file_entries(SCRIPTS_DIR, ('.py',))
+    if new_design():
+        # the new design lists Python scripts and Ansible playbooks together as "Code"
+        playbooks = repo_file_entries(PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS)
+        files = [dict(entry, kind="python") for entry in all_scripts] + [dict(entry, kind="ansible") for entry in playbooks]
+        kind = request.args.get("kind")
+        return render_template("code_new.html", files=sorted(files, key=lambda f: f["path"].lower()),
+                               kind=kind if kind in ("python", "ansible") else "all", git_config=load_git_config())
 
     return render_template("scripts.html", entries=entries, git_config=load_git_config(), current_path="", all_scripts=all_scripts)
 

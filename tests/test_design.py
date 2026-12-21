@@ -4,7 +4,8 @@ import re
 from pathlib import Path
 
 APP = Path(__file__).parents[1] / "app"
-PREVIEW = {"_design.html", "_design_nav.html", "_design_filter.html", "dashboard_new.html"}
+PREVIEW = {"_design.html", "_design_nav.html", "_design_filter.html", "dashboard_new.html", "host_form_new.html",
+           "templates_new.html", "code_new.html"}
 
 
 def test_every_page_with_the_stylesheet_offers_the_preview():
@@ -41,7 +42,10 @@ def test_new_navigation_has_every_page_of_the_old_one():
     base = (APP / "templates" / "base.html").read_text()
     old = base[base.index('<nav class="sidebar-nav">'):base.index("</nav>")]
     new = (APP / "templates" / "_design_nav.html").read_text()
-    assert set(links.findall(old)) == set(links.findall(new))
+    # the code page of the new design lists the playbooks together with the scripts
+    code = (APP / "templates" / "code_new.html").read_text()
+    assert set(links.findall(old)) == set(links.findall(new)) | {"playbooks.browse"}
+    assert "url_for('playbooks.browse'" in code
 
 
 def test_pictures_of_the_new_design_exist():

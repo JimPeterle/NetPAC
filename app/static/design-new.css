@@ -1,4 +1,4 @@
-/* Preview of the new design (see web/views/design.py): neutral greys, orange accent, compact, lists as rows of cards.
+/* Preview of the new design (see web/views/design.py): neutral greys, muted blue accent, compact, lists as rows of cards.
    Loaded after styles.css and only in browsers that switched it on with /design/new; styles.css stays unchanged. */
 
 /* ============================================================
@@ -16,9 +16,9 @@
     --bg-code:        #1c1c1c;
     --bg-overlay:     rgba(20,20,20,0.45);
 
-    --accent:         #cf4520;
-    --accent-dim:     rgba(234,88,42,0.1);
-    --accent-hover:   #b53a19;
+    --accent:         #3567a8;
+    --accent-dim:     rgba(53,103,168,0.1);
+    --accent-hover:   #2b5690;
     --accent-contrast: #ffffff;
     --blue:           #3563c9;
     --blue-dim:       rgba(53,99,201,0.1);
@@ -29,7 +29,7 @@
     --success:        #1f7a4d;
     --success-dim:    rgba(31,122,77,0.11);
     --success-contrast: #ffffff;
-    --chart-primary:  #f0764f;
+    --chart-primary:  #6b93c9;
 
     --text-primary:   #242424;
     --text-secondary: #525252;
@@ -66,10 +66,10 @@
     --bg-code:        #111111;
     --bg-overlay:     rgba(0,0,0,0.65);
 
-    --accent:         #ff8360;
-    --accent-dim:     rgba(255,131,96,0.14);
-    --accent-hover:   #ff9b7e;
-    --accent-contrast: #1d0f0a;
+    --accent:         #86a9d9;
+    --accent-dim:     rgba(134,169,217,0.15);
+    --accent-hover:   #a0bde3;
+    --accent-contrast: #0e1724;
     --blue:           #82a9f7;
     --blue-dim:       rgba(130,169,247,0.14);
     --danger:         #f47c9b;
@@ -79,7 +79,7 @@
     --success:        #5cc88f;
     --success-dim:    rgba(92,200,143,0.13);
     --success-contrast: #0d1a13;
-    --chart-primary:  #ff8360;
+    --chart-primary:  #86a9d9;
 
     --text-primary:   #ededed;
     --text-secondary: #c2c2c2;
@@ -503,7 +503,7 @@
     opacity: 0.55;
 }
 
-/* Names in the dashboard lists: orange is for actions */
+/* Names in the dashboard lists: blue is for actions */
 .data-table td[style*="color: var(--accent)"] {
     color: var(--text-primary) !important;
 }
@@ -820,6 +820,57 @@ html {
     color: var(--accent);
 }
 
+/* Host page: one form for name, groups and variables */
+.host-form .card-body.p-30 .form-group {
+    max-width: 520px;
+}
+
+.host-form-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.host-form-netbox {
+    max-width: 520px;
+    margin: 16px 0 0;
+}
+
+.host-form-groups {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 8px;
+}
+
+.host-form-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.host-form-group:has(input:checked) {
+    border-color: var(--accent);
+    background: var(--accent-dim);
+}
+
+.host-form-group span:first-of-type {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.host-form-group .badge-accent {
+    margin-left: auto;
+}
+
 /* ============================================================
    SETTINGS: MENU AT THE LEFT
    ============================================================ */
@@ -1098,4 +1149,181 @@ a.dash-figure:hover,
     .dash-columns {
         grid-template-columns: minmax(0, 1fr);
     }
+}
+
+/* Python and Ansible next to each other (templates and code page) */
+.kind-chip {
+    margin-left: 0;
+}
+
+.kind-python {
+    background: var(--accent-dim);
+    color: var(--accent);
+}
+
+.kind-ansible {
+    background: var(--bg-table-head);
+    color: var(--text-secondary);
+    box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.file-meta .kind-chip {
+    margin-right: 6px;
+}
+
+.tpl-name {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.tpl-file {
+    display: inline-block;
+    max-width: 170px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+    padding: 0.2rem 0.45rem;
+    border-radius: 4px;
+    background: var(--bg-table-head);
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+}
+
+.tpl-muted {
+    color: var(--text-muted);
+    font-size: 0.875rem;
+}
+
+.tpl-actions {
+    display: flex;
+    gap: 0.5rem;
+    justify-content: flex-end;
+    margin: 0;
+}
+
+.tpl-dry-run {
+    border-color: var(--warning);
+    color: var(--warning);
+    background: var(--warning-dim);
+}
+
+.tpl-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    justify-content: center;
+    align-items: center;
+    overflow-y: auto;
+    background: rgba(0, 0, 0, 0.5);
+}
+
+.tpl-dialog {
+    width: 90%;
+    max-width: 600px;
+    margin: 2rem auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg-card);
+    box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);
+}
+
+.tpl-dialog-small {
+    max-width: 520px;
+}
+
+.tpl-dialog-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.tpl-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1.5rem;
+}
+
+.tpl-dialog-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding: 1rem 1.5rem;
+    border-top: 1px solid var(--border);
+    border-radius: 0 0 12px 12px;
+    background: var(--bg-table-head);
+}
+
+.tpl-hint {
+    display: block;
+    margin-bottom: 8px;
+}
+
+.tpl-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 8px;
+    font-weight: normal;
+    cursor: pointer;
+}
+
+.tpl-check-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.tpl-dropdown {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 1000;
+    max-height: 220px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-card);
+    box-shadow: var(--shadow-md);
+}
+
+.tpl-dropdown .dropdown-item:hover {
+    background: var(--accent-dim);
+}
+
+.tpl-warning {
+    margin-bottom: 1rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--warning);
+    border-radius: 8px;
+    background: var(--warning-dim);
+    color: var(--text-primary);
+}
+
+.templates-table th {
+    white-space: nowrap;
+}
+
+.templates-table td:first-child {
+    min-width: 170px;
+}
+
+.templates-table .btn-compact {
+    padding: 0.35rem 0.6rem;
+}
+
+.tpl-name .kind-chip {
+    margin-left: 6px;
+}
+
+.templates-table th,
+.templates-table td {
+    padding-left: 10px;
+    padding-right: 10px;
+}
+
+.templates-table td:last-child {
+    white-space: nowrap;
 }

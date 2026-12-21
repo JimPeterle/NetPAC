@@ -14,6 +14,7 @@ from netpacapp.services.survey import parse_template_fields
 from netpacapp.services.templates import build_template_job, load_template_fields, save_template_fields
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.forms import load_secret_choices, parse_playbook_target
+from netpacapp.web.templating import new_design
 
 bp = Blueprint("templates", __name__)
 
@@ -21,23 +22,37 @@ bp = Blueprint("templates", __name__)
 @bp.route("/playbook_templates")
 @login_required
 def index():
-    """Lists the templates of the current mode (Python scripts or Ansible playbooks)."""
+    """Lists the templates of the current mode (Python scripts or Ansible playbooks); the new design lists all."""
+
+    if new_design():
+        # the new design shows Python and Ansible templates in one list
+        return render_template("templates_new.html", templates=load_templates(None), secrets=load_secret_choices(),
+                               scripts=list_repo_files(SCRIPTS_DIR, ('.py',)),
+                               playbooks=list_repo_files(PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS))
 
     mode = request.args.get("mode", "python")
     if mode not in ("python", "ansible"):
         mode = "python"
+    files = list_repo_files(SCRIPTS_DIR, ('.py',)) if mode == "python" else list_repo_files(PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS)
+    return render_template("playbook_templates.html", templates=load_templates(mode), mode=mode,
+                           playbooks=files, secrets=load_secret_choices())
+
+
+def load_templates(job_type):
+    """Returns the templates of one type ("python" or "ansible", None for all) with fields, schedules and workflows."""
 
     conn = get_db()
     cur = conn.cursor()
     try:
         cur.execute("""
             SELECT template_id, name, description, playbook_path, target, extra_vars, secret_1, secret_2, secret_3,
-                   created_at, created_by, script_args, use_venv, forks
-            FROM playbook_templates WHERE COALESCE(job_type, 'ansible') = %s ORDER BY name
-        """, (mode,))
+                   created_at, created_by, script_args, use_venv, forks, COALESCE(job_type, 'ansible')
+            FROM playbook_templates WHERE %s IS NULL OR COALESCE(job_type, 'ansible') = %s ORDER BY name
+        """, (job_type, job_type))
         rows = cur.fetchall()
         templates = [dict(zip(['template_id', 'name', 'description', 'playbook_path', 'target', 'extra_vars', 'secret_1',
-                               'secret_2', 'secret_3', 'created_at', 'created_by', 'script_args', 'use_venv', 'forks'], row)) for row in rows]
+                               'secret_2', 'secret_3', 'created_at', 'created_by', 'script_args', 'use_venv', 'forks',
+                               'job_type'], row)) for row in rows]
         cur.execute("SELECT template_id, job_id, schedule_expression FROM schedule_jobs WHERE template_id IS NOT NULL")
         schedules_by_template = {}
         for template_id, job_id, expression in cur.fetchall():
@@ -56,10 +71,7 @@ def index():
     finally:
         cur.close()
         conn.close()
-
-    files = list_repo_files(SCRIPTS_DIR, ('.py',)) if mode == "python" else list_repo_files(PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS)
-    return render_template("playbook_templates.html", templates=templates, mode=mode,
-                           playbooks=files, secrets=load_secret_choices())
+    return templates
 
 
 def parse_template_form(form):
