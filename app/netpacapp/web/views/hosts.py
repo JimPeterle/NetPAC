@@ -12,7 +12,6 @@ from netpacapp.services.host_vars import group_vars, host_vars_text, load_host_v
 from netpacapp.services.netbox import NETBOX_SYNC_LOCK, NetBoxSaveError, load_netbox_settings, sync_netbox
 from netpacapp.services.netbox_sync import NetBoxError, load_data, netbox_vars, parse_platform_map
 from netpacapp.web.auth import audit, role_required, safe_back_url
-from netpacapp.web.templating import new_design
 
 bp = Blueprint("hosts", __name__)
 
@@ -46,12 +45,6 @@ def host_page_netbox(hosts):
     return {"netbox_info": {row[0]: load_data(row[6]) for row in hosts if row[4] == "netbox"},
             "netbox_enabled": config["enabled"], "netbox_last_sync": config["last_sync_at"],
             "netbox_last_result": config["last_sync_result"]}
-
-
-def host_list_template():
-    """Returns the template of the host list: in the new design with the details of a host at the right."""
-
-    return "hosts_new.html" if new_design() else "hosts.html"
 
 
 @bp.route("/hosts/<int:group_id>")
@@ -95,7 +88,7 @@ def by_group(group_id):
         cur.close()
         conn.close()
 
-    return render_template(host_list_template(), hosts=all_hosts, host_groups=host_groups, filtered_group=group_name,
+    return render_template("hosts.html", hosts=all_hosts, host_groups=host_groups, filtered_group=group_name,
                            available_groups=available_groups, **host_page_netbox(all_hosts))
 
 
@@ -133,22 +126,6 @@ def load_host_page(hostname):
             "vars_text": host_vars_text(row[5]), "effective": effective}
 
 
-def load_host_jobs(hostname, limit=8):
-    """Returns the latest jobs that ran on a host; jobs keep their hosts as one name per line."""
-
-    conn = get_db()
-    cur = conn.cursor()
-    try:
-        cur.execute("""
-            SELECT job_id, script_name, status, started_at FROM history_jobs
-            WHERE FIND_IN_SET(%s, REPLACE(resolved_hosts, %s, ',')) ORDER BY job_id DESC LIMIT %s
-        """, (hostname, "\n", limit))
-        return [dict(zip(("job_id", "name", "status", "started_at"), row)) for row in cur.fetchall()]
-    finally:
-        cur.close()
-        conn.close()
-
-
 @bp.route("/host/<hostname>")
 @login_required
 def detail(hostname):
@@ -157,8 +134,6 @@ def detail(hostname):
     data = load_host_page(hostname)
     if data is None:
         abort(404)
-    if new_design() and request.args.get("part") == "panel":
-        return render_template("_design_host_panel.html", **data, jobs=load_host_jobs(data["host"]["hostname"]))
     return render_template("host.html", **data)
 
 
@@ -211,7 +186,7 @@ def index():
     cur.close()
     conn.close()
 
-    return render_template(host_list_template(), hosts=all_hosts, host_groups=host_groups, available_groups=available_groups,
+    return render_template("hosts.html", hosts=all_hosts, host_groups=host_groups, available_groups=available_groups,
                            **host_page_netbox(all_hosts))
 
 

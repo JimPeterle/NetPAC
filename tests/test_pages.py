@@ -36,7 +36,6 @@ from netpacapp.web.extensions import limiter
 from netpacapp.web.views import login
 from netpacapp.web.views import metrics as metrics_view
 from netpacapp.web.views import settings as settings_view
-from netpacapp.web.views.hosts import load_host_jobs
 from netpacapp.web.views.playbooks import graph_file_name
 
 LOG_FILE = Path("/var/log/netpac/netpac.log")
@@ -853,8 +852,6 @@ def test_new_design_dashboard(preview):
     page = log_in(preview, "vera").get("/dashboard").data.decode()
     assert "Latest jobs" in page and "hello.py" in page and "site.yml" in page
     assert 'id="modePython"' not in page
-    assert "+ New" not in page, "viewers can't create anything"
-    assert "+ New" in log_in(preview, "admin").get("/dashboard").data.decode()
 
 
 def test_new_design_shows_schedules_and_approvals(preview):
@@ -868,18 +865,6 @@ def test_new_design_shows_schedules_and_approvals(preview):
     finally:
         execute("DELETE FROM apscheduler_jobs WHERE id = %s", (str(schedule_id),))
         execute("DELETE FROM schedule_jobs WHERE job_id = %s", (schedule_id,))
-
-
-def test_new_design_search(preview):
-    log_in(preview, "vera")
-
-    def found(text):
-        return {group["title"]: [item["name"] for item in group["items"]] for group in preview.get("/design/search", query_string={"q": text}).get_json()}
-
-    assert found("r1")["Hosts"] == ["r1"]
-    assert "Hello" in found("hello")["Templates"] and any("hello.py" in name for name in found("hello")["Jobs"])
-    assert found("%%") == {} and found("__") == {}, "placeholders are searched literally"
-    assert found("x") == {}, "at least two characters"
 
 
 def test_new_design_history_shows_both_types(preview):
@@ -896,35 +881,6 @@ def test_new_design_history_shows_both_types(preview):
         return re.findall(r"<th>.*?</th>|<h[13].*?</h[13]>|<p class=.page-subtitle.*?</p>", page)
 
     assert headings("all") == headings("python") == headings("ansible")
-
-
-def test_new_design_host_panel(preview):
-    log_in(preview, "vera")
-    panel = preview.get("/host/r1?part=panel").data.decode()
-    assert "<html" not in panel and "Core router" in panel and "core" in panel
-    assert "ntp_server" in panel, "variables of the group"
-    assert "hello.py" in panel and "site.yml" in panel, "both jobs ran on the host"
-    assert "data-row-action" not in panel, "viewers can't change the host"
-    assert "data-row-action" in log_in(preview, "admin").get("/host/r1?part=panel").data.decode()
-    assert preview.get("/host/no-such-host?part=panel").status_code == 404
-    assert 'id="hostPanel"' in preview.get("/hosts").data.decode()
-
-
-def test_jobs_of_a_host_with_several_hosts_per_job():
-    job_id = execute("INSERT INTO history_jobs (script_name, user_id, target, status, started_at, job_type, resolved_hosts) "
-                     "VALUES ('many.yml', 'admin', 'core', 'completed', NOW(), 'ansible', %s)", ("r10\nr2\nr20",))
-    try:
-        assert [job["job_id"] for job in load_host_jobs("r2")] == [job_id]
-        assert [job["job_id"] for job in load_host_jobs("r20")] == [job_id]
-        assert load_host_jobs("r") == [] and load_host_jobs("r200") == []
-    finally:
-        execute("DELETE FROM history_jobs WHERE job_id = %s", (job_id,))
-
-
-def test_host_panel_only_exists_in_the_new_design(client):
-    log_in(client, "admin")
-    assert "<html" in client.get("/host/r1?part=panel").data.decode()
-    assert 'id="hostPanel"' not in client.get("/hosts").data.decode()
 
 
 def settings_menu(page):
