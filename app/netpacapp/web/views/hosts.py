@@ -12,6 +12,7 @@ from netpacapp.services.host_vars import group_vars, host_vars_text, load_host_v
 from netpacapp.services.netbox import NETBOX_SYNC_LOCK, NetBoxSaveError, load_netbox_settings, sync_netbox
 from netpacapp.services.netbox_sync import NetBoxError, load_data, netbox_vars, parse_platform_map
 from netpacapp.web.auth import audit, role_required, safe_back_url
+from netpacapp.web.templating import new_design
 
 bp = Blueprint("hosts", __name__)
 
@@ -134,7 +135,146 @@ def detail(hostname):
     data = load_host_page(hostname)
     if data is None:
         abort(404)
+    if new_design() and current_user.has_role("operator"):
+        # the new design edits everything of a host on this page
+        return render_host_form(data)
     return render_template("host.html", **data)
+
+
+# --------------------
+#   Host page of the new design: name, description, active, groups and variables in one form
+# --------------------
+def load_group_choices():
+    """Returns all groups as (id, name, has variables)."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT group_id, name, ansible_vars FROM host_groups ORDER BY name")
+        return [(group_id, name, bool(variables)) for group_id, name, variables in cur.fetchall()]
+    finally:
+        cur.close()
+        conn.close()
+
+
+def read_host_form(form):
+    """Returns the values of the host form."""
+
+    return {"hostname": form.get("hostname", "").strip(), "description": form.get("description", "").strip(),
+            "is_active": form.get("is_active") == "on", "group_ids": {int(g) for g in form.getlist("group_ids") if g.isdigit()},
+            "vars_text": form.get("host_vars", "").replace("\r\n", "\n").strip()}
+
+
+def render_host_form(data=None, form=None):
+    """Shows the host form: data of an existing host (or None for a new one), form values after an error."""
+
+    if form is None:
+        form = {"hostname": "", "description": "", "is_active": True, "group_ids": set(), "vars_text": ""}
+        if data:
+            form = {"hostname": data["host"]["hostname"], "description": data["host"]["description"],
+                    "is_active": data["host"]["is_active"], "group_ids": {group_id for group_id, _ in data["groups"]},
+                    "vars_text": data["vars_text"]}
+    return render_template("host_form_new.html", **(data or {"host": None, "netbox": None, "effective": []}),
+                           form=form, group_choices=load_group_choices())
+
+
+def save_host(cur, host_id, form, from_netbox=False):
+    """Writes the host form (host_id None: a new host); returns an error message or None."""
+
+    _, error = parse_host_vars(form["vars_text"])
+    if error:
+        return error
+    if not from_netbox:
+        error = validate_hostname(form["hostname"])
+        if error:
+            return error
+        cur.execute("SELECT COUNT(*) FROM hosts WHERE hostname = %s AND host_id <> %s", (form["hostname"], host_id or 0))
+        if cur.fetchone()[0]:
+            return f"Host '{form['hostname']}' already exists"
+    cur.execute("SELECT group_id FROM host_groups")
+    group_ids = form["group_ids"] & {row[0] for row in cur.fetchall()}
+
+    if host_id is None:
+        cur.execute("INSERT INTO hosts (hostname, type, description, is_active, host_vars) VALUES (%s, 'netpac', %s, %s, %s)",
+                    (form["hostname"], form["description"], form["is_active"], form["vars_text"] or None))
+        host_id = cur.lastrowid
+    elif from_netbox:
+        cur.execute("UPDATE hosts SET is_active = %s, host_vars = %s WHERE host_id = %s",
+                    (form["is_active"], form["vars_text"] or None, host_id))
+    else:
+        cur.execute("UPDATE hosts SET hostname = %s, description = %s, is_active = %s, host_vars = %s WHERE host_id = %s",
+                    (form["hostname"], form["description"], form["is_active"], form["vars_text"] or None, host_id))
+    cur.execute("DELETE FROM host_group_membership WHERE host_id = %s", (host_id,))
+    for group_id in sorted(group_ids):
+        cur.execute("INSERT INTO host_group_membership (host_id, group_id) VALUES (%s, %s)", (host_id, group_id))
+    return None
+
+
+def write_host_form(host_id, form, from_netbox=False):
+    """Saves the host form in one transaction; returns an error message or None."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        conn.begin()
+        error = save_host(cur, host_id, form, from_netbox)
+        if error:
+            conn.rollback()
+            return error
+        conn.commit()
+        return None
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"Error saving host '{sanitize_log(form['hostname'])}': {type(e).__name__}: {sanitize_log(e)}")
+        return "Error saving the host"
+    finally:
+        cur.close()
+        conn.close()
+
+
+@bp.route("/host/<hostname>", methods=["POST"])
+@login_required
+@role_required("operator")
+def save(hostname):
+    """Saves name, description, active, groups and variables of a host (host page of the new design)."""
+
+    data = load_host_page(hostname)
+    if data is None:
+        abort(404)
+    form = read_host_form(request.form)
+    from_netbox = data["host"]["type"] == "netbox"
+    if from_netbox:
+        # NetBox hosts keep the name and description from NetBox
+        form.update(hostname=data["host"]["hostname"], description=data["host"]["description"])
+    error = write_host_form(data["host"]["id"], form, from_netbox)
+    if error:
+        flash(error, "danger")
+        return render_host_form(data, form)
+
+    logger.info(f"Host '{sanitize_log(hostname)}' saved (now '{sanitize_log(form['hostname'])}', groups {sanitize_log(sorted(form['group_ids']))}) by {current_user.id}")
+    audit("host.update", hostname, f"now: {form['hostname']}, active: {form['is_active']}, groups: {sorted(form['group_ids'])}, variables")
+    flash(f"Host '{form['hostname']}' saved", "success")
+    return redirect(url_for("hosts.detail", hostname=form["hostname"]))
+
+
+@bp.route("/hosts/new", methods=["GET", "POST"])
+@login_required
+@role_required("operator")
+def new():
+    """Page to add a host (new design); the old design adds hosts in a dialog."""
+
+    if request.method == "GET":
+        return render_host_form()
+    form = read_host_form(request.form)
+    error = write_host_form(None, form)
+    if error:
+        flash(error, "danger")
+        return render_host_form(None, form)
+
+    logger.info(f"Host '{sanitize_log(form['hostname'])}' added with groups {sanitize_log(sorted(form['group_ids']))} by {current_user.id}")
+    audit("host.create", form["hostname"], f"groups: {sorted(form['group_ids'])}")
+    flash(f"Host '{form['hostname']}' added", "success")
+    return redirect(url_for("hosts.index"))
 
 
 @bp.route("/host/<hostname>/vars", methods=["POST"])

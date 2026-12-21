@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{# Host page of the new design: everything of a host in one form (see web/views/design.py) #}
+
+{% set locked = host and host.type == 'netbox' %}
+{% block title %}{{ host.hostname if host else 'Add Host' }} - NetPAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div class="page-header-content">
+        <h1 class="page-title">
+            {{ host.hostname if host else 'Add Host' }}
+            {% if host %}
+                {% if host.type == 'netbox' %}
+                    {% if host.missing %}<span class="source-chip source-missing">Not in NetBox</span>{% else %}<span class="source-chip source-netbox">NetBox</span>{% endif %}
+                {% else %}<span class="source-chip source-netpac">NetPAC</span>{% endif %}
+            {% endif %}
+        </h1>
+        <p class="page-subtitle">{{ 'Name, groups and variables of the host' if host else 'A new host with its groups and variables' }}</p>
+    </div>
+    <div class="page-header-actions">
+        <a href="{{ url_for('hosts.index') }}" class="action-button action-button-secondary">Cancel</a>
+        <button type="submit" form="hostForm" class="action-button action-button-primary">{{ 'Save' if host else 'Add Host' }}</button>
+    </div>
+</div>
+
+<form id="hostForm" method="POST" action="{{ url_for('hosts.save', hostname=host.hostname) if host else url_for('hosts.new') }}" class="host-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="content-card mt-0">
+        <div class="card-header">
+            <h3 class="card-title">Host</h3>
+        </div>
+        <div class="card-body p-30">
+            {% if locked %}
+            <p class="form-hint mt-0">Name and description come from NetBox — change them there.{% if host.missing %} This host is no longer in NetBox (or no longer matches the filter); jobs skip it.{% endif %}</p>
+            {% endif %}
+            <div class="form-group mb-16">
+                <label class="form-label" for="hostname">Hostname</label>
+                <input type="text" id="hostname" name="hostname" class="form-input{{ ' input-locked' if locked else '' }}" value="{{ form.hostname }}"
+                       maxlength="255" pattern="[A-Za-z0-9][A-Za-z0-9._:\-]*" title="Letters, numbers, dots, colons, dashes and underscores — no spaces"
+                       {{ 'readonly' if locked else 'required' }}{{ '' if host else ' autofocus' }}>
+            </div>
+            <div class="form-group mb-16">
+                <label class="form-label" for="description">Description</label>
+                <input type="text" id="description" name="description" class="form-input{{ ' input-locked' if locked else '' }}" value="{{ form.description }}"
+                       placeholder="Maybe the DNS name as information"{{ ' readonly' if locked else '' }}>
+            </div>
+            <label class="host-form-check">
+                <input type="checkbox" name="is_active" class="checkbox"{{ ' checked' if form.is_active }}>
+                Active — inactive hosts are skipped by jobs
+            </label>
+            {% if netbox %}
+            <dl class="netbox-details host-form-netbox">
+                <dt>Type</dt><dd>{{ 'Virtual machine' if netbox.kind == 'vm' else 'Device' }}</dd>
+                {% for label, value in [('Status', netbox.status), ('Site', netbox.site), ('Role', netbox.role), ('Platform', netbox.platform), ('OOB IP', netbox.oob_ip), ('Primary IP', netbox.primary_ip)] if value %}
+                <dt>{{ label }}</dt><dd>{{ value }}</dd>
+                {% endfor %}
+                {% if netbox.url and (netbox.url.startswith('https://') or netbox.url.startswith('http://')) %}
+                <dt>NetBox</dt><dd><a href="{{ netbox.url }}" target="_blank" rel="noopener noreferrer">Open in NetBox</a></dd>
+                {% endif %}
+            </dl>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="content-card mt-1_5rem">
+        <div class="card-header">
+            <h3 class="card-title">Groups</h3>
+            <span class="card-badge" id="groupCount">{{ form.group_ids|length }} selected</span>
+        </div>
+        <div class="card-body p-30">
+            {% if group_choices %}
+            <div class="host-form-groups">
+                {% for group_id, name, has_vars in group_choices %}
+                <label class="host-form-group">
+                    <input type="checkbox" name="group_ids" value="{{ group_id }}" class="checkbox"{{ ' checked' if group_id in form.group_ids }}>
+                    <span>{{ name }}</span>
+                    {% if has_vars %}<span class="badge-accent" title="The group has Ansible variables">vars</span>{% endif %}
+                </label>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="form-hint m-0">No groups exist yet. <a href="{{ url_for('groups.index') }}">Create one first</a>.</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="content-card mt-1_5rem">
+        <div class="card-header">
+            <h3 class="card-title">Variables</h3>
+        </div>
+        <div class="card-body p-30">
+            <p class="form-hint mt-0">
+                Ansible variables of this host in YAML: <code>name: value</code>, lists and nested values are possible.
+                They override the variables of the groups{% if netbox %} and the values from NetBox{% endif %}.
+            </p>
+            <textarea name="host_vars" id="hostVarsEditor" class="form-input host-vars-editor" spellcheck="false"
+                      rows="{{ [form.vars_text.count('\n') + 3, 12]|max }}"
+                      placeholder="ansible_port: 2222&#10;ntp_servers:&#10;  - 10.0.0.1&#10;  - 10.0.0.2">{{ form.vars_text }}</textarea>
+        </div>
+    </div>
+</form>
+
+{% if host %}
+<div class="content-card mt-1_5rem">
+    <div class="card-header">
+        <h3 class="card-title">Effective variables</h3>
+        {% if effective %}
+        <input type="text" id="effectiveSearch" class="search-input" placeholder="Search variables..." style="max-width: 16rem;">
+        {% endif %}
+    </div>
+    <div class="card-body p-0">
+        {% if effective %}
+        <table class="data-table">
+            <thead>
+                <tr><th>Variable</th><th>Value</th><th>From</th></tr>
+            </thead>
+            <tbody id="effectiveList">
+                {% for item in effective %}
+                <tr>
+                    <td style="font-weight: 600; white-space: nowrap;">{{ item.name }}</td>
+                    <td><code class="var-value">{{ item.value }}</code></td>
+                    <td class="nowrap">
+                        {{ item.source }}
+                        {% if item.overridden %}<div class="form-hint m-0">overrides {{ item.overridden|join(', ') }}</div>{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="host-empty card-head-plain">No variables from groups{% if netbox %}, NetBox{% endif %} or this host.</p>
+        {% endif %}
+        <p class="form-hint" style="padding: 0.75rem 1.5rem 1rem 1.5rem; margin: 0;">
+            What Ansible gets for this host, as saved. Extra Vars and survey values of a run override these.
+        </p>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    const editor = document.getElementById('hostVarsEditor');
+    // YAML is indented with spaces: Tab inserts two spaces instead of leaving the field
+    editor.addEventListener('keydown', event => {
+        if (event.key !== 'Tab' || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+        event.preventDefault();
+        editor.setRangeText('  ', editor.selectionStart, editor.selectionEnd, 'end');
+    });
+
+    const groups = document.querySelectorAll('.host-form-group input');
+    groups.forEach(box => box.addEventListener('change', () => {
+        document.getElementById('groupCount').textContent = `${[...groups].filter(b => b.checked).length} selected`;
+    }));
+
+    // Ask before leaving the page with unsaved changes
+    const form = document.getElementById('hostForm');
+    const saved = new FormData(form);
+    const changed = () => [...new FormData(form)].join('\n') !== [...saved].join('\n') || [...saved].length !== [...new FormData(form)].length;
+    let leaving = false;
+    form.addEventListener('submit', () => { leaving = true; });
+    window.addEventListener('beforeunload', event => {
+        if (!leaving && changed()) event.preventDefault();
+    });
+
+    const search = document.getElementById('effectiveSearch');
+    if (search) {
+        search.addEventListener('input', () => {
+            const text = search.value.toLowerCase();
+            document.querySelectorAll('#effectiveList tr').forEach(row => {
+                row.style.display = row.innerText.toLowerCase().includes(text) ? '' : 'none';
+            });
+        });
+    }
+</script>
+{% endblock %}

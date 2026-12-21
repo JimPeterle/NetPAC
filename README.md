@@ -1,4 +1,4 @@
-# NetPAC - Network Python & Ansible Center
+# NetPAC - Network Python Ansible Center
 
 <p align="center">
   <a href="docs/install-setup.md"><img src="https://img.shields.io/badge/platform-Linux%20(Ubuntu%20%7C%20Debian)-E95420?logo=ubuntu&logoColor=white" alt="Platform: Linux (Ubuntu | Debian)"></a>

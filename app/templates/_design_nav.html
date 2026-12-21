@@ -13,13 +13,9 @@
         <svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><polyline points="14 3 14 8 19 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
         <span class="sidebar-text">Templates</span>
     </a>
-    <a href="{{ url_for('scripts.index') }}" class="sidebar-link {% if request.endpoint in ['scripts.index', 'scripts.view', 'scripts.run'] %}active{% endif %}" title="Scripts">
+    <a href="{{ url_for('scripts.index') }}" class="sidebar-link {% if request.endpoint in ['scripts.index', 'scripts.view', 'scripts.run', 'playbooks.browse', 'playbooks.view_graph'] %}active{% endif %}" title="Code">
         <svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="8 7 3 12 8 17"/><polyline points="16 7 21 12 16 17"/><line x1="14" y1="4" x2="10" y2="20"/></svg>
-        <span class="sidebar-text">Scripts</span>
-    </a>
-    <a href="{{ url_for('playbooks.browse') }}" class="sidebar-link {% if request.endpoint in ['playbooks.browse', 'playbooks.view_graph'] %}active{% endif %}" title="Playbooks">
-        <svg class="sidebar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="10 8.5 15.5 12 10 15.5 10 8.5"/></svg>
-        <span class="sidebar-text">Playbooks</span>
+        <span class="sidebar-text">Code</span>
     </a>
     <div class="sidebar-section"><span class="sidebar-text">Runs</span></div>
     <a href="{{ url_for('history.index') }}" class="sidebar-link {% if request.endpoint in ['history.index', 'history.detail'] %}active{% endif %}" title="History">

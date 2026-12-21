@@ -25,6 +25,7 @@ from netpacapp.services.repo_files import file_entry, list_dir_entries, repo_fil
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.forms import load_secret_choices
 from netpacapp.web.messages import error_excerpt
+from netpacapp.web.templating import new_design
 
 bp = Blueprint("playbooks", __name__)
 
@@ -40,6 +41,10 @@ def browse(subpath):
     if target is None:
         logger.warning(f"Path traversal attempt detected: {sanitize_log(subpath)}")
         abort(403)
+
+    if subpath == "" and new_design():
+        # the new design shows playbooks on the code page together with the scripts
+        return redirect(url_for("scripts.index", kind="ansible"))
 
     if subpath == "" and not os.path.isdir(target):
         logger.error(f"Playbook directory {sanitize_log(target)} does not exist")
