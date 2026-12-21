@@ -1,6 +1,32 @@
 {% extends "base.html" %}
 {# Code page of the new design: Python scripts and Ansible playbooks in one list (see web/views/design.py) #}
-{% from "_file_list.html" import icon %}
+{% from "_file_list.html" import icon, back_row %}
+
+{% macro code_row(entry, label=None) %}
+{% set python = entry.kind == 'python' %}
+<li class="script-item"{% if not entry.is_dir %} data-kind="{{ entry.kind }}"{% endif %} data-path="{{ entry.path|lower }}">
+    {% if entry.is_dir %}
+    <a href="{{ url_for('scripts.index', path=entry.path) }}" class="file-link folder-link">
+    {% else %}
+    <a href="{{ url_for('scripts.view', subpath=entry.path) if python else url_for('playbooks.browse', subpath=entry.path) }}" class="file-link">
+    {% endif %}
+        <span class="file-icon{{ ' file-icon-folder' if entry.is_dir else '' }}">{{ icon(entry, 'Python script' if python else 'Playbook') }}</span>
+        <span class="file-main">
+            <span class="file-name">{{ label or entry.name }}</span>
+            <span class="file-meta">
+                {% if entry.is_dir %}
+                {{ 'Git repository' if entry.path == 'git' else 'Folder' }}{% if entry.count is not none %} · {{ entry.count }} {{ 'item' if entry.count == 1 else 'items' }}{% endif %}
+                {% else %}
+                <span class="source-chip kind-chip kind-{{ entry.kind }}">{{ 'Python' if python else 'Ansible' }}</span>
+                {% if entry.size is not none %}{{ entry.size|filesize }}{% endif %}
+                {% endif %}
+            </span>
+        </span>
+        {% if entry.modified %}<span class="file-date">{{ entry.modified.strftime('%Y-%m-%d %H:%M') }}</span>{% endif %}
+        <svg class="file-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
+    </a>
+</li>
+{% endmacro %}
 
 {% block title %}Code - NetPAC{% endblock %}
 
@@ -30,28 +56,35 @@
 
 <div class="content-card">
     <div class="card-header">
-        <h3 class="card-title">Files</h3>
-        <span class="card-badge"><span id="codeCount">{{ files|length }}</span> Files</span>
+        <div>
+            {% if current_path %}
+            <div class="hint-muted">
+                <a href="{{ url_for('scripts.index') }}" class="text-muted-alt folder-link">Code</a>
+                {% set ns = namespace(path='') %}
+                {% for part in current_path.split('/') %}
+                {% set ns.path = ns.path ~ '/' ~ part if ns.path else part %}
+                <span class="mx-0_25rem">›</span>
+                <a href="{{ url_for('scripts.index', path=ns.path) }}" class="text-muted-alt folder-link">{{ part }}</a>
+                {% endfor %}
+            </div>
+            {% endif %}
+            <h3 class="card-title">{{ current_path.rsplit('/', 1)[-1] if current_path else 'Files' }}</h3>
+        </div>
+        <span class="card-badge"><span id="codeCount">{{ entries|length }}</span> Entries</span>
     </div>
     <div class="card-body">
-        {% if files %}
-        <ul class="script-list" id="codeList">
+        {% if entries or files %}
+        <ul class="script-list" id="folderList">
+            {% if current_path %}
+            {{ back_row(url_for('scripts.index', path=current_path.rsplit('/', 1)[0] if '/' in current_path else None)) }}
+            {% endif %}
+            {% for entry in entries %}
+            {{ code_row(entry) }}
+            {% endfor %}
+        </ul>
+        <ul class="script-list" id="codeList" style="display: none;">
             {% for file in files %}
-            {% set python = file.kind == 'python' %}
-            <li class="script-item" data-kind="{{ file.kind }}" data-path="{{ file.path|lower }}">
-                <a href="{{ url_for('scripts.view', subpath=file.path) if python else url_for('playbooks.browse', subpath=file.path) }}" class="file-link">
-                    <span class="file-icon">{{ icon(file, 'Python script' if python else 'Playbook') }}</span>
-                    <span class="file-main">
-                        <span class="file-name">{{ file.path }}</span>
-                        <span class="file-meta">
-                            <span class="source-chip kind-chip kind-{{ file.kind }}">{{ 'Python' if python else 'Ansible' }}</span>
-                            {% if file.size is not none %}{{ file.size|filesize }}{% endif %}
-                        </span>
-                    </span>
-                    {% if file.modified %}<span class="file-date">{{ file.modified.strftime('%Y-%m-%d %H:%M') }}</span>{% endif %}
-                    <svg class="file-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>
-                </a>
-            </li>
+            {{ code_row(file, file.path) }}
             {% endfor %}
         </ul>
         <div id="noCodeMatch" class="empty-state" style="display: none;">
@@ -72,18 +105,28 @@
 let kind = {{ kind|tojson }};
 const search = document.getElementById('codeSearch');
 
-// shows the files of the chosen type that contain the search text
+// without search: the folder with the files of the chosen type; with search: all files that contain the text
 function filterCode() {
+    if (!document.getElementById('folderList')) return;
     const text = search.value.trim().toLowerCase();
+    const list = document.getElementById(text ? 'codeList' : 'folderList');
+    document.getElementById('folderList').style.display = text ? 'none' : '';
+    document.getElementById('codeList').style.display = text ? '' : 'none';
     let shown = 0;
-    document.querySelectorAll('#codeList li').forEach(item => {
-        const match = (kind === 'all' || item.dataset.kind === kind) && item.dataset.path.includes(text);
+    list.querySelectorAll('li[data-path]').forEach(item => {
+        const match = (!item.dataset.kind || kind === 'all' || item.dataset.kind === kind) && item.dataset.path.includes(text);
         item.style.display = match ? '' : 'none';
         if (match) shown++;
     });
     document.getElementById('codeCount').textContent = shown;
     const none = document.getElementById('noCodeMatch');
     if (none) none.style.display = shown ? 'none' : '';
+    // folders keep the chosen type
+    document.querySelectorAll('a.folder-link').forEach(link => {
+        const url = new URL(link.href);
+        if (kind === 'all') url.searchParams.delete('kind'); else url.searchParams.set('kind', kind);
+        link.href = url;
+    });
 }
 
 document.querySelectorAll('.segmented-btn[data-kind]').forEach(btn => {

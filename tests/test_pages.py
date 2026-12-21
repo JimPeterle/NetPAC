@@ -1003,3 +1003,24 @@ def test_old_design_keeps_scripts_playbooks_and_templates_apart(client, data):
     assert client.get("/playbooks/").status_code == 200
     page = client.get("/playbook_templates?mode=python").data.decode()
     assert "Hello" in page and "Ping core" not in page
+
+
+def test_new_design_code_page_shows_folders_of_both(preview):
+    Path(SCRIPTS_DIR, "shared").mkdir(exist_ok=True)
+    Path(PLAYBOOKS_DIR, "shared").mkdir(exist_ok=True)
+    Path(SCRIPTS_DIR, "shared", "tool.py").write_text("print(1)\n")
+    Path(PLAYBOOKS_DIR, "shared", "play.yml").write_text("- hosts: all\n  tasks: []\n")
+    try:
+        page = log_in(preview, "vera").get("/scripts").data.decode()
+        assert page.count('href="/scripts?path=shared"') == 1, "a folder in both is listed once"
+        page = preview.get("/scripts?path=shared").data.decode()
+        assert 'href="/scripts/shared/tool.py"' in page and 'href="/playbooks/shared/play.yml"' in page
+        assert location_path(preview.get("/scripts/shared")) == "/scripts"
+        assert location_path(preview.get("/playbooks/shared")) == "/scripts"
+        assert preview.get("/scripts?path=missing").status_code == 404
+        assert preview.get("/scripts?path=../etc").status_code == 403
+    finally:
+        for path in (Path(SCRIPTS_DIR, "shared", "tool.py"), Path(PLAYBOOKS_DIR, "shared", "play.yml")):
+            path.unlink()
+        Path(SCRIPTS_DIR, "shared").rmdir()
+        Path(PLAYBOOKS_DIR, "shared").rmdir()
