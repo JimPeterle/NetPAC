@@ -153,7 +153,6 @@
             }
         } catch (e) {}
     </script>
-        {% if new_design %}{% include '_design_topbar.html' %}{% endif %}
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
                 {% for category, message in messages %}
@@ -321,6 +320,5 @@
         
     </script>
     {% block extra_js %}{% endblock %}
-    {% if new_design %}<script src="{{ static_file('design-new.js') }}"></script>{% endif %}
 </body>
 </html>
