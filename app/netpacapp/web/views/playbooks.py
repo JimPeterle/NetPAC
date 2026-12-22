@@ -42,9 +42,9 @@ def browse(subpath):
         logger.warning(f"Path traversal attempt detected: {sanitize_log(subpath)}")
         abort(403)
 
-    if subpath == "" and new_design():
-        # the new design shows playbooks on the code page together with the scripts
-        return redirect(url_for("scripts.index", kind="ansible"))
+    if new_design() and (subpath == "" or os.path.isdir(target)):
+        # the new design shows the playbook folders on the code page together with the scripts
+        return redirect(url_for("scripts.index", path=subpath or None, kind=None if subpath else "ansible"))
 
     if subpath == "" and not os.path.isdir(target):
         logger.error(f"Playbook directory {sanitize_log(target)} does not exist")
