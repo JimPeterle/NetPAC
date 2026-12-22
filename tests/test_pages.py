@@ -1042,8 +1042,10 @@ def test_new_design_code_page_shows_folders_of_both(preview):
         Path(PLAYBOOKS_DIR, "shared").rmdir()
 
 
-def test_new_design_host_names_are_no_links_for_editors(preview, client):
+def test_new_design_host_names_are_no_links_for_editors(preview):
     assert 'class="host-link"' not in log_in(preview, "admin").get("/hosts").data.decode()
     assert 'href="/host/r1" class="action-button' in preview.get("/hosts").data.decode(), "the pencil opens the host"
     assert 'class="host-link"' in log_in(preview, "vera").get("/hosts").data.decode(), "viewers have no pencil"
-    assert 'class="host-link"' in log_in(client, "admin").get("/hosts").data.decode(), "the old design keeps the link"
+    # the preview fixture is the same client; without the cookie it shows the old design
+    preview.delete_cookie("netpac_design")
+    assert 'class="host-link"' in log_in(preview, "admin").get("/hosts").data.decode(), "the old design keeps the link"
