@@ -146,4 +146,4 @@ within one major version.
 > Playbooks with "Run on the NetPAC server (localhost)" run inside the executor container,
 > not on the host.
 
-To remove the Docker installation, see [uninstall.md](uninstall.md#docker-installation).
+To remove the Docker installation, see [uninstall.md](uninstall.md#docker).

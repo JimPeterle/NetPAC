@@ -117,6 +117,7 @@
                 </button>
                 <div class="user-dropdown" id="userDropdown">
                     <a href="{{ url_for('settings.index') }}" class="{% if request.endpoint in ['settings.index', 'audit_log.index'] %}active-dropdown{% endif %}">Settings</a>
+                    {% if new_design %}<a href="{{ url_for('dashboard.help') }}" class="{% if request.endpoint == 'dashboard.help' %}active-dropdown{% endif %}">Help</a>{% endif %}
                     {% if can('admin') %}
                     <a href="{{ url_for('health.index') }}">Health</a>
                     {% endif %}
