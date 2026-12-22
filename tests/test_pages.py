@@ -267,8 +267,8 @@ LDAP_ADMINS = "CN=NetPAC Admins,OU=Groups,DC=example,DC=com"
 
 def ldap_directory():
     return ldap_fake.Directory({
-        "CN=Rittersporn,OU=Users,DC=example,DC=com": ("rittersporn-pw", "rittersporn", [LDAP_ADMINS]),
-        "CN=Lena,OU=Users,DC=example,DC=com": ("lena-pw", "lena", []),
+        "CN=Rittersporn,OU=Users,DC=example,DC=com": ("besterbardederwelt", "rittersporn", [LDAP_ADMINS]),
+        "CN=Yennefer,OU=Users,DC=example,DC=com": ("keinemachtnilfgard", "yennefer", []),
         "CN=Admin,OU=Users,DC=example,DC=com": ("admin-pw", "admin", [LDAP_ADMINS]),
     })
 
@@ -293,7 +293,7 @@ def test_ldap_settings_are_saved_and_tested(client, monkeypatch):
         post(client, "/settings/ldap", {**LDAP_FORM, "bind_password": ""})
         assert execute_rows("SELECT encrypted_bind_password FROM ldap")[0][0] == row[1]
         response = post(client, "/settings/ldap/test", {**LDAP_FORM, "bind_password": "", "test_username": "rittersporn",
-                                                        "test_password": "rittersporn-pw"})
+                                                        "test_password": "besterbardederwelt"})
         assert response.json["success"] and "role: Admin" in response.json["message"]
         response = post(client, "/settings/ldap/test", {**LDAP_FORM, "test_username": "rittersporn", "test_password": "wrong"})
         assert not response.json["success"]
@@ -318,30 +318,32 @@ def test_ldap_login_creates_the_account_with_the_role_of_its_groups(client, monk
         return location_path(browser.post("/", data={"username": name, "password": password, "auth_mode": "ldap"}))
 
     try:
-        assert login_as("rittersporn", "rittersporn-pw") == "/totp/setup"
-        assert login_as("lena", "lena-pw") == "/totp/setup"
-        assert list(execute_rows("SELECT name, method, role FROM user WHERE name IN ('rittersporn', 'lena') ORDER BY name")) == \
-            [("lena", "ldap", "viewer"), ("rittersporn", "ldap", "admin")]
+        assert login_as("rittersporn", "besterbardederwelt") == "/totp/setup"
+        assert login_as("yennefer", "keinemachtnilfgard") == "/totp/setup"
+        assert list(execute_rows("SELECT name, method, role FROM user WHERE name IN ('rittersporn', 'yennefer') ORDER BY name")) == \
+            [("rittersporn", "ldap", "admin"), ("yennefer", "ldap", "viewer")]
 
         # wrong password, an empty password and the name of a local account don't get in
         assert login_as("rittersporn", "wrong") == "/"
         assert login_as("rittersporn", "") == "/"
-        assert login_as("*", "rittersporn-pw") == "/"
+        assert login_as("*", "besterbardederwelt") == "/"
         assert "sAMAccountName=\\2a)" in directory.filters[-1], "the name is escaped in the filter"
         assert login_as("admin", "admin-pw") == "/"
         assert execute_rows("SELECT method FROM user WHERE name = 'admin'")[0][0] != "ldap"
 
         # the role follows the groups on the next login
-        directory.users["CN=Rittersporn,OU=Users,DC=example,DC=com"] = ("rittersporn-pw", "rittersporn", [])
-        assert login_as("RITTERSPORN", "rittersporn-pw") == "/totp/setup"
+        directory.users["CN=Rittersporn,OU=Users,DC=example,DC=com"] = ("besterbardederwelt", "rittersporn", [])
+        assert login_as("RITTERSPORN", "besterbardederwelt") == "/totp/setup"
         assert execute_rows("SELECT role FROM user WHERE name = 'rittersporn'")[0][0] == "viewer"
 
         # with a login group, users outside of it are refused
         post(client, "/settings/ldap", {**LDAP_FORM, "bind_password": "", "login_group": LDAP_ADMINS})
-        assert login_as("lena", "lena-pw") == "/"
+        # post() switches the CSRF check on again afterwards
+        monkeypatch.setitem(netpac.app.config, "WTF_CSRF_ENABLED", False)
+        assert login_as("yennefer", "keinemachtnilfgard") == "/"
     finally:
         post(client, "/settings/ldap/delete")
-        execute("DELETE FROM user WHERE name IN ('rittersporn', 'lena')")
+        execute("DELETE FROM user WHERE name IN ('rittersporn', 'yennefer')")
 
 
 def test_git_sync_runs_as_a_job_in_the_history(client, monkeypatch, tmp_path):
