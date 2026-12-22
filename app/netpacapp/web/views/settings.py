@@ -34,7 +34,8 @@ from netpacapp.services.retention import HISTORY_RETENTION_SETTING, parse_retent
 from netpacapp.services.secret_backends import BACKEND_TYPES, VAULT_AUTH_METHODS
 from netpacapp.web.api_rules import TOKEN_DAYS, may_use_api
 from netpacapp.web.auth import audit, role_required
-from netpacapp.web.ldap_login import LDAP_COLUMNS, LdapError, get_ldap_bind_password, ldap_authenticate, load_ldap_config
+from netpacapp.web.ldap_login import (LDAP_COLUMNS, LdapError, get_ldap_bind_password, ldap_authenticate, ldap_error_text,
+                                      load_ldap_config)
 from netpacapp.web.radius import (RADIUS_MA_MISSING_HINT, RADIUS_TIMEOUT_HINT, get_radius_secret, load_radius_config,
                                   make_radius_client, radius_reply_is_authentic)
 from netpacapp.web.templating import new_design
@@ -567,8 +568,9 @@ def test_ldap():
             password = get_ldap_bind_password()
         result = ldap_authenticate(config, password, test_username, test_password)
     except LdapError as e:
-        logger.error(f"LDAP test failed: {sanitize_log(str(e))}")
-        return jsonify({"success": False, "message": str(e)})
+        message = ldap_error_text(e)
+        logger.error(f"LDAP test failed: {message}")
+        return jsonify({"success": False, "message": message})
     except Exception as e:
         logger.error(f"LDAP test failed: {sanitize_log(repr(e))}")
         return jsonify({"success": False, "message": "LDAP test failed — see netpac.log for details"}), 500

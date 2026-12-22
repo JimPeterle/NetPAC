@@ -133,8 +133,11 @@ class NetBoxSaveError(Exception):
     """The hosts read from NetBox could not be saved in NetPAC."""
 
 
-def sync_netbox(config):
+def sync_netbox(config, schedules_changed=None):
     """Reads the hosts from NetBox and applies the changes in NetPAC; returns (summary, skipped hosts).
+
+    schedules_changed(cur, schedule ids) is called after the commit with the schedules whose target got a renamed host,
+    so the caller can register them again (this module doesn't import the scheduler).
 
     Raises NetBoxError if NetBox can't be read (stored as result of the sync) and NetBoxSaveError if the
     hosts can't be saved.
@@ -156,10 +159,8 @@ def sync_netbox(config):
         conn.begin()
         renamed_schedules = apply_netbox_plan(cur, plan, {host["host_id"]: host["hostname"] for host in existing})
         conn.commit()
-        if renamed_schedules:
-            # imported here: only the web interface syncs NetBox, the background services don't need the scheduler
-            from netpacapp.services.scheduling import register_schedules_again
-            register_schedules_again(cur, renamed_schedules)
+        if renamed_schedules and schedules_changed:
+            schedules_changed(cur, renamed_schedules)
     except Exception as e:
         conn.rollback()
         raise NetBoxSaveError(str(e)) from e

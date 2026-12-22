@@ -638,7 +638,7 @@ def run_netbox_sync(config):
     """Runs the NetBox sync and returns the redirect to the host page with the result as message."""
 
     try:
-        summary, conflicts = sync_netbox(config)
+        summary, conflicts = sync_netbox(config, register_schedules_again)
     except NetBoxError as e:
         logger.warning(f"NetBox sync by {current_user.id} failed: {sanitize_log(e)}")
         audit("netbox.sync", config["url"], f"failed: {e}")

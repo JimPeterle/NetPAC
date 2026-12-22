@@ -5,7 +5,7 @@ import ssl
 from netpacapp.core.crypto import encryption
 from netpacapp.core.db import get_db
 from netpacapp.core.ldap_rules import LDAP_DEFAULT_FILTER, empty_ldap_config, role_from_groups, user_filter_for
-from netpacapp.core.logs import logger
+from netpacapp.core.logs import logger, sanitize_log
 
 LDAP_COLUMNS = ("server_url", "start_tls", "verify_cert", "ca_cert", "bind_dn", "base_dn", "user_filter",
                 "admin_group", "operator_group", "login_group", "timeout")
@@ -13,8 +13,29 @@ LDAP_COLUMNS = ("server_url", "start_tls", "verify_cert", "ca_cert", "bind_dn", 
 LDAP_MISSING_HINT = "The Python package ldap3 is missing — install it with: sudo apt install python3-ldap3"
 
 
+LDAP_ERRORS = {
+    "missing": LDAP_MISSING_HINT,
+    "password": "The saved bind password can't be decrypted — enter it again",
+    "starttls": "StartTLS failed — check the certificate settings (details in netpac.log)",
+    "unreachable": "The LDAP server can't be reached — check the URL, the port and the certificate (details in netpac.log)",
+    "refused": "The LDAP server refused the bind (details in netpac.log)",
+    "bind": "The bind DN or its password is wrong",
+    "search": "The user search failed — check the base DN and the user filter (details in netpac.log)",
+}
+
+
 class LdapError(Exception):
-    """An LDAP problem with a message that may be shown to an admin (no passwords in it)."""
+    """An LDAP problem; kind is a key of LDAP_ERRORS, the details are only in the log."""
+
+    def __init__(self, kind):
+        super().__init__(kind)
+        self.kind = kind
+
+
+def ldap_error_text(error):
+    """The fixed message for an LdapError that may be shown to an admin."""
+
+    return LDAP_ERRORS.get(error.kind, "LDAP error (details in netpac.log)")
 
 
 def load_ldap_config():
@@ -60,7 +81,7 @@ def get_ldap_bind_password():
         return encryption.decrypt(row[0])
     except Exception as e:
         logger.error(f"Failed to decrypt the LDAP bind password: {e}")
-        raise LdapError("The saved bind password can't be decrypted — enter it again")
+        raise LdapError("password")
 
 
 def ldap3_module():
@@ -69,8 +90,18 @@ def ldap3_module():
     try:
         import ldap3
     except ImportError:
-        raise LdapError(LDAP_MISSING_HINT)
+        raise LdapError("missing")
     return ldap3
+
+
+def escape_for_filter(value):
+    """Escapes a value for an LDAP filter (RFC 4515), so a user name can't change the filter."""
+
+    try:
+        from ldap3.utils.conv import escape_filter_chars
+    except ImportError:
+        raise LdapError("missing")
+    return escape_filter_chars(value)
 
 
 def ldap_server(config):
@@ -94,7 +125,8 @@ def ldap_bind(server, config, user, password):
         conn.open()
         if config["start_tls"] and not config["server_url"].lower().startswith("ldaps://"):
             if not conn.start_tls():
-                raise LdapError("StartTLS failed — check the certificate settings")
+                logger.error(f"LDAP StartTLS failed: {sanitize_log(conn.result)}")
+                raise LdapError("starttls")
         if conn.bind():
             return conn
     except LdapError:
@@ -102,12 +134,14 @@ def ldap_bind(server, config, user, password):
         raise
     except Exception as e:
         conn.unbind()
-        raise LdapError(f"The LDAP server can't be reached ({type(e).__name__}: {e})")
+        logger.error(f"LDAP connection to {sanitize_log(config['server_url'])} failed: {type(e).__name__}: {sanitize_log(e)}")
+        raise LdapError("unreachable")
     result = conn.result or {}
     conn.unbind()
     if result.get("description") == "invalidCredentials":
         return None
-    raise LdapError(f"The LDAP server refused the bind: {result.get('description') or 'unknown error'}")
+    logger.error(f"LDAP bind refused: {sanitize_log(result.get('description') or 'unknown error')}")
+    raise LdapError("refused")
 
 
 def ldap_authenticate(config, bind_password, username, password):
@@ -124,14 +158,18 @@ def ldap_authenticate(config, bind_password, username, password):
     server = ldap_server(config)
     search = ldap_bind(server, config, config.get("bind_dn"), bind_password)
     if search is None:
-        raise LdapError("The bind DN or its password is wrong")
+        raise LdapError("bind")
     try:
         # 'DOMAIN\\jan' is searched as 'jan'
         lookup = username.rsplit("\\", 1)[-1]
-        search.search(config["base_dn"], user_filter_for(config, lookup), attributes=["memberOf"], size_limit=2)
+        search_filter = user_filter_for(config, escape_for_filter(lookup))
+        search.search(config["base_dn"], search_filter, attributes=["memberOf"], size_limit=2)
         entries = [e for e in search.response or [] if e.get("type") == "searchResEntry"]
+    except LdapError:
+        raise
     except Exception as e:
-        raise LdapError(f"The user search failed ({type(e).__name__}: {e})")
+        logger.error(f"LDAP user search failed: {type(e).__name__}: {sanitize_log(e)}")
+        raise LdapError("search")
     finally:
         search.unbind()
 

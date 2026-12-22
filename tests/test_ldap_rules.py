@@ -1,7 +1,6 @@
 import pytest
 
-from netpacapp.core.ldap_rules import (LDAP_DEFAULT_FILTER, dn_key, escape_filter_value, read_ldap_form, role_from_groups,
-                                       user_filter_for)
+from netpacapp.core.ldap_rules import LDAP_DEFAULT_FILTER, dn_key, read_ldap_form, role_from_groups, user_filter_for
 from netpacapp.core.usernames import match_directory_name
 
 ADMINS = "CN=NetPAC Admins,OU=Groups,DC=example,DC=com"
@@ -12,20 +11,9 @@ FORM = {"server_url": "ldaps://dc01.example.com", "base_dn": "DC=example,DC=com"
         "verify_cert": "on"}
 
 
-@pytest.mark.parametrize("value, expected", [
-    ("jan", "jan"),
-    ("*", "\\2a"),
-    ("jan)(|(uid=*", "jan\\29\\28|\\28uid=\\2a"),
-    ("a\\b", "a\\5cb"),
-    ("nul\0", "nul\\00"),
-])
-def test_user_names_cant_change_the_filter(value, expected):
-    assert escape_filter_value(value) == expected
-
-
 def test_the_filter_gets_the_escaped_name_everywhere():
     config = {"user_filter": LDAP_DEFAULT_FILTER}
-    assert user_filter_for(config, "j*") == "(|(sAMAccountName=j\\2a)(userPrincipalName=j\\2a))"
+    assert user_filter_for(config, "j\\2a") == "(|(sAMAccountName=j\\2a)(userPrincipalName=j\\2a))"
 
 
 def test_dns_are_compared_like_the_directory_does():

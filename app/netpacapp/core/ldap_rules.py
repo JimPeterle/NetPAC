@@ -29,22 +29,10 @@ def check_ldap_config(config):
     return None
 
 
-def escape_filter_value(value):
-    """Escapes a value for an LDAP filter (RFC 4515), so a user name can't change the filter."""
+def user_filter_for(config, escaped_username):
+    """The search filter for one user; the name must already be escaped for LDAP filters."""
 
-    out = []
-    for char in value:
-        if char in "\\*()\0":
-            out.append(f"\\{ord(char):02x}")
-        else:
-            out.append(char)
-    return "".join(out)
-
-
-def user_filter_for(config, username):
-    """The search filter for one user."""
-
-    return config["user_filter"].replace("{username}", escape_filter_value(username))
+    return config["user_filter"].replace("{username}", escaped_username)
 
 
 def dn_key(dn):

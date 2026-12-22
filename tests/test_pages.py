@@ -320,12 +320,14 @@ def test_ldap_login_creates_the_account_with_the_role_of_its_groups(client, monk
     try:
         assert login_as("lara", "lara-pw") == "/totp/setup"
         assert login_as("lena", "lena-pw") == "/totp/setup"
-        assert execute_rows("SELECT name, method, role FROM user WHERE name IN ('lara', 'lena') ORDER BY name") == \
+        assert list(execute_rows("SELECT name, method, role FROM user WHERE name IN ('lara', 'lena') ORDER BY name")) == \
             [("lara", "ldap", "admin"), ("lena", "ldap", "viewer")]
 
         # wrong password, an empty password and the name of a local account don't get in
         assert login_as("lara", "wrong") == "/"
         assert login_as("lara", "") == "/"
+        assert login_as("*", "lara-pw") == "/"
+        assert "sAMAccountName=\\2a)" in directory.filters[-1], "the name is escaped in the filter"
         assert login_as("admin", "admin-pw") == "/"
         assert execute_rows("SELECT method FROM user WHERE name = 'admin'")[0][0] != "ldap"
 
@@ -357,7 +359,7 @@ def test_git_sync_runs_as_a_job_in_the_history(client, monkeypatch, tmp_path):
         assert response.status_code == 302 and job_path.startswith("/history/")
         assert location_path(post(client, "/scripts/sync")) == job_path
         job_id = int(job_path.rsplit("/", 1)[1])
-        assert execute_rows("SELECT script_name, job_type, status, user_id FROM history_jobs WHERE job_id = %s", (job_id,)) == \
+        assert list(execute_rows("SELECT script_name, job_type, status, user_id FROM history_jobs WHERE job_id = %s", (job_id,))) == \
             [("Git sync", "git", "planned", "admin")]
 
         page = log_in(client, "admin").get(job_path).data.decode()
@@ -1013,7 +1015,7 @@ def test_new_design_settings_menu(preview):
         menus = {name: settings_menu(log_in(preview, name).get("/settings").data.decode()) for name in ("vera", "oskar", "admin")}
         assert menus["vera"] == ["My account"]
         assert menus["oskar"] == ["My account", "API tokens", "NetBox"]
-        assert len(menus["admin"]) == 13 and "Audit" in menus["admin"]
+        assert len(menus["admin"]) == 14 and "Audit" in menus["admin"] and "LDAP / AD" in menus["admin"]
         page = log_in(preview, "oskar").get("/settings?tab=users").data.decode()
         assert "Users and roles" not in page and "Change Password" in page, "operators get their account instead"
     finally:
@@ -1095,7 +1097,8 @@ def test_new_design_lists_python_and_ansible_templates_together(preview, data):
     page = log_in(preview, "admin").get("/playbook_templates").data.decode()
     assert "Ping core" in page and "Hello" in page
     assert "kind-python" in page and "kind-ansible" in page
-    assert 'data-kind="python" data-value="hello.py"' in page and 'data-kind="ansible" data-value="site.yml"' in page
+    form = preview.get("/playbook_templates/new").data.decode()
+    assert 'data-kind="python" data-value="hello.py"' in form and 'data-kind="ansible" data-value="site.yml"' in form
 
     # a Python template made in the new design keeps its type
     response = preview_post(preview, "/playbook_templates/create", {"name": "New one", "job_type": "python",

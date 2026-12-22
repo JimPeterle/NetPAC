@@ -22,7 +22,8 @@ from netpacapp.services.scheduling import pause_user_schedules
 from netpacapp.web.api_rules import may_use_api
 from netpacapp.web.auth import User, audit, password_matches, remember_auth_state, revoke_session
 from netpacapp.web.extensions import bcrypt, get_real_ip, limiter
-from netpacapp.web.ldap_login import LdapError, get_ldap_bind_password, ldap_authenticate, ldap_is_configured, load_ldap_config
+from netpacapp.web.ldap_login import (LdapError, get_ldap_bind_password, ldap_authenticate, ldap_error_text, ldap_is_configured,
+                                      load_ldap_config)
 from netpacapp.web.radius import (RADIUS_MA_MISSING_HINT, RADIUS_TIMEOUT_HINT, get_radius_secret, load_radius_config,
                                   make_radius_client, radius_reply_is_authentic)
 from netpacapp.web.views.users import delete_user_api_tokens
@@ -156,7 +157,7 @@ def ldap_login(username, password):
     try:
         result = ldap_authenticate(config, get_ldap_bind_password(), username, password)
     except LdapError as e:
-        logger.error(f"LDAP login failed: {sanitize_log(str(e))}")
+        logger.error(f"LDAP login failed: {ldap_error_text(e)}")
         flash("Login error occurred!", "danger")
         return redirect(url_for("auth.login"))
     except Exception as e:
