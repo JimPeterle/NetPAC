@@ -8,13 +8,15 @@
   away under **Settings → User**. NetPAC shows a warning as long as the default password is in use.
 - Local users change their own password under **Settings → User**. RADIUS and LDAP passwords are managed by
   the RADIUS server or the directory.
-- The login page remembers the last login method in the browser.
+- The login page only offers RADIUS and LDAP once they are set up; with neither of them there is no choice,
+  everyone logs in locally. It remembers the last login method in the browser.
 
 ## RADIUS
 
 An admin configures the RADIUS server under **Settings → RADIUS** and can test it there. The shared
-secret is stored encrypted. The RADIUS server must send a valid Message-Authenticator
-(protection against BlastRADIUS, CVE-2024-3596), otherwise the login is rejected.
+secret is stored encrypted. The login page offers RADIUS as soon as server and secret are saved. The RADIUS
+server must send a valid Message-Authenticator (protection against BlastRADIUS, CVE-2024-3596), otherwise the
+login is rejected.
 
 RADIUS users are created on their first login with the role Viewer. Upper and lower case and accents in the name
 don't matter: `JAN` logs in to the account `jan`. If only the domain differs (`jan` and `jan@example.com`), the second
