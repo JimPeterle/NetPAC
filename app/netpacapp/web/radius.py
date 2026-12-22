@@ -35,6 +35,25 @@ def load_radius_config():
     }
 
 
+def radius_is_configured():
+    """True if a RADIUS server and its shared secret are saved (the login page then offers RADIUS)."""
+
+    try:
+        conn = get_db()
+    except Exception:
+        return False
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT server, encrypted_secret FROM radius WHERE id = 1")
+        row = cur.fetchone()
+        return bool(row and row[0] and row[1])
+    except Exception:
+        return False
+    finally:
+        cur.close()
+        conn.close()
+
+
 RADIUS_ENFORCE_MA = "enforce_ma" in inspect.signature(Client.__init__).parameters
 
 RADIUS_TIMEOUT_HINT = ("No valid reply from the RADIUS server — it is unreachable, the shared secret is wrong, "

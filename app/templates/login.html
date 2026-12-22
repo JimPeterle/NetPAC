@@ -92,27 +92,24 @@
                     </div>
                 </div>
 
+                {# Only the login methods that are set up are offered; with none but Local there is nothing to choose #}
+                {% set methods = (['radius'] if radius_enabled else []) + (['ldap'] if ldap_enabled else []) + ['local'] %}
+                {% set labels = {'radius': 'Radius', 'ldap': 'LDAP', 'local': 'Local'} %}
+                {% if methods|length > 1 %}
                 <div class="form-group">
                     <label class="form-label">Authentication method</label>
                     <div class="auth-toggle">
-                        <input type="radio" id="authRadius" name="auth_mode" value="radius" checked>
-                        <label for="authRadius" class="auth-option">
-                            <span class="auth-option-text">Radius</span>
+                        {% for method in methods %}
+                        <input type="radio" id="auth{{ method|capitalize }}" name="auth_mode" value="{{ method }}"{% if loop.first %} checked{% endif %}>
+                        <label for="auth{{ method|capitalize }}" class="auth-option">
+                            <span class="auth-option-text">{{ labels[method] }}</span>
                         </label>
-
-                        {% if ldap_enabled %}
-                        <input type="radio" id="authLdap" name="auth_mode" value="ldap">
-                        <label for="authLdap" class="auth-option">
-                            <span class="auth-option-text">LDAP</span>
-                        </label>
-                        {% endif %}
-
-                        <input type="radio" id="authLocal" name="auth_mode" value="local">
-                        <label for="authLocal" class="auth-option">
-                            <span class="auth-option-text">Local</span>
-                        </label>
+                        {% endfor %}
                     </div>
                 </div>
+                {% else %}
+                <input type="hidden" name="auth_mode" value="local">
+                {% endif %}
 
                 <button type="submit" class="login-button">
                     <span class="button-text">Sign in</span>

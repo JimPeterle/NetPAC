@@ -168,6 +168,22 @@ def test_login_page_opens(client):
     assert client.get("/").status_code == 200
 
 
+def test_login_page_offers_only_the_methods_that_are_set_up(client):
+    def methods():
+        page = netpac.app.test_client().get("/").data.decode()
+        return re.findall(r'name="auth_mode" value="(\w+)"', page), 'type="hidden" name="auth_mode"' in page
+
+    execute("DELETE FROM radius")
+    assert methods() == (["local"], True), "with Local only there is nothing to choose"
+    try:
+        execute("INSERT INTO radius (id, server, port, encrypted_secret, timeout) VALUES (1, 'radius.example.com', 1812, NULL, 5)")
+        assert methods() == (["local"], True), "without a shared secret RADIUS can't work"
+        execute("UPDATE radius SET encrypted_secret = %s WHERE id = 1", (encryption.encrypt("secret"),))
+        assert methods() == (["radius", "local"], False)
+    finally:
+        execute("DELETE FROM radius")
+
+
 def test_pages_need_login(client):
     response = client.get("/dashboard")
     assert response.status_code == 302 and location_path(response) == "/"

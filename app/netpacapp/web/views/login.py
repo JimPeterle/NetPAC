@@ -25,7 +25,7 @@ from netpacapp.web.extensions import bcrypt, get_real_ip, limiter
 from netpacapp.web.ldap_login import (LdapError, get_ldap_bind_password, ldap_authenticate, ldap_error_text, ldap_is_configured,
                                       load_ldap_config)
 from netpacapp.web.radius import (RADIUS_MA_MISSING_HINT, RADIUS_TIMEOUT_HINT, get_radius_secret, load_radius_config,
-                                  make_radius_client, radius_reply_is_authentic)
+                                  make_radius_client, radius_is_configured, radius_reply_is_authentic)
 from netpacapp.web.views.users import delete_user_api_tokens
 
 bp = Blueprint("auth", __name__)
@@ -142,7 +142,7 @@ def login():
             
             return redirect(url_for("auth.login"))
     
-    return render_template("login.html", ldap_enabled=ldap_is_configured())
+    return render_template("login.html", radius_enabled=radius_is_configured(), ldap_enabled=ldap_is_configured())
 
 
 def ldap_login(username, password):
