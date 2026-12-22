@@ -1,10 +1,11 @@
 """Dashboard: overview of hosts, jobs and schedules."""
 
 import os
+import re
 from datetime import date, timedelta
 
 import markdown
-from flask import Blueprint, render_template
+from flask import Blueprint, abort, redirect, render_template, url_for
 from flask_login import login_required
 
 from netpacapp.core.config import APP_DIR
@@ -15,23 +16,65 @@ from netpacapp.web.views.design import load_overview
 bp = Blueprint("dashboard", __name__)
 
 
+DOCS_DIR = os.path.join(os.path.dirname(APP_DIR), "docs")
+
+# the pages of the help in the new design: (group, [(file name without .md, title)])
+HELP_PAGES = [
+    ("Guides", [("python-scripts", "Python scripts"), ("ansible-playbooks", "Ansible playbooks")]),
+    ("Documentation", [("configuration", "Configuration and usage"), ("api", "REST API"), ("operation", "Operation"),
+                       ("troubleshooting", "Troubleshooting"), ("install-setup", "Installation with setup.sh"),
+                       ("install-docker", "Installation with Docker"), ("uninstall", "Remove NetPAC"),
+                       ("development", "Development")]),
+]
+HELP_NAMES = {name for _, pages in HELP_PAGES for name, _ in pages}
+DOC_LINK = re.compile(r'href="([a-z-]+)\.md(#[^"]*)?"')
+
+
+def load_md(name, keep_title=True):
+    """Loads docs/<name>.md as HTML ("" if missing); the dashboard of the old design leaves out the first heading."""
+
+    try:
+        with open(os.path.join(DOCS_DIR, f"{name}.md"), "r", encoding="utf-8") as f:
+            text = f.read()
+    except FileNotFoundError:
+        return ""
+    if not keep_title and text.startswith("# "):
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+    return markdown.markdown(text, extensions=['fenced_code', 'tables', 'toc'])
+
+
+def link_help_pages(html):
+    """Points links to other docs to their help page; links to files outside the help stay as they are."""
+
+    def replace(match):
+        name, anchor = match.group(1), match.group(2) or ""
+        if name not in HELP_NAMES:
+            return match.group(0)
+        return f'href="{url_for("dashboard.help", name=name)}{anchor}"'
+
+    return DOC_LINK.sub(replace, html)
+
+
+@bp.route("/help", endpoint="help", defaults={"name": "python-scripts"})
+@bp.route("/help/<name>", endpoint="help")
+@login_required
+def help_page(name):
+    """The guides and the documentation; the new design shows them here instead of on the dashboard and GitHub."""
+
+    if not new_design():
+        return redirect(url_for("dashboard.index"))
+    if name not in HELP_NAMES:
+        abort(404)
+    return render_template("help_new.html", pages=HELP_PAGES, active=name, content=link_help_pages(load_md(name)))
+
+
 @bp.route("/dashboard")
 @login_required
 def index():
     """Dashboard with job statistics and charts."""
 
-    def load_md(filename):
-        """Loads a Markdown file from static/ as HTML."""
-
-        path = os.path.join(APP_DIR, "static", filename)
-        try:
-            with open(path, "r") as f:
-                return markdown.markdown(f.read(), extensions=['fenced_code', 'tables'])
-        except FileNotFoundError:
-            return ""
-
-    md_python = load_md("dashboard_python.md")
-    md_ansible = load_md("dashboard_ansible.md")
+    md_python = load_md("python-scripts", keep_title=False)
+    md_ansible = load_md("ansible-playbooks", keep_title=False)
 
     conn = get_db()
     cur = conn.cursor()
@@ -42,7 +85,7 @@ def index():
         finally:
             cur.close()
             conn.close()
-        return render_template("dashboard_new.html", overview=overview, md_python=md_python, md_ansible=md_ansible)
+        return render_template("dashboard_new.html", overview=overview)
 
     cur.execute("SELECT COUNT(*) FROM hosts")
     all_hosts = cur.fetchone()[0]

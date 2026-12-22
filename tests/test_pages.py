@@ -1003,3 +1003,19 @@ def test_old_design_keeps_scripts_playbooks_and_templates_apart(client, data):
     assert client.get("/playbooks/").status_code == 200
     page = client.get("/playbook_templates?mode=python").data.decode()
     assert "Hello" in page and "Ping core" not in page
+
+
+def test_new_design_shows_guides_and_docs_on_the_help_page(preview):
+    page = log_in(preview, "vera").get("/help").data.decode()
+    assert "Script directory" in page and 'href="/help/api"' in page and 'href="/help"' in page
+    page = preview.get("/help/install-docker").data.decode()
+    assert "Installation with Docker" in page
+    assert 'href="/help/install-setup#1-prepare-the-server"' in page, "links between the docs stay in the help"
+    assert 'id="1-prepare-the-server"' in preview.get("/help/install-setup").data.decode()
+    assert preview.get("/help/../README").status_code == 404
+    assert preview.get("/help/README").status_code == 404
+    assert "Script directory" not in preview.get("/dashboard").data.decode()
+    preview.delete_cookie("netpac_design")
+    assert location_path(preview.get("/help")) == "/dashboard"
+    page = preview.get("/dashboard").data.decode()
+    assert 'href="/help"' not in page and "Script directory" in page and "<h1>Python scripts</h1>" not in page

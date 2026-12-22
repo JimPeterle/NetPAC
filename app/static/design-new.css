@@ -1121,26 +1121,8 @@ a.dash-figure:hover,
     padding: 0 18px 14px;
 }
 
-.dash-help {
-    margin-bottom: 8px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--bg-card);
-}
-
-.dash-help summary {
-    padding: 11px 18px;
-    color: var(--text-secondary);
-    cursor: pointer;
-}
-
-.dash-help .dashboard-markdown-block {
-    padding: 4px 18px 18px;
-}
-
 .dash-figure:focus-visible,
-.dash-job:focus-visible,
-.dash-help summary:focus-visible {
+.dash-job:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: -2px;
 }
@@ -1326,4 +1308,27 @@ a.dash-figure:hover,
 
 .templates-table td:last-child {
     white-space: nowrap;
+}
+
+/* Help: the documentation from docs/ */
+.help-doc {
+    max-width: 920px;
+    padding: 24px 32px;
+    background: transparent;
+    font-size: 0.92rem;
+}
+
+.help-doc h1:first-child {
+    margin-top: 0;
+}
+
+.help-doc pre {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.help-doc table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
 }

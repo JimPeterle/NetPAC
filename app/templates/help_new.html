@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{# Help page of the new design: the guides and the documentation from docs/ (see web/views/design.py) #}
+
+{% block title %}Help - NetPAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div class="page-header-content">
+        <h1 class="page-title">Help</h1>
+        <p class="page-subtitle">Guides and documentation of NetPAC</p>
+    </div>
+</div>
+
+<div class="settings-split">
+    <nav class="settings-nav" aria-label="Help">
+        {% for title, entries in pages %}
+        <div class="settings-nav-title">{{ title }}</div>
+        {% for name, label in entries %}
+        <a href="{{ url_for('dashboard.help', name=name) }}" class="settings-nav-link{{ ' active' if name == active else '' }}"{% if name == active %} aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+        {% endfor %}
+    </nav>
+    <div class="settings-content">
+        <div class="content-card">
+            <div class="card-body markdown-body help-doc">
+                {% if content %}{{ content|safe }}{% else %}<p>This page is missing in the docs folder of the installation.</p>{% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

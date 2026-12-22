@@ -89,6 +89,8 @@ password right away under **Settings → User**.
 | [Installation with setup.sh](docs/install-setup.md) | Prepare the server, database, configuration, setup |
 | [Installation with Docker](docs/install-docker.md) | Containers, data and folders, updates, commands |
 | [Configuration and usage](docs/configuration.md) | Login, RADIUS, users and roles, secrets, scripts, playbooks, schedules, notifications |
+| [Python scripts](docs/python-scripts.md) | Script folder, secrets and variables in scripts |
+| [Ansible playbooks](docs/ansible-playbooks.md) | Playbook folder, secrets and variables in playbooks |
 | [REST API](docs/api.md) | Tokens, endpoints and examples for hosts, groups, jobs and workflows |
 | [Operation](docs/operation.md) | `netpac` command, updates, job queue, logs, backups |
 | [Troubleshooting](docs/troubleshooting.md) | Lost encryption key, containers or services don't start |
