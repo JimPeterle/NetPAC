@@ -1319,3 +1319,37 @@ a.dash-figure:hover,
     max-width: 100%;
     overflow-x: auto;
 }
+
+/* Schedule page: the form of the schedule dialog shown as a page */
+.modal.schedule-page-form {
+    display: block !important;
+    position: static;
+    width: auto;
+    height: auto;
+    background: none;
+    z-index: auto;
+}
+
+.schedule-page-form .modal-content {
+    width: 100%;
+    max-width: 760px !important;
+    max-height: none;
+    overflow: visible;
+    box-shadow: none;
+}
+
+.schedule-page-form .modal-header,
+.schedule-page-form .modal-footer {
+    display: none;
+}
+
+/* Group page: the hosts of the group */
+.group-host-search {
+    max-width: 20rem;
+    margin-bottom: 14px;
+}
+
+.group-hosts {
+    max-height: 420px;
+    overflow-y: auto;
+}

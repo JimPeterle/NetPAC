@@ -13,7 +13,7 @@ if os.environ.get("NETPAC_TEST_PAGES") != "1":
 
 from netpacapp.core.config import SCRIPTS_DIR
 from netpacapp.core.db import get_db, run_startup_migrations
-from netpacapp.services import executor, job_runner, scheduling
+from netpacapp.services import executor, git_jobs, job_runner, scheduling
 from netpacapp.services.git_sync import build_git_env, sync_repository
 from netpacapp.services.job_runner import EXECUTOR_JOBS, stream_job_output
 
@@ -110,6 +110,74 @@ def test_sync_of_a_missing_branch_fails(repo):
     ok, error = sync(repo, "nope")
     assert not ok and "nope" in error
     assert (repo[1] / "play.yml").read_text() == "stable"
+
+
+def run_git_job(monkeypatch, repo, branch="main"):
+    """Queues a Git sync job for the test repository and runs it like the executor does; returns (status, output)."""
+
+    monkeypatch.setattr(git_jobs, "GIT_DIR", str(repo[1]))
+    monkeypatch.setattr(git_jobs, "load_git_config", lambda: {"repo_url": str(repo[0]), "branch": branch})
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            job_id, new = git_jobs.queue_git_sync(cur, "admin", "manual")
+        conn.commit()
+    finally:
+        conn.close()
+    assert new
+    git_jobs.run_git_sync_job(job_id)
+    return execute("SELECT status, output, job_type FROM history_jobs WHERE job_id = %s", (job_id,))[0][0]
+
+
+def test_git_sync_job_shows_what_changed(monkeypatch, repo):
+    try:
+        status, output, job_type = run_git_job(monkeypatch, repo)
+        assert (status, job_type) == ("completed", "git")
+        assert "Repository cloned" in output and f"Repository: {repo[0]}" in output
+
+        status, output, _ = run_git_job(monkeypatch, repo)
+        assert status == "completed" and "Already up to date" in output
+
+        commit(repo[0], "new interface names")
+        status, output, _ = run_git_job(monkeypatch, repo)
+        assert status == "completed" and "1 new commit(s)" in output and "new interface names" in output
+
+        status, output, _ = run_git_job(monkeypatch, repo, branch="nope")
+        assert status == "failed" and "ERROR: Git sync failed" in output
+    finally:
+        execute("DELETE FROM history_jobs WHERE job_type = 'git'")
+
+
+def test_only_one_git_sync_waits_at_a_time():
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            first = git_jobs.queue_git_sync(cur, "admin", "manual")
+            second = git_jobs.queue_git_sync(cur, "admin", "automatic")
+        conn.commit()
+        assert first[1] and second == (first[0], False)
+    finally:
+        conn.close()
+        execute("DELETE FROM history_jobs WHERE job_type = 'git'")
+
+
+def test_automatic_sync_waits_for_its_interval(monkeypatch):
+    config = {"repo_url": "https://git.example.com/a.git", "branch": "main", "auto_sync_minutes": 60}
+    monkeypatch.setattr(git_jobs, "load_git_config", lambda: config)
+    try:
+        job_id = git_jobs.queue_auto_sync()
+        assert job_id and git_jobs.queue_auto_sync() is None
+        assert execute("SELECT user_id, variables FROM history_jobs WHERE job_id = %s", (job_id,))[0][0] == \
+            ("scheduler", '{"trigger": "automatic"}')
+        execute("UPDATE history_jobs SET status = 'completed', started_at = NOW() - INTERVAL 30 MINUTE WHERE job_id = %s", (job_id,))
+        assert git_jobs.queue_auto_sync() is None
+        execute("UPDATE history_jobs SET started_at = NOW() - INTERVAL 61 MINUTE WHERE job_id = %s", (job_id,))
+        assert git_jobs.queue_auto_sync() not in (None, job_id)
+        execute("DELETE FROM history_jobs WHERE job_type = 'git'")
+        config["auto_sync_minutes"] = 0
+        assert git_jobs.queue_auto_sync() is None
+    finally:
+        execute("DELETE FROM history_jobs WHERE job_type = 'git'")
 
 
 def test_only_old_lock_files_are_removed(repo):

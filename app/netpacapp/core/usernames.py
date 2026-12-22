@@ -17,7 +17,13 @@ def without_realm(name):
 
 
 def match_radius_name(username, accounts):
-    """Finds the account of a RADIUS login; accounts: {name: method}. Returns (name to use, other account or None).
+    """Finds the account of a RADIUS login, see match_directory_name()."""
+
+    return match_directory_name(username, accounts, "radius")
+
+
+def match_directory_name(username, accounts, method):
+    """Finds the account of a RADIUS or LDAP login; accounts: {name: method}. Returns (name to use, other account or None).
 
     The name is the stored one if only its spelling differs. If just the domain part differs, it may or may not
     be the same person: then the other account is returned and no new one must be created.
@@ -28,6 +34,6 @@ def match_radius_name(username, accounts):
     same = sorted(name for name in accounts if name_key(name) == name_key(username))
     if same:
         return same[0], None
-    other = sorted(name for name, method in accounts.items()
-                   if method == "radius" and without_realm(name) == without_realm(username))
+    other = sorted(name for name, other_method in accounts.items()
+                   if other_method == method and without_realm(name) == without_realm(username))
     return username, other[0] if other else None

@@ -1,6 +1,8 @@
 """Job templates (script or playbook with fixed settings and survey fields): list, create, edit, delete and launch."""
 
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+import json
+
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from netpacapp.core.config import PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS, SCRIPTS_DIR
@@ -96,6 +98,79 @@ def parse_template_form(form):
             "script_args": script_args, "use_venv": 1 if form.get("use_venv") == "on" else 0, "forks": None}, None
 
 
+def template_values(template=None, form=None, kind="python"):
+    """Returns the values of the template page: of a saved template, of a form sent back after an error, or empty."""
+
+    if form is not None:
+        try:
+            fields = json.loads(form.get("fields_json") or "[]")
+        except ValueError:
+            fields = []
+        return {"name": form.get("name", ""), "description": form.get("description", ""),
+                "file": form.get("playbook_path", ""), "kind": form.get("job_type", kind),
+                "target": form.get("target", ""), "run_local": form.get("run_local") == "on",
+                "extra_vars": form.get("extra_vars", ""), "script_args": form.get("script_args", ""),
+                "use_venv": form.get("use_venv") == "on", "forks": form.get("forks", ""),
+                "secrets": [form.get(f"secret_{n}", "") for n in (1, 2, 3)],
+                "fields": fields if isinstance(fields, list) else []}
+    if template is not None:
+        local = template["job_type"] == "ansible" and template["target"] == "localhost"
+        return {"name": template["name"], "description": template["description"] or "", "file": template["playbook_path"],
+                "kind": template["job_type"], "target": "" if local else template["target"] or "", "run_local": local,
+                "extra_vars": template["extra_vars"] or "", "script_args": template["script_args"] or "",
+                "use_venv": bool(template["use_venv"]), "forks": template["forks"] or "",
+                "secrets": [template[f"secret_{n}"] or "" for n in (1, 2, 3)], "fields": template["fields"]}
+    return {"name": "", "description": "", "file": "", "kind": kind, "target": "", "run_local": False, "extra_vars": "",
+            "script_args": "", "use_venv": False, "forks": "", "secrets": ["", "", ""], "fields": []}
+
+
+def render_template_page(template_id=None, values=None):
+    """Shows the page to add (template_id None) or edit a template in the new design."""
+
+    template = None
+    if template_id is not None:
+        template = next((t for t in load_templates(None) if t["template_id"] == template_id), None)
+        if template is None:
+            abort(404)
+    if values is None:
+        kind = request.args.get("kind")
+        values = template_values(template, kind=kind if kind in ("python", "ansible") else "python")
+    return render_template("template_form_new.html", template=template, values=values, secrets=load_secret_choices(),
+                           scripts=list_repo_files(SCRIPTS_DIR, ('.py',)),
+                           playbooks=list_repo_files(PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS))
+
+
+def form_error(error, mode, template_id=None):
+    """Answers a template form with an error: the new design shows the page again with the values, the old the list."""
+
+    flash(error, "danger")
+    if new_design():
+        return render_template_page(template_id, template_values(form=request.form, kind=mode))
+    return redirect(url_for("templates.index", mode=mode))
+
+
+@bp.route("/playbook_templates/new")
+@login_required
+@role_required("operator")
+def new_page():
+    """Page to add a template (new design); the old design adds templates in a dialog."""
+
+    if not new_design():
+        return redirect(url_for("templates.index"))
+    return render_template_page()
+
+
+@bp.route("/playbook_templates/edit/<int:template_id>")
+@login_required
+@role_required("operator")
+def edit_page(template_id):
+    """Page to edit a template (new design); the old design edits templates in a dialog."""
+
+    if not new_design():
+        return redirect(url_for("templates.index"))
+    return render_template_page(template_id)
+
+
 @bp.route("/playbook_templates/create", methods=["POST"])
 @login_required
 @role_required("operator")
@@ -114,14 +189,12 @@ def create():
     if not error and (not name or not playbook_path):
         error = "Name and " + ("script" if mode == "python" else "playbook") + " are required"
     if error:
-        flash(error, "danger")
-        return redirect(url_for("templates.index", mode=mode))
+        return form_error(error, mode)
     target, extra_vars = data["target"], data["extra_vars"]
 
     fields, error = parse_template_fields(request.form.get("fields_json"))
     if error:
-        flash(error, "danger")
-        return redirect(url_for("templates.index", mode=mode))
+        return form_error(error, mode)
 
     conn = get_db()
     cur = conn.cursor()
@@ -143,10 +216,15 @@ def create():
         conn.rollback()
         logger.error(f"Failed to create template: {e}")
         flash("Failed to create template", "danger")
+        failed = True
+    else:
+        failed = False
     finally:
         cur.close()
         conn.close()
 
+    if failed and new_design():
+        return render_template_page(None, template_values(form=request.form, kind=mode))
     return redirect(url_for("templates.index", mode=mode))
 
 
@@ -168,14 +246,12 @@ def edit(template_id):
     if not error and (not name or not playbook_path):
         error = "Name and " + ("script" if mode == "python" else "playbook") + " are required"
     if error:
-        flash(error, "danger")
-        return redirect(url_for("templates.index", mode=mode))
+        return form_error(error, mode, template_id)
     target, extra_vars = data["target"], data["extra_vars"]
 
     fields, error = parse_template_fields(request.form.get("fields_json"))
     if error:
-        flash(error, "danger")
-        return redirect(url_for("templates.index", mode=mode))
+        return form_error(error, mode, template_id)
 
     conn = get_db()
     cur = conn.cursor()

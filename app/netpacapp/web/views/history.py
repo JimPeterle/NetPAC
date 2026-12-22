@@ -35,7 +35,7 @@ def index():
     where_parts = []
     params = []
 
-    if mode in ("python", "ansible"):
+    if mode in ("python", "ansible", "git"):
         if mode == "python":
             where_parts.append("(job_type IS NULL OR job_type = 'python')")
         else:

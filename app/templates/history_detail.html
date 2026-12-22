@@ -41,7 +41,7 @@
 
 <div id="tabOutput" class="content-card">
     <div class="card-header">
-        <h3 class="card-title">{{ 'Playbook Output' if job.job_type == 'ansible' else 'Script Output' }}</h3>
+        <h3 class="card-title">{{ {'ansible': 'Playbook Output', 'git': 'Git Sync Output'}.get(job.job_type, 'Script Output') }}</h3>
         <div style="display: flex; align-items: center; gap: 0.75rem;">
             <span id="statusBadge">
                 {% if job.dry_run %}
@@ -78,7 +78,7 @@
                 <p class="section-heading">Queued</p>
                 <p class="text-sm">Waiting for a free slot or until no other job is running on the same hosts</p>
                 {% elif job.status == 'running' %}
-                <p class="section-heading">{{ 'Playbook is running...' if job.job_type == 'ansible' else 'Script is running...' }}</p>
+                <p class="section-heading">{{ {'ansible': 'Playbook is running...', 'git': 'Git sync is running...'}.get(job.job_type, 'Script is running...') }}</p>
                 <p class="text-sm">Output will appear here shortly</p>
                 {% else %}
                 <p style="font-size: 1.125rem; margin-bottom: 0.5rem;">No output available</p>
@@ -174,7 +174,7 @@
                     <span class="job-info-value">#{{ job.job_id }}</span>
                 </div>
                 <div class="job-info-col">
-                    <span class="job-info-label">{{ 'Playbook' if job.job_type == 'ansible' else 'Script' }}</span>
+                    <span class="job-info-label">{{ {'ansible': 'Playbook', 'git': 'Job'}.get(job.job_type, 'Script') }}</span>
                     <span class="job-info-value">{{ job.script_name }}</span>
                 </div>
                 <div class="job-info-col">
@@ -235,6 +235,8 @@
                             {% if job.variables and job.variables.forks %}
                             <div><span class="var-label">Forks: {{ job.variables.forks }}</span></div>
                             {% endif %}
+                        {% elif job.job_type == 'git' %}
+                            <div><span class="var-label">{{ 'Automatic sync' if job.variables and job.variables.trigger == 'automatic' else 'Started by hand' }}</span></div>
                         {% else %}
                             {% if job.variables and job.variables.varCount != '0' %}
                                 {% if job.variables.variable1 %}

@@ -1,0 +1,191 @@
+{# Settings → LDAP / Active Directory: included by settings.html for admins #}
+<div id="tabLdap" style="{{ 'display: none;' if active_tab != 'ldap' else '' }}">
+    <div class="content-card mt-0">
+        <div class="card-header">
+            <h3 class="card-title">LDAP / Active Directory</h3>
+        </div>
+        <div class="card-body p-30">
+            <p class="settings-description mb-20">
+                Users log in with their directory password and then with TOTP, like RADIUS users.
+                NetPAC searches the user with the bind account and checks the password with a bind as this user.
+                The bind password is stored encrypted in the database.
+            </p>
+            <form method="POST" action="{{ url_for('settings.save_ldap') }}" id="ldapForm">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+
+                <div class="form-group mb-16">
+                    <label class="form-label" for="ldapServerUrl">Server URL</label>
+                    <input type="text" id="ldapServerUrl" name="server_url" class="form-input" required
+                        placeholder="ldaps://dc01.example.com or ldap://ldap.example.com:389"
+                        value="{{ ldap_config.server_url }}">
+                    <span class="form-hint">ldaps:// (port 636) or ldap:// with StartTLS. Plain ldap:// sends passwords unencrypted.</span>
+                </div>
+
+                <div class="form-group mb-16">
+                    <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: normal; cursor: pointer;">
+                        <input type="checkbox" name="start_tls" {% if ldap_config.start_tls %}checked{% endif %}>
+                        StartTLS (for ldap://)
+                    </label>
+                    <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: normal; cursor: pointer; margin-top: 0.4rem;">
+                        <input type="checkbox" name="verify_cert" {% if ldap_config.verify_cert %}checked{% endif %}>
+                        Verify the server certificate
+                    </label>
+                </div>
+
+                <div class="form-group mb-16">
+                    <label class="form-label" for="ldapCaCert">CA certificate (optional)</label>
+                    <textarea id="ldapCaCert" name="ca_cert" class="form-input" rows="4" style="font-family: var(--font-mono); font-size: 0.8rem;"
+                        placeholder="-----BEGIN CERTIFICATE-----&#10;… the CA of your domain controllers, in PEM format …">{{ ldap_config.ca_cert }}</textarea>
+                    <span class="form-hint">Needed when the server certificate comes from an internal CA the system doesn't trust.</span>
+                </div>
+
+                <div class="form-group mb-16">
+                    <label class="form-label" for="ldapBindDn">Bind DN</label>
+                    <input type="text" id="ldapBindDn" name="bind_dn" class="form-input"
+                        placeholder="CN=svc-netpac,OU=Service,DC=example,DC=com or svc-netpac@example.com"
+                        value="{{ ldap_config.bind_dn }}">
+                    <span class="form-hint">An account that may read users. Empty: anonymous search.</span>
+                </div>
+
+                <div class="form-group mb-16">
+                    <label class="form-label" for="ldapBindPassword">Bind password</label>
+                    <input type="password" id="ldapBindPassword" name="bind_password" class="form-input" autocomplete="new-password"
+                        placeholder="{% if ldap_config.password_set %}Password saved – leave blank to keep{% else %}Password of the bind account{% endif %}">
+                </div>
+
+                <div class="form-group mb-16">
+                    <label class="form-label" for="ldapBaseDn">Base DN</label>
+                    <input type="text" id="ldapBaseDn" name="base_dn" class="form-input" required
+                        placeholder="OU=Users,DC=example,DC=com" value="{{ ldap_config.base_dn }}">
+                    <span class="form-hint">Users are searched below this entry.</span>
+                </div>
+
+                <div class="form-group mb-16">
+                    <label class="form-label" for="ldapUserFilter">User filter</label>
+                    <input type="text" id="ldapUserFilter" name="user_filter" class="form-input" style="font-family: var(--font-mono);"
+                        value="{{ ldap_config.user_filter }}">
+                    <span class="form-hint">{username} is the name from the login form. OpenLDAP: (uid={username})</span>
+                </div>
+
+                <div class="form-group mb-16">
+                    <label class="form-label" for="ldapLoginGroup">Login group (optional)</label>
+                    <input type="text" id="ldapLoginGroup" name="login_group" class="form-input"
+                        placeholder="CN=NetPAC Users,OU=Groups,DC=example,DC=com" value="{{ ldap_config.login_group }}">
+                    <span class="form-hint">Only members of this group may log in.</span>
+                </div>
+
+                <div class="form-group mb-16">
+                    <label class="form-label" for="ldapAdminGroup">Admin group (optional)</label>
+                    <input type="text" id="ldapAdminGroup" name="admin_group" class="form-input"
+                        placeholder="CN=NetPAC Admins,OU=Groups,DC=example,DC=com" value="{{ ldap_config.admin_group }}">
+                </div>
+
+                <div class="form-group mb-16">
+                    <label class="form-label" for="ldapOperatorGroup">Operator group (optional)</label>
+                    <input type="text" id="ldapOperatorGroup" name="operator_group" class="form-input"
+                        placeholder="CN=NetPAC Operators,OU=Groups,DC=example,DC=com" value="{{ ldap_config.operator_group }}">
+                    <span class="form-hint">
+                        With an admin or operator group the role follows the groups on every login (everyone else: Viewer),
+                        and a role changed under Users is set back at the next login. Without them new users start as Viewer.
+                        Only direct group memberships count, not nested groups.
+                    </span>
+                </div>
+
+                <div class="form-group mb-20">
+                    <label class="form-label" for="ldapTimeout">Timeout (seconds)</label>
+                    <input type="number" id="ldapTimeout" name="timeout" class="form-input" min="1" max="60" value="{{ ldap_config.timeout }}">
+                </div>
+
+                <button type="submit" class="action-button action-button-primary"><span>Save</span></button>
+                <button type="button" class="action-button action-button-secondary" onclick="openModalAnimated('ldapTestModal')" style="margin-left: 0.5rem;">
+                    <span>Test Login</span>
+                </button>
+            </form>
+
+            {% if ldap_config.server_url %}
+            <div style="margin-top: 16px; padding: 12px 16px; background: var(--success-dim); border: 1px solid var(--success); border-radius: 8px; font-size: 14px; color: var(--success); display: flex; justify-content: space-between; align-items: center; gap: 1rem;">
+                <span>Active: <strong>{{ ldap_config.server_url }}</strong> — the login page offers LDAP</span>
+                <form method="POST" action="{{ url_for('settings.delete_ldap') }}" class="m-0" onsubmit="return confirm('Switch off the LDAP login? LDAP users can no longer log in.');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                    <button type="submit" class="action-button action-button-secondary">Switch off</button>
+                </form>
+            </div>
+            {% else %}
+            <div style="margin-top: 16px; padding: 12px 16px; background: var(--warning-dim); border: 1px solid var(--warning); border-radius: 8px; font-size: 14px; color: var(--warning);">
+                LDAP is not configured. The login page shows LDAP once a server is saved.
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<div id="ldapTestModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: var(--bg-overlay); z-index: 9999; justify-content: center; align-items: center;">
+    <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; padding: 0; max-width: 480px; width: 90%; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3);">
+        <div class="dialog-head">
+            <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--text-primary);">Test LDAP Login</h2>
+        </div>
+        <div class="p-1_5rem">
+            <p class="settings-description mb-16">
+                Tests the values in the form (the saved bind password if the field is empty) with a user's login. Nothing is saved.
+            </p>
+            <div class="form-group mb-16">
+                <label class="form-label" for="ldapTestUsername">Username</label>
+                <input type="text" id="ldapTestUsername" class="form-input" autocomplete="off">
+            </div>
+            <div class="form-group mb-16">
+                <label class="form-label" for="ldapTestPassword">Password</label>
+                <input type="password" id="ldapTestPassword" class="form-input" autocomplete="off">
+            </div>
+            <div id="ldapTestResult" style="display: none; padding: 12px 16px; border-radius: 8px; font-size: 14px; margin-top: 12px; overflow-wrap: anywhere;"></div>
+        </div>
+        <div style="padding: 1rem 1.5rem; background: var(--bg-table-head); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem; border-radius: 0 0 12px 12px;">
+            <button type="button" class="action-button action-button-secondary" onclick="closeLdapTestModal()">Close</button>
+            <button type="button" id="ldapTestSubmitBtn" class="action-button action-button-primary" onclick="runLdapTest()">Run Test</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    function closeLdapTestModal() {
+        document.getElementById('ldapTestModal').style.display = 'none';
+        document.getElementById('ldapTestResult').style.display = 'none';
+        document.getElementById('ldapTestPassword').value = '';
+    }
+
+    document.getElementById('ldapTestModal').addEventListener('click', function (e) {
+        if (e.target === this) closeLdapTestModal();
+    });
+
+    function showLdapTestResult(ok, message) {
+        const el = document.getElementById('ldapTestResult');
+        el.style.display = 'block';
+        el.style.background = ok ? 'var(--success-dim)' : 'var(--danger-dim)';
+        el.style.color = ok ? 'var(--success)' : 'var(--danger)';
+        el.textContent = (ok ? '✓ ' : '✗ ') + message;
+    }
+
+    function runLdapTest() {
+        const username = document.getElementById('ldapTestUsername').value;
+        const password = document.getElementById('ldapTestPassword').value;
+        if (!username || !password) {
+            showLdapTestResult(false, 'Please enter both username and password');
+            return;
+        }
+        const btn = document.getElementById('ldapTestSubmitBtn');
+        btn.disabled = true;
+        btn.textContent = 'Testing...';
+
+        const data = new FormData(document.getElementById('ldapForm'));
+        data.append('test_username', username);
+        data.append('test_password', password);
+
+        fetch("{{ url_for('settings.test_ldap') }}", { method: 'POST', body: data })
+            .then(r => r.json())
+            .then(result => showLdapTestResult(result.success, result.message))
+            .catch(err => showLdapTestResult(false, 'Request failed: ' + err.message))
+            .finally(() => {
+                btn.disabled = false;
+                btn.textContent = 'Run Test';
+            });
+    }
+</script>

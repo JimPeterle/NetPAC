@@ -9,6 +9,8 @@ from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.services.host_vars import dump_vars, group_vars, load_host_vars
 from netpacapp.services.netbox_sync import load_data
+from netpacapp.services.scheduling import register_schedules_again
+from netpacapp.services.targets import name_clash, rename_in_targets
 from netpacapp.web.api_rules import (bearer_token, clean_group, clean_host, hash_token, may_use_api, variables_problem,
                                      vars_to_dict)
 from netpacapp.web.auth import audit
@@ -200,6 +202,9 @@ def create_host():
     try:
         if api_load_host(cur, values["hostname"]):
             return api_error(409, f"Host '{values['hostname']}' already exists")
+        clash = name_clash(cur, values["hostname"], "host")
+        if clash:
+            return api_error(409, clash)
         group_ids, unknown = api_group_ids(cur, values["groups"])
         if unknown:
             return api_error(400, f"Unknown group(s): {', '.join(unknown)}")
@@ -271,6 +276,9 @@ def update_host(hostname):
         existing = api_load_host(cur, new_name)
         if existing and existing["id"] != host["id"]:
             return api_error(409, f"Host '{new_name}' already exists")
+        clash = name_clash(cur, new_name, "host") if new_name.lower() != host["hostname"].lower() else None
+        if clash:
+            return api_error(409, clash)
         group_ids, unknown = api_group_ids(cur, values.get("groups", []))
         if unknown:
             return api_error(400, f"Unknown group(s): {', '.join(unknown)}")
@@ -283,7 +291,10 @@ def update_host(hostname):
             api_set_host_groups(cur, host["id"], group_ids)
         if "vars" in values:
             cur.execute("UPDATE hosts SET host_vars = %s WHERE host_id = %s", (dump_vars(values["vars"]) or None, host["id"]))
+        renamed = rename_in_targets(cur, host["hostname"], new_name)
         conn.commit()
+        if renamed[1]:
+            register_schedules_again(cur, renamed[1])
         updated = api_load_host(cur, new_name)
     except pymysql.IntegrityError:
         conn.rollback()
@@ -357,6 +368,9 @@ def create_group():
     conn = get_db()
     cur = conn.cursor()
     try:
+        clash = name_clash(cur, values["name"], "group")
+        if clash:
+            return api_error(409, clash)
         cur.execute("INSERT INTO host_groups (name, ansible_vars) VALUES (%s, %s)", (values["name"], values["ansible_vars"]))
         conn.commit()
         group = api_load_group(cur, values["name"])

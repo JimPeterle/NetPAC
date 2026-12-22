@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{# Group page of the new design: variables, hosts and what runs on the group (see web/views/design.py) #}
+
+{% block title %}{{ group.name if group else 'Add Group' }} - NetPAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div class="page-header-content">
+        <h1 class="page-title">{{ group.name if group else 'Add Group' }}</h1>
+        <p class="page-subtitle">Ansible variables and hosts of the group</p>
+    </div>
+    <div class="page-header-actions">
+        <a href="{{ url_for('groups.index') }}" class="action-button action-button-secondary">Cancel</a>
+        <button type="submit" form="groupForm" class="action-button action-button-primary">{{ 'Save' if group else 'Add Group' }}</button>
+    </div>
+</div>
+
+<form method="POST" id="groupForm" class="host-form" action="{{ url_for('groups.save', group_id=group.id) if group else url_for('groups.new') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <div class="content-card">
+        <div class="card-header"><h3 class="card-title">Group</h3></div>
+        <div class="card-body p-30">
+            <div class="form-group">
+                <label class="form-label">Name{% if not group %} *{% endif %}</label>
+                {% if group %}
+                <input type="text" class="form-input input-locked" value="{{ group.name }}" readonly>
+                <span class="form-hint">Groups keep their name, since templates and schedules name them as target.</span>
+                {% else %}
+                <input type="text" name="name" class="form-input" value="{{ form.name }}" placeholder="core_switches" pattern="[a-zA-Z0-9_]+" required autofocus>
+                <span class="form-hint">Letters, numbers and underscores; not the name of a host.</span>
+                {% endif %}
+            </div>
+            <div class="form-group">
+                <label class="form-label">Ansible variables</label>
+                <span class="form-hint tpl-hint">One variable per line, format: Key=Value. Variables of a host override them.</span>
+                <textarea name="ansible_vars" class="form-input textarea-plain" rows="6" placeholder="ntp_server=10.0.0.1&#10;ansible_network_os=ios">{{ form.vars }}</textarea>
+            </div>
+        </div>
+    </div>
+
+    <div class="content-card mt-1_5rem">
+        <div class="card-header">
+            <h3 class="card-title">Hosts</h3>
+            <span class="card-badge"><span id="hostCount">{{ form.host_ids|length }}</span> selected</span>
+        </div>
+        <div class="card-body p-30">
+            {% if hosts %}
+            <input type="text" id="hostSearch" class="search-input group-host-search" placeholder="Search hosts...">
+            <div class="host-form-groups group-hosts" id="groupHosts">
+                {% for host in hosts %}
+                <label class="host-form-group{{ ' host-dim' if not host.is_active else '' }}" data-name="{{ host.hostname|lower }}" title="{{ host.hostname }}{{ '' if host.is_active else ' (inactive)' }}">
+                    <input type="checkbox" name="host_ids" value="{{ host.id }}" class="checkbox"{% if host.id in form.host_ids %} checked{% endif %}>
+                    <span>{{ host.hostname }}</span>
+                    {% if host.type == 'netbox' %}<span class="source-chip source-netbox">NetBox</span>{% endif %}
+                </label>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="host-empty">No hosts yet.</p>
+            {% endif %}
+        </div>
+    </div>
+</form>
+
+{% if group %}
+{% set used_by_group = True %}
+{% include '_design_used_by.html' %}
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+const form = document.getElementById('groupForm');
+const boxes = form.querySelectorAll('input[name="host_ids"]');
+const search = document.getElementById('hostSearch');
+
+function countHosts() {
+    document.getElementById('hostCount').textContent = [...boxes].filter(box => box.checked).length;
+}
+boxes.forEach(box => box.addEventListener('change', countHosts));
+
+if (search) {
+    search.addEventListener('input', () => {
+        const text = search.value.trim().toLowerCase();
+        document.querySelectorAll('#groupHosts .host-form-group').forEach(item => {
+            item.style.display = item.dataset.name.includes(text) ? '' : 'none';
+        });
+    });
+}
+
+// asks before leaving the page with changes that were not saved
+const state = () => JSON.stringify([...new FormData(form)]);
+let saved = state();
+form.addEventListener('submit', () => { saved = null; });
+window.addEventListener('beforeunload', e => {
+    if (saved !== null && state() !== saved) e.preventDefault();
+});
+</script>
+{% endblock %}

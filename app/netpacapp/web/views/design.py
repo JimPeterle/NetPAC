@@ -1,9 +1,11 @@
-"""Preview of the new design: /design/new switches it on in this browser, /design/old switches it off.
+"""The design switch: the new design is the default, /design/old switches this browser back to the old one
+and /design/new returns to the new one.
 
-No page links to it. The preview consists of this file, static/design-new.css, static/design-login.svg,
+No page links to the switch. The new design consists of this file, static/design-new.css, static/design-login.svg,
 the templates _design*.html and *_new.html, and tests/test_design.py. The other files use it through
 new_design() in Python and {% if new_design %} in templates, "design" in web/factory.py and the tests named
-test_new_design_… in test_pages.py.
+test_new_design_… in test_pages.py. Once the old design is no longer needed, the {% else %} parts and the
+templates only the old design uses can be removed.
 """
 
 from datetime import date, datetime, timedelta
@@ -21,13 +23,13 @@ DESIGN_COOKIE_SECONDS = 180 * 24 * 3600
 @bp.route("/design/<name>")
 @login_required
 def switch(name):
-    """Switches the design of this browser and opens the dashboard."""
+    """Switches this browser to the old design or back to the new one and opens the dashboard."""
 
     if name not in ("new", "old"):
         abort(404)
     response = redirect(url_for("dashboard.index"))
-    if name == "new":
-        response.set_cookie(DESIGN_COOKIE, "new", max_age=DESIGN_COOKIE_SECONDS, secure=True, httponly=True, samesite="Lax")
+    if name == "old":
+        response.set_cookie(DESIGN_COOKIE, "old", max_age=DESIGN_COOKIE_SECONDS, secure=True, httponly=True, samesite="Lax")
     else:
         response.delete_cookie(DESIGN_COOKIE, secure=True, httponly=True, samesite="Lax")
     return response

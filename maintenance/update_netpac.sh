@@ -132,6 +132,19 @@ if [ "$(readlink /usr/local/bin/netpac 2>/dev/null)" != "$APP_DIR/maintenance/ne
 fi
 
 # ===================================
+# PYTHON PACKAGES ADDED IN NEWER VERSIONS
+# ===================================
+
+# python3-ldap3: LDAP / Active Directory login
+if ! python3 -c "import ldap3" 2>/dev/null; then
+    if sudo apt-get install -y python3-ldap3 > /dev/null; then
+        print_status "Installed python3-ldap3 (LDAP login)"
+    else
+        print_warning "python3-ldap3 could not be installed — LDAP login won't work until it is: sudo apt install python3-ldap3"
+    fi
+fi
+
+# ===================================
 # WEB SERVICE RENAME (netpac -> netpac-web)
 # ===================================
 

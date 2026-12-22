@@ -1,0 +1,24 @@
+{% extends "schedule.html" %}
+{# Page to add or edit a schedule in the new design: the form of the schedule dialog, shown as a page (see web/views/design.py) #}
+
+{% block title %}{{ 'Edit Schedule' if schedule else 'Add Schedule' }} - NetPAC{% endblock %}
+
+{% block schedule_list %}
+<div class="page-header">
+    <div class="page-header-content">
+        <h1 class="page-title">{{ 'Edit Schedule' if schedule else 'Add Schedule' }}</h1>
+        <p class="page-subtitle">Runs a script, playbook, template or workflow at fixed times</p>
+    </div>
+    <div class="page-header-actions">
+        <a href="{{ url_for('schedule.index') }}" class="action-button action-button-secondary">Cancel</a>
+        <button type="submit" form="scheduleForm" class="action-button action-button-primary">{{ 'Save Schedule' if schedule else 'Create Schedule' }}</button>
+    </div>
+</div>
+{% endblock %}
+
+{% block schedule_form_class %} schedule-page-form{% endblock %}
+
+{% block schedule_page_js %}
+    // the form of the dialog is shown as the page: fill it like the dialog does
+    openScheduleModal({{ schedule|tojson }});
+{% endblock %}

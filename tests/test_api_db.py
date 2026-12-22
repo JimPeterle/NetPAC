@@ -263,3 +263,25 @@ def test_launch_workflow(client, runner, template):
     # A first step with a required field but without a value can't run unattended
     workflow_id, _ = save_workflow(None, "api flow 2", "", {"run": nodes["run"]}, [], "admin")
     assert client.post(f"/api/v1/workflows/{workflow_id}/launch", headers=runner).status_code == 409
+
+
+def test_api_keeps_host_and_group_names_apart_and_renames_targets(client, operator):
+    execute("INSERT INTO host_groups (name) VALUES ('api_clash')")
+    execute("INSERT INTO hosts (hostname, type) VALUES ('apiren1', 'netpac')")
+    execute("INSERT INTO playbook_templates (name, playbook_path, job_type, target) VALUES ('api rename', 'x.yml', 'ansible', 'api_clash,apiren1')")
+    try:
+        assert client.post("/api/v1/hosts", json={"hostname": "api_clash"}, headers=operator).status_code == 409
+        assert client.post("/api/v1/groups", json={"name": "apiren1"}, headers=operator).status_code == 409
+        assert client.patch("/api/v1/hosts/apiren1", json={"hostname": "API_CLASH"}, headers=operator).status_code == 409
+
+        assert client.patch("/api/v1/hosts/apiren1", json={"hostname": "apiren2"}, headers=operator).status_code == 200
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("SELECT target FROM playbook_templates WHERE name = 'api rename'")
+        assert cur.fetchone()[0] == "api_clash,apiren2", "the template follows the renamed host"
+        cur.close()
+        conn.close()
+    finally:
+        execute("DELETE FROM playbook_templates WHERE name = 'api rename'")
+        execute("DELETE FROM hosts WHERE hostname LIKE 'apiren%%'")
+        execute("DELETE FROM host_groups WHERE name = 'api_clash'")

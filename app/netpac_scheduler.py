@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""netpac-scheduler: runs the schedules and the daily cleanup. Loads only the netpacapp package, not the web interface."""
+"""netpac-scheduler: runs the schedules, the automatic Git sync and the daily cleanup. Loads only the netpacapp package, not the web interface."""
 import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import logging
 from netpacapp.core.db import run_startup_migrations
 from netpacapp.core.logs import scheduler_logger
+from netpacapp.services.git_jobs import queue_auto_sync
 from netpacapp.services.heartbeat import record_heartbeat
 from netpacapp.services.housekeeping import cleanup_audit_log, cleanup_job_history
 from netpacapp.services.scheduling import load_jobs_from_db, scheduler, start_scheduler_paused
@@ -39,6 +40,7 @@ if __name__ == "__main__":
                 cleanup_job_history()
                 cleanup_audit_log()
                 last_cleanup = time.time()
+            queue_auto_sync()
             time.sleep(30)
             scheduler.wakeup()
     except (KeyboardInterrupt, SystemExit):

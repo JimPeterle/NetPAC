@@ -2,12 +2,13 @@
 
 ## Login and two-factor authentication
 
-- Users log in with a local account or via RADIUS.
+- Users log in with a local account, via RADIUS or via LDAP / Active Directory.
 - Every user sets up two-factor authentication (TOTP) on the first login.
 - On the first start, log in with **admin** / **admin**, set up TOTP and change the password right
   away under **Settings → User**. NetPAC shows a warning as long as the default password is in use.
-- Local users change their own password under **Settings → User**. RADIUS passwords are managed by
-  the RADIUS server.
+- Local users change their own password under **Settings → User**. RADIUS and LDAP passwords are managed by
+  the RADIUS server or the directory.
+- The login page remembers the last login method in the browser.
 
 ## RADIUS
 
@@ -19,13 +20,52 @@ RADIUS users are created on their first login with the role Viewer. Upper and lo
 don't matter: `JAN` logs in to the account `jan`. If only the domain differs (`jan` and `jan@example.com`), the second
 name is rejected, as it would be a new account with its own TOTP setup for the same person.
 
+## LDAP / Active Directory
+
+An admin configures the directory under **Settings → LDAP / AD** and can test a user's login there; the test
+shows the user's DN, the number of groups and the role NetPAC would give. The login page offers LDAP as soon as
+a server is saved. **Switch off** removes the settings again.
+
+| Setting | Meaning |
+|---------|---------|
+| Server URL | `ldaps://dc01.example.com` (port 636) or `ldap://…` with **StartTLS**. Plain `ldap://` sends passwords unencrypted. |
+| Verify the server certificate | On by default. Paste the CA of your domain controllers under **CA certificate** if the system doesn't trust it. |
+| Bind DN / password | An account that may read users, e.g. `svc-netpac@example.com`. Empty: anonymous search. The password is stored encrypted. |
+| Base DN | Users are searched below this entry, e.g. `OU=Users,DC=example,DC=com`. |
+| User filter | `{username}` is the name from the login form; see below. |
+| Login group | Optional: only members of this group may log in. |
+| Admin group / Operator group | Optional: the role follows the groups on every login. |
+
+The default user filter fits Active Directory, with the short name or the name@domain form:
+
+```
+(|(sAMAccountName={username})(userPrincipalName={username}))
+```
+
+For OpenLDAP use `(uid={username})`.
+
+How a login works: the bind account searches the user, then NetPAC binds with the user's own DN and password.
+The user name is escaped for the filter, an empty password is refused (it would be an anonymous bind), and a
+filter that finds more than one entry refuses the login. `DOMAIN\jan` is searched as `jan`. After the password,
+LDAP users set up TOTP like everyone else.
+
+Roles: without an admin or operator group, LDAP users are created as Viewer and an admin sets their role under
+**Settings → Users**. With one of these groups, the role is set from the groups on every login (admin group →
+Admin, operator group → Operator, everyone else → Viewer), and a role changed by hand is set back at the next
+login. Only direct memberships count, not nested groups. When the groups lower a role, the user's schedules are
+paused and API tokens deleted, as with a role change by an admin.
+
+Names are matched like RADIUS names: `JAN` is the account `jan`. A name that belongs to a local or RADIUS account
+can't log in via LDAP. LDAP needs the package `python3-ldap3`; `setup.sh`, `netpac update` and the Docker image
+install it.
+
 ## Users and roles
 
 Every user has one of three roles:
 
 | Role | Permissions |
 |---|---|
-| **Admin** | Everything, including Settings (users and roles, RADIUS, notifications, Git repository, SSL, backups, logs, audit log) and Health |
+| **Admin** | Everything, including Settings (users and roles, RADIUS, LDAP, notifications, Git repository, SSL, backups, logs, audit log) and Health |
 | **Operator** | Everything except Settings and Health: run scripts and playbooks, manage hosts, groups, templates, schedules, secrets, Python packages and Ansible collections |
 | **Viewer** | View only: hosts, scripts, playbooks, templates, schedules, job history and the list of secrets — no changes |
 
@@ -257,8 +297,17 @@ if path := os.environ.get("NETPAC_OUTPUT_FILE"):
 ## Git sync
 
 Scripts and playbooks can be synced from a Git repository. An admin sets repository, branch and
-access token under **Settings → Git**; operators start the sync with the **Sync** button. Scripts
-and playbooks share the same repository.
+access token under **Settings → Git**; operators start the sync with the **Sync** button on the Code page,
+admins also with **Sync now** in the settings. Scripts and playbooks share the same repository.
+
+Every sync runs as a job named **Git sync** and shows up in the History (filter **Git**), with the commit before
+and after and the new commits. The executor runs it, so a sync never runs twice at the same time: a second click
+while one waits or runs opens the waiting one.
+
+**Automatic sync** under **Settings → Git** syncs every 15 or 30 minutes, every hour, every 6 hours or once a day.
+The scheduler queues it when the last sync started longer ago than the interval; these jobs have the user
+`scheduler`. Only failed syncs trigger the notification rules, so a rule for all jobs doesn't send a message
+every 15 minutes.
 
 A sync sets the checkout to exactly the state of the branch on the server, also after choosing another branch or
 after a force push. Files you changed directly on the server are kept; if the sync would overwrite one of them, it

@@ -17,6 +17,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import ldap_fake
+
 if os.environ.get("NETPAC_TEST_PAGES") != "1":
     pytest.skip("needs a database and config/secret.env (runs on GitHub Actions)", allow_module_level=True)
 
@@ -32,6 +34,7 @@ from netpacapp.services.scheduling import load_jobs_from_db, trigger_schedule_jo
 from netpacapp.services.templates import build_template_job
 from netpacapp.services.workflows import advance_workflows, cancel_workflow_run, save_workflow, start_workflow
 from netpacapp.web.auth import auth_fingerprint, load_auth_row
+from netpacapp.web import ldap_login
 from netpacapp.web.extensions import limiter
 from netpacapp.web.views import login
 from netpacapp.web.views import metrics as metrics_view
@@ -120,7 +123,10 @@ def data():
 def client(data):
     netpac.app.config.update(TESTING=True, SESSION_COOKIE_SECURE=False)
     limiter.enabled = False
-    return netpac.app.test_client()
+    test_client = netpac.app.test_client()
+    # most page tests check the old design; the preview fixture and the tests named test_new_design_… the new one
+    test_client.set_cookie("netpac_design", "old")
+    return test_client
 
 
 def log_in(client, username):
@@ -254,6 +260,119 @@ def test_radius_name_in_another_spelling_is_the_same_account(client, monkeypatch
         assert location_path(response) == target, name
     assert [row[0] for row in execute_rows("SELECT name FROM user WHERE name LIKE 'r%' OR name LIKE 'R%' ORDER BY name")
             if row[0].lower().startswith(("rita", "ronja"))] == ["rita", "ronja"]
+
+
+LDAP_ADMINS = "CN=NetPAC Admins,OU=Groups,DC=example,DC=com"
+
+
+def ldap_directory():
+    return ldap_fake.Directory({
+        "CN=Rittersporn,OU=Users,DC=example,DC=com": ("besterbardederwelt", "rittersporn", [LDAP_ADMINS]),
+        "CN=Yennefer,OU=Users,DC=example,DC=com": ("keinemachtnilfgard", "yennefer", []),
+        "CN=Admin,OU=Users,DC=example,DC=com": ("admin-pw", "admin", [LDAP_ADMINS]),
+    })
+
+
+LDAP_FORM = {"server_url": "ldaps://dc01.example.com", "base_dn": "DC=example,DC=com", "bind_dn": ldap_fake.SERVICE_DN,
+             "bind_password": ldap_fake.SERVICE_PASSWORD, "admin_group": LDAP_ADMINS, "verify_cert": "on", "timeout": "5"}
+
+
+def test_ldap_settings_are_saved_and_tested(client, monkeypatch):
+    directory = ldap_directory()
+    monkeypatch.setattr(ldap_login, "ldap3_module", lambda: ldap_fake.make_module(directory))
+    try:
+        assert b'value="ldap"' not in netpac.app.test_client().get("/").data
+        post(client, "/settings/ldap", LDAP_FORM)
+        row = execute_rows("SELECT server_url, encrypted_bind_password, user_filter FROM ldap")[0]
+        assert row[0] == "ldaps://dc01.example.com" and row[1] and ldap_fake.SERVICE_PASSWORD not in row[1]
+        assert "{username}" in row[2]
+        assert b'value="ldap"' in netpac.app.test_client().get("/").data
+        assert "LDAP / Active Directory" in log_in(client, "admin").get("/settings?tab=ldap").data.decode()
+
+        # the saved password stays when the field is left empty
+        post(client, "/settings/ldap", {**LDAP_FORM, "bind_password": ""})
+        assert execute_rows("SELECT encrypted_bind_password FROM ldap")[0][0] == row[1]
+        response = post(client, "/settings/ldap/test", {**LDAP_FORM, "bind_password": "", "test_username": "rittersporn",
+                                                        "test_password": "besterbardederwelt"})
+        assert response.json["success"] and "role: Admin" in response.json["message"]
+        response = post(client, "/settings/ldap/test", {**LDAP_FORM, "test_username": "rittersporn", "test_password": "wrong"})
+        assert not response.json["success"]
+
+        post(client, "/settings/ldap", {**LDAP_FORM, "server_url": "http://dc01.example.com"})
+        assert execute_rows("SELECT server_url FROM ldap")[0][0] == "ldaps://dc01.example.com"
+    finally:
+        post(client, "/settings/ldap/delete")
+    assert execute_rows("SELECT COUNT(*) FROM ldap")[0][0] == 0
+
+
+def test_ldap_login_creates_the_account_with_the_role_of_its_groups(client, monkeypatch):
+    directory = ldap_directory()
+    monkeypatch.setattr(ldap_login, "ldap3_module", lambda: ldap_fake.make_module(directory))
+    post(client, "/settings/ldap", LDAP_FORM)
+    monkeypatch.setitem(netpac.app.config, "WTF_CSRF_ENABLED", False)
+    browser = netpac.app.test_client()
+
+    def login_as(name, password):
+        with browser.session_transaction() as session:
+            session.clear()
+        return location_path(browser.post("/", data={"username": name, "password": password, "auth_mode": "ldap"}))
+
+    try:
+        assert login_as("rittersporn", "besterbardederwelt") == "/totp/setup"
+        assert login_as("yennefer", "keinemachtnilfgard") == "/totp/setup"
+        assert list(execute_rows("SELECT name, method, role FROM user WHERE name IN ('rittersporn', 'yennefer') ORDER BY name")) == \
+            [("rittersporn", "ldap", "admin"), ("yennefer", "ldap", "viewer")]
+
+        # wrong password, an empty password and the name of a local account don't get in
+        assert login_as("rittersporn", "wrong") == "/"
+        assert login_as("rittersporn", "") == "/"
+        assert login_as("*", "besterbardederwelt") == "/"
+        assert "sAMAccountName=\\2a)" in directory.filters[-1], "the name is escaped in the filter"
+        assert login_as("admin", "admin-pw") == "/"
+        assert execute_rows("SELECT method FROM user WHERE name = 'admin'")[0][0] != "ldap"
+
+        # the role follows the groups on the next login
+        directory.users["CN=Rittersporn,OU=Users,DC=example,DC=com"] = ("besterbardederwelt", "rittersporn", [])
+        assert login_as("RITTERSPORN", "besterbardederwelt") == "/totp/setup"
+        assert execute_rows("SELECT role FROM user WHERE name = 'rittersporn'")[0][0] == "viewer"
+
+        # with a login group, users outside of it are refused
+        post(client, "/settings/ldap", {**LDAP_FORM, "bind_password": "", "login_group": LDAP_ADMINS})
+        # post() switches the CSRF check on again afterwards
+        monkeypatch.setitem(netpac.app.config, "WTF_CSRF_ENABLED", False)
+        assert login_as("yennefer", "keinemachtnilfgard") == "/"
+    finally:
+        post(client, "/settings/ldap/delete")
+        execute("DELETE FROM user WHERE name IN ('rittersporn', 'yennefer')")
+
+
+def test_git_sync_runs_as_a_job_in_the_history(client, monkeypatch, tmp_path):
+    config = tmp_path / "git_config.json"
+    for module in (settings_view, git_sync):
+        monkeypatch.setattr(module, "GIT_CONFIG_FILE", str(config))
+    try:
+        post(client, "/settings/git", {"repo_url": "https://git.example.com/a.git", "branch": "main", "auto_sync_minutes": "15"})
+        assert json.loads(config.read_text())["auto_sync_minutes"] == 15
+        post(client, "/settings/git", {"repo_url": "https://git.example.com/a.git", "branch": "main", "auto_sync_minutes": "7"})
+        assert json.loads(config.read_text())["auto_sync_minutes"] == 15
+
+        response = post(client, "/scripts/sync")
+        job_path = location_path(response)
+        assert response.status_code == 302 and job_path.startswith("/history/")
+        assert location_path(post(client, "/scripts/sync")) == job_path
+        job_id = int(job_path.rsplit("/", 1)[1])
+        assert list(execute_rows("SELECT script_name, job_type, status, user_id FROM history_jobs WHERE job_id = %s", (job_id,))) == \
+            [("Git sync", "git", "planned", "admin")]
+
+        page = log_in(client, "admin").get(job_path).data.decode()
+        assert "Git Sync Output" in page and "Started by hand" in page
+        assert f"#{job_id}" in log_in(client, "admin").get("/history?mode=git").data.decode()
+        assert f"#{job_id}" not in log_in(client, "admin").get("/history?mode=python").data.decode()
+        settings_page = log_in(client, "admin").get("/settings?tab=git").data.decode()
+        assert "Every 15 minutes" in settings_page and f"job #{job_id}" in settings_page
+        assert log_in(client, "admin").get("/dashboard").status_code == 200
+    finally:
+        execute("DELETE FROM history_jobs WHERE job_type = 'git'")
 
 
 def test_graph_names_differ_for_similar_paths():
@@ -823,8 +942,11 @@ def test_restore_attempts_are_limited(client):
     assert 429 not in answers[:5] and answers[5] == 429
 
 
-def test_new_design_is_switched_on_by_its_address(client):
-    assert location_path(client.get("/design/new")) == "/", "only for logged-in users"
+def test_new_design_is_the_default_and_the_old_one_has_an_address(client):
+    fresh = netpac.app.test_client()
+    log_in(fresh, "vera")
+    assert b"design-new.css" in fresh.get("/dashboard").data, "without the cookie the new design is shown"
+    assert location_path(client.get("/design/old")) == "/", "only for logged-in users"
     log_in(client, "vera")
     assert b"design-new.css" not in client.get("/dashboard").data
     client.get("/design/new", base_url="https://localhost")
@@ -895,7 +1017,7 @@ def test_new_design_settings_menu(preview):
         menus = {name: settings_menu(log_in(preview, name).get("/settings").data.decode()) for name in ("vera", "oskar", "admin")}
         assert menus["vera"] == ["My account"]
         assert menus["oskar"] == ["My account", "API tokens", "NetBox"]
-        assert len(menus["admin"]) == 13 and "Audit" in menus["admin"]
+        assert len(menus["admin"]) == 14 and "Audit" in menus["admin"] and "LDAP / AD" in menus["admin"]
         page = log_in(preview, "oskar").get("/settings?tab=users").data.decode()
         assert "Users and roles" not in page and "Change Password" in page, "operators get their account instead"
     finally:
@@ -977,7 +1099,8 @@ def test_new_design_lists_python_and_ansible_templates_together(preview, data):
     page = log_in(preview, "admin").get("/playbook_templates").data.decode()
     assert "Ping core" in page and "Hello" in page
     assert "kind-python" in page and "kind-ansible" in page
-    assert 'data-kind="python" data-value="hello.py"' in page and 'data-kind="ansible" data-value="site.yml"' in page
+    form = preview.get("/playbook_templates/new").data.decode()
+    assert 'data-kind="python" data-value="hello.py"' in form and 'data-kind="ansible" data-value="site.yml"' in form
 
     # a Python template made in the new design keeps its type
     response = preview_post(preview, "/playbook_templates/create", {"name": "New one", "job_type": "python",
@@ -1015,7 +1138,7 @@ def test_new_design_shows_guides_and_docs_on_the_help_page(preview):
     assert preview.get("/help/../README").status_code == 404
     assert preview.get("/help/README").status_code == 404
     assert "Script directory" not in preview.get("/dashboard").data.decode()
-    preview.delete_cookie("netpac_design")
+    preview.set_cookie("netpac_design", "old")
     assert location_path(preview.get("/help")) == "/dashboard"
     page = preview.get("/dashboard").data.decode()
     assert 'href="/help"' not in page and "Script directory" in page and "<h1>Python scripts</h1>" not in page
@@ -1047,7 +1170,7 @@ def test_new_design_host_names_are_no_links_for_editors(preview):
     assert 'href="/host/r1" class="action-button' in preview.get("/hosts").data.decode(), "the pencil opens the host"
     assert 'class="host-link"' in log_in(preview, "vera").get("/hosts").data.decode(), "viewers have no pencil"
     # the preview fixture is the same client; without the cookie it shows the old design
-    preview.delete_cookie("netpac_design")
+    preview.set_cookie("netpac_design", "old")
     assert 'class="host-link"' in log_in(preview, "admin").get("/hosts").data.decode(), "the old design keeps the link"
 
 
@@ -1060,3 +1183,99 @@ def test_group_delete_dialog_names_hosts_and_jobs_that_target_the_group(client, 
     assert "Ping core" in usage["templates"] and "Hello" not in usage["templates"]
     assert any("0 3 * * *" in schedule for schedule in usage["schedules"])
     assert "deleteUsageWarning" in page and "deleteHostWarning" in page
+
+
+def test_hosts_and_groups_never_share_a_name(client, data):
+    response = post(client, "/groups", {"name": "r1"})
+    assert location_path(response) == "/groups" and not execute_rows("SELECT 1 FROM host_groups WHERE name = 'r1'")
+    response = post(client, "/hosts", {"Hostname": "CORE", "Description": ""})
+    assert host_row("CORE") is None, "a group is named core"
+    execute("INSERT INTO hosts (hostname, type) VALUES ('clash-1', 'netpac')")
+    try:
+        post(client, "/update_host", {"OriginalHostname": "clash-1", "Hostname": "core", "Description": ""})
+        assert host_row("clash-1") is not None
+    finally:
+        execute("DELETE FROM hosts WHERE hostname = 'clash-1'")
+
+
+def test_renaming_a_host_renames_it_in_targets(preview, data):
+    execute("INSERT INTO hosts (hostname, type) VALUES ('ren-1', 'netpac')")
+    execute("INSERT INTO playbook_templates (name, playbook_path, job_type, target) VALUES ('Rename me', 'site.yml', 'ansible', 'ren-1,core')")
+    execute("""INSERT INTO schedule_jobs (script_name, user_id, target, variables, is_active, schedule_expression, job_type)
+               VALUES ('hello.py', 'admin', 'Ren-1', '{}', 0, '0 4 * * *', 'python')""")
+    try:
+        page = log_in(preview, "admin").get("/host/ren-1").data.decode()
+        assert "Used by" in page and "Rename me" in page and "0 4 * * *" in page
+        assert "Ping core" not in page, "ren-1 is in no group, so the template of core does not run on it"
+        hosts_page = preview.get("/hosts").data.decode()
+        assert '"Rename me"' in hosts_page, "the delete dialog names the template"
+
+        response = preview_post(preview, "/host/ren-1", {"hostname": "ren-2", "host_vars": ""})
+        assert location_path(response) == "/host/ren-2"
+        assert execute_rows("SELECT target FROM playbook_templates WHERE name = 'Rename me'")[0][0] == "ren-2,core"
+        assert execute_rows("SELECT target FROM schedule_jobs WHERE schedule_expression = '0 4 * * *'")[0][0] == "ren-2"
+    finally:
+        execute("DELETE FROM schedule_jobs WHERE schedule_expression = '0 4 * * *'")
+        execute("DELETE FROM playbook_templates WHERE name = 'Rename me'")
+        execute("DELETE FROM hosts WHERE hostname LIKE 'ren-%%'")
+
+
+def test_new_design_edits_templates_on_their_own_page(preview, data):
+    page = log_in(preview, "admin").get("/playbook_templates").data.decode()
+    assert 'href="/playbook_templates/new"' in page and "openEditModal" not in page
+    template_id = execute_rows("SELECT template_id FROM playbook_templates WHERE name = 'Ping core'")[0][0]
+    page = preview.get(f"/playbook_templates/edit/{template_id}").data.decode()
+    assert 'value="Ping core"' in page and 'value="site.yml"' in page and "vlan=10" in page
+    assert preview.get("/playbook_templates/edit/999999").status_code == 404
+
+    # an error shows the page again with what was entered
+    response = preview_post(preview, "/playbook_templates/create",
+                            {"name": "Half done", "job_type": "ansible", "playbook_path": "", "target": "core"})
+    assert response.status_code == 200 and b'value="Half done"' in response.data
+    assert not execute_rows("SELECT 1 FROM playbook_templates WHERE name = 'Half done'")
+
+    preview.set_cookie("netpac_design", "old")
+    assert location_path(preview.get("/playbook_templates/new")) == "/playbook_templates"
+
+
+def test_new_design_edits_schedules_on_their_own_page(preview, data):
+    page = log_in(preview, "admin").get("/schedule").data.decode()
+    assert 'href="/schedule/new"' in page
+    cron_id = execute_rows("SELECT job_id FROM schedule_jobs WHERE schedule_expression = '0 3 * * *'")[0][0]
+    assert f'href="/schedule/edit/{cron_id}"' in page
+    page = preview.get(f"/schedule/edit/{cron_id}").data.decode()
+    assert "schedule-page-form" in page and "openScheduleModal({" in page and '"site.yml"' in page
+    assert "openScheduleModal(null)" in preview.get("/schedule/new").data.decode()
+    assert preview.get("/schedule/edit/999999").status_code == 404
+
+    # an error goes back to the page
+    response = preview_post(preview, "/schedule/add", {"job_type": "python", "script_name": "hello.py", "schedule_type": "nope"})
+    assert location_path(response) == "/schedule/new"
+
+    preview.set_cookie("netpac_design", "old")
+    assert location_path(preview.get("/schedule/new")) == "/schedule"
+
+
+def test_new_design_edits_a_group_with_its_hosts(preview, data):
+    page = log_in(preview, "admin").get(f"/group/{data['group']}").data.decode()
+    assert "ntp_server=10.0.0.1" in page and "Used by" in page and "Ping core" in page
+    r1 = execute_rows("SELECT host_id FROM hosts WHERE hostname = 'r1'")[0][0]
+    assert f'value="{r1}" class="checkbox" checked' in page
+
+    response = preview_post(preview, "/groups/new", {"name": "edge_new", "ansible_vars": "a=1", "host_ids": [str(r1)]})
+    assert location_path(response) == "/groups"
+    try:
+        group_id = execute_rows("SELECT group_id FROM host_groups WHERE name = 'edge_new'")[0][0]
+        assert "edge_new" in host_groups_of("r1")
+        response = preview_post(preview, f"/group/{group_id}", {"ansible_vars": "a=2\nb=3", "host_ids": []})
+        assert location_path(response) == f"/group/{group_id}"
+        assert execute_rows("SELECT ansible_vars FROM host_groups WHERE group_id = %s", (group_id,))[0][0] == "a=2\nb=3"
+        assert "edge_new" not in host_groups_of("r1")
+
+        response = preview_post(preview, "/groups/new", {"name": "r1", "ansible_vars": "x=1"})
+        assert response.status_code == 200 and b"name of a host" in response.data and b"x=1" in response.data
+    finally:
+        execute("DELETE FROM host_groups WHERE name = 'edge_new'")
+
+    page = log_in(preview, "vera").get(f"/group/{data['group']}")
+    assert location_path(page) == f"/hosts/{data['group']}", "viewers see the hosts of the group"

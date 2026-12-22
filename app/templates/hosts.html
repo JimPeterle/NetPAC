@@ -138,7 +138,7 @@
                                 {% if row[4] == 'netbox' and not row[7] %}
                                 <button type="button" class="action-button action-button-secondary" title="Managed by NetBox — can be deleted once it is no longer in NetBox" disabled style="opacity: 0.35; cursor: not-allowed;">
                                 {% else %}
-                                <button type="button" class="action-button action-button-secondary" title="Delete host" onclick='confirmDelete({{ row[1]|tojson }})'>
+                                <button type="button" class="action-button action-button-secondary" title="Delete host" onclick='confirmDelete({{ row[1]|tojson }}, {{ usage.get(row[1], {})|tojson }})'>
                                 {% endif %}
                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2">
                                         <polyline points="3 6 5 6 21 6"/>
@@ -295,6 +295,11 @@
 
         <div class="p-1_5rem">
             <p id="deleteMessage" class="dialog-text"></p>
+            <div id="deleteUsageWarning" style="display: none; margin-bottom: 1rem; padding: 0.75rem 1rem; border: 1px solid var(--warning); border-radius: 8px; background: var(--warning-dim); color: var(--text-primary);">
+                <strong>This host is the target of other jobs.</strong>
+                Their next run fails until they get another target:
+                <ul id="deleteUsageList" style="margin: 0.5rem 0 0; padding-left: 1.25rem;"></ul>
+            </div>
             <p class="dialog-error">This action cannot be undone!</p>
         </div>
 
@@ -438,8 +443,17 @@
         if (e.target === this) this.style.display = 'none';
     });
 
-    function confirmDelete(hostname) {
+    function confirmDelete(hostname, usage) {
         document.getElementById('deleteMessage').textContent = `Do you really want to delete the host "${hostname}"?`;
+        const lines = [['Templates', usage.templates || []], ['Schedules', usage.schedules || []], ['Workflows', usage.workflows || []]]
+            .filter(([, names]) => names.length)
+            .map(([label, names]) => {
+                const item = document.createElement('li');
+                item.textContent = `${label}: ${names.join(', ')}`;
+                return item;
+            });
+        document.getElementById('deleteUsageList').replaceChildren(...lines);
+        document.getElementById('deleteUsageWarning').style.display = lines.length ? 'block' : 'none';
         document.getElementById('deleteHostname').value = hostname;
         openModalAnimated('deleteModalOverlay');
     }

@@ -44,7 +44,7 @@ encrypted credentials and user roles.
 - Python packages and Ansible collections managed in the web interface
 
 **Security and operation**
-- Local users or RADIUS, two-factor authentication (TOTP) for everyone
+- Local users, RADIUS or LDAP / Active Directory, two-factor authentication (TOTP) for everyone
 - Roles: Admin, Operator, Viewer
 - Audit log, e-mail and Matrix notifications, health page, Prometheus metrics with Grafana dashboard
 - No external resources: everything is served locally, also in networks without internet
@@ -88,7 +88,7 @@ password right away under **Settings → User**.
 |---|---|
 | [Installation with setup.sh](docs/install-setup.md) | Prepare the server, database, configuration, setup |
 | [Installation with Docker](docs/install-docker.md) | Containers, data and folders, updates, commands |
-| [Configuration and usage](docs/configuration.md) | Login, RADIUS, users and roles, secrets, scripts, playbooks, schedules, notifications |
+| [Configuration and usage](docs/configuration.md) | Login, RADIUS, LDAP, users and roles, secrets, scripts, playbooks, schedules, notifications |
 | [Python scripts](docs/python-scripts.md) | Script folder, secrets and variables in scripts |
 | [Ansible playbooks](docs/ansible-playbooks.md) | Playbook folder, secrets and variables in playbooks |
 | [REST API](docs/api.md) | Tokens, endpoints and examples for hosts, groups, jobs and workflows |

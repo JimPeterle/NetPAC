@@ -1,4 +1,4 @@
-"""Login (local or RADIUS), TOTP setup and check, logout."""
+"""Login (local, RADIUS or LDAP), TOTP setup and check, logout."""
 
 import base64
 import io
@@ -14,13 +14,19 @@ from pyrad.client import Timeout as RadiusTimeout
 
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
+from netpacapp.core.roles import PROTECTED_ADMIN, role_at_least
 from netpacapp.core.totp import consume_totp_code, decrypt_totp_secret, encrypt_totp_secret, match_totp_counter
-from netpacapp.core.usernames import match_radius_name
+from netpacapp.core.usernames import match_directory_name
 from netpacapp.core.validation import MAX_USERNAME_LENGTH
+from netpacapp.services.scheduling import pause_user_schedules
+from netpacapp.web.api_rules import may_use_api
 from netpacapp.web.auth import User, audit, password_matches, remember_auth_state, revoke_session
 from netpacapp.web.extensions import bcrypt, get_real_ip, limiter
+from netpacapp.web.ldap_login import (LdapError, get_ldap_bind_password, ldap_authenticate, ldap_error_text, ldap_is_configured,
+                                      load_ldap_config)
 from netpacapp.web.radius import (RADIUS_MA_MISSING_HINT, RADIUS_TIMEOUT_HINT, get_radius_secret, load_radius_config,
                                   make_radius_client, radius_reply_is_authentic)
+from netpacapp.web.views.users import delete_user_api_tokens
 
 bp = Blueprint("auth", __name__)
 
@@ -31,7 +37,7 @@ DUMMY_PASSWORD_HASH = bcrypt.generate_password_hash(uuid.uuid4().hex).decode('ut
 @bp.route("/", methods=["GET", "POST"])
 @limiter.limit("5 per minute", methods=["POST"])
 def login():
-    """Login page: checks the password (local or RADIUS) and continues with TOTP."""
+    """Login page: checks the password (local, RADIUS or LDAP) and continues with TOTP."""
 
     if request.method == "POST":
         username = request.form.get("username", "").strip()
@@ -87,6 +93,9 @@ def login():
             return redirect(url_for("auth.login"))
         
 
+        elif auth_mode == "ldap":
+            return ldap_login(username, password)
+
         elif auth_mode == "radius":
             radius_cfg = load_radius_config()
             radius_secret = get_radius_secret()
@@ -118,50 +127,8 @@ def login():
                     return redirect(url_for("auth.login"))
                 
                 if reply.code == pyrad.packet.AccessAccept:
-                    conn = get_db()
-                    cur = conn.cursor()
-                    
-                    try:
-                        # RADIUS servers often ignore upper/lower case: another spelling must not get a new account,
-                        # it would come with its own TOTP setup
-                        cur.execute("SELECT name, method FROM user")
-                        username, other = match_radius_name(username, dict(cur.fetchall()))
-                        if other:
-                            logger.warning(f"RADIUS login rejected for '{sanitize_log(username)}': the account '{sanitize_log(other)}' exists (IP: {get_real_ip()})")
-                            audit("login.failed", username, f"RADIUS account already exists as {other}", user=username)
-                            flash(f"Your account already exists as '{other}' — log in with this name", "danger")
-                            return redirect(url_for("auth.login"))
+                    return continue_directory_login(username, "radius")
 
-                        cur.execute("SELECT totp_confirmed, method FROM user WHERE name = %s", (username,))
-                        row = cur.fetchone()
-
-                        if row is not None and row[1] != 'radius':
-                            logger.warning(f"RADIUS login rejected for '{sanitize_log(username)}': name belongs to a {sanitize_log(row[1])} account (IP: {get_real_ip()})")
-                            audit("login.failed", username, f"RADIUS name belongs to a {row[1]} account", user=username)
-                            flash("Invalid login credentials", "danger")
-                            return redirect(url_for("auth.login"))
-
-                        session["pre_auth_user"] = username
-
-                        if row is None:
-                            cur.execute(
-                                "INSERT INTO user (name, password, method, totp_confirmed) VALUES (%s, NULL, 'radius', FALSE)",
-                                (username,)
-                            )
-                            conn.commit()
-                            return redirect(url_for("auth.totp_setup"))
-
-                        totp_confirmed = row[0]
-
-                        if totp_confirmed:
-                            return redirect(url_for("auth.totp_verify"))
-                        else:
-                            return redirect(url_for("auth.totp_setup"))
-
-                    finally:
-                        cur.close()
-                        conn.close()
-                
                 logger.warning(f"Failed login attempt from IP: {get_real_ip()}")
                 audit("login.failed", username, "rejected by RADIUS", user=username)
                 flash("Invalid login credentials", "danger")
@@ -175,7 +142,102 @@ def login():
             
             return redirect(url_for("auth.login"))
     
-    return render_template("login.html")
+    return render_template("login.html", ldap_enabled=ldap_is_configured())
+
+
+def ldap_login(username, password):
+    """Checks the password in the LDAP directory and continues with the account and TOTP."""
+
+    config = load_ldap_config()
+    if not config["server_url"]:
+        logger.error("LDAP login attempted but LDAP is not configured")
+        flash("LDAP is not configured. Contact your administrator.", "danger")
+        return redirect(url_for("auth.login"))
+
+    try:
+        result = ldap_authenticate(config, get_ldap_bind_password(), username, password)
+    except LdapError as e:
+        logger.error(f"LDAP login failed: {ldap_error_text(e)}")
+        flash("Login error occurred!", "danger")
+        return redirect(url_for("auth.login"))
+    except Exception as e:
+        logger.error(f"LDAP error: {sanitize_log(repr(e))}")
+        flash("Login error occurred!", "danger")
+        return redirect(url_for("auth.login"))
+
+    if result is None:
+        logger.warning(f"Failed login attempt from IP: {get_real_ip()}")
+        audit("login.failed", username, "rejected by LDAP", user=username)
+        flash("Invalid login credentials", "danger")
+        return redirect(url_for("auth.login"))
+    if not result["allowed"]:
+        logger.warning(f"LDAP login rejected for '{sanitize_log(username)}': not in the login group (IP: {get_real_ip()})")
+        audit("login.failed", username, "not a member of the LDAP login group", user=username)
+        flash("Invalid login credentials", "danger")
+        return redirect(url_for("auth.login"))
+
+    try:
+        return continue_directory_login(username, "ldap", result["role"])
+    except Exception as e:
+        logger.error(f"LDAP login error: {sanitize_log(repr(e))}")
+        flash("Login error occurred!", "danger")
+        return redirect(url_for("auth.login"))
+
+
+def continue_directory_login(username, method, role=None):
+    """After RADIUS or LDAP accepted the password: finds or creates the account and continues with TOTP.
+
+    role: the role from the LDAP groups, None to keep the role set in NetPAC (new accounts start as viewer).
+    """
+
+    label = "RADIUS" if method == "radius" else "LDAP"
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        # directory servers often ignore upper/lower case: another spelling must not get a new account,
+        # it would come with its own TOTP setup
+        cur.execute("SELECT name, method FROM user")
+        username, other = match_directory_name(username, dict(cur.fetchall()), method)
+        if other:
+            logger.warning(f"{label} login rejected for '{sanitize_log(username)}': the account '{sanitize_log(other)}' exists (IP: {get_real_ip()})")
+            audit("login.failed", username, f"{label} account already exists as {other}", user=username)
+            flash(f"Your account already exists as '{other}' — log in with this name", "danger")
+            return redirect(url_for("auth.login"))
+
+        cur.execute("SELECT totp_confirmed, method, role FROM user WHERE name = %s", (username,))
+        row = cur.fetchone()
+
+        if row is not None and row[1] != method:
+            logger.warning(f"{label} login rejected for '{sanitize_log(username)}': name belongs to a {sanitize_log(row[1])} account (IP: {get_real_ip()})")
+            audit("login.failed", username, f"{label} name belongs to a {row[1]} account", user=username)
+            flash("Invalid login credentials", "danger")
+            return redirect(url_for("auth.login"))
+
+        if row is None:
+            cur.execute(
+                "INSERT INTO user (name, password, method, role, totp_confirmed) VALUES (%s, NULL, %s, %s, FALSE)",
+                (username, method, role or "viewer")
+            )
+            conn.commit()
+            session["pre_auth_user"] = username
+            return redirect(url_for("auth.totp_setup"))
+
+        totp_confirmed, _, current_role = row
+        if role and role != current_role and username != PROTECTED_ADMIN:
+            cur.execute("UPDATE user SET role = %s WHERE name = %s", (role, username))
+            paused = pause_user_schedules(cur, username) if not role_at_least(role, "operator") else []
+            tokens = delete_user_api_tokens(cur, username) if not may_use_api(username, role) else 0
+            conn.commit()
+            logger.info(f"Role of '{sanitize_log(username)}' set from {current_role} to {role} by the LDAP groups")
+            audit("user.role", username, f"{current_role} -> {role} (LDAP groups)"
+                  + (f", {len(paused)} schedule(s) paused" if paused else "")
+                  + (f", {tokens} API token(s) deleted" if tokens else ""), user=username)
+
+        session["pre_auth_user"] = username
+        return redirect(url_for("auth.totp_verify" if totp_confirmed else "auth.totp_setup"))
+    finally:
+        cur.close()
+        conn.close()
 
 
 @bp.route("/totp/setup", methods=["GET", "POST"])

@@ -1,0 +1,30 @@
+{# "Used by" card of the host page in the new design: what runs on this host, by its name or one of its groups #}
+<div class="content-card mt-1_5rem">
+    <div class="card-header">
+        <h3 class="card-title">Used by</h3>
+        <span class="card-badge">{{ used_by|length }}</span>
+    </div>
+    <div class="card-body p-0">
+        {% if used_by %}
+        <table class="data-table">
+            <thead>
+                <tr><th>Type</th><th>Name</th><th>Through</th></tr>
+            </thead>
+            <tbody>
+                {% for item in used_by %}
+                <tr>
+                    <td class="nowrap">{{ item.kind }}</td>
+                    <td style="font-weight: 600;">{{ item.name }}</td>
+                    <td class="nowrap">{{ item.via }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="host-empty card-head-plain">{{ 'No template, schedule or workflow runs on this group.' if used_by_group else 'No template, schedule or workflow runs on this host or its groups.' }}</p>
+        {% endif %}
+        <p class="form-hint" style="padding: 0.75rem 1.5rem 1rem 1.5rem; margin: 0;">
+            {{ 'Templates and schedules whose target names this group, and workflows with such a template.' if used_by_group else 'Templates and schedules whose target names this host or one of its groups, and workflows with such a template.' }}
+        </p>
+    </div>
+</div>
