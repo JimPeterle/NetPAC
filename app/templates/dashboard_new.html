@@ -66,7 +66,7 @@
         <a href="{{ url_for('history.detail', job_id=job.job_id) }}" class="dash-job dash-job-{{ job.status }}">
             <span class="dash-job-main">
                 <span class="dash-job-name">{{ job.name }}</span>
-                <span class="dash-muted dash-cut">#{{ job.job_id }} · {{ {'ansible': 'Playbook', 'git': 'Git sync'}.get(job.type, 'Script') }}{% if job.target %} · {{ job.target }}{% endif %}{% if job.user %} · {{ job.user }}{% endif %}</span>
+                <span class="dash-muted dash-cut">#{{ job.job_id }} · {{ {'ansible': 'Playbook', 'git': 'Git sync', 'system': 'Update'}.get(job.type, 'Script') }}{% if job.target %} · {{ job.target }}{% endif %}{% if job.user %} · {{ job.user }}{% endif %}</span>
             </span>
             <span class="dash-job-time dash-muted">
                 {% if job.started_at %}{{ job.started_at.strftime('%m-%d %H:%M') }}{% endif %}

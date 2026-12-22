@@ -10,7 +10,7 @@
     </div>
     <div class="page-header-actions">
         {% if can('operator') %}
-        <form method="POST" action="{{ url_for('collections.update_all') }}" class="m-0" onsubmit="showSpinner('Updating Galaxy...')">
+        <form method="POST" action="{{ url_for('collections.update_all') }}" class="m-0">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="action-button action-button-secondary">
                 Update Galaxy

@@ -11,10 +11,12 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from netpacapp.core.environment import ANSIBLE_GALAXY, tool_env
+from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
-from netpacapp.core.process import LIST_SECONDS, PAGE_TOOL_SECONDS, run_for_each, run_tool
+from netpacapp.core.process import LIST_SECONDS, run_tool
+from netpacapp.services.update_jobs import queue_update_job
 from netpacapp.web.auth import audit, role_required
-from netpacapp.web.messages import error_excerpt, update_messages
+from netpacapp.web.messages import error_excerpt
 
 bp = Blueprint("collections", __name__)
 
@@ -163,26 +165,23 @@ def update():
 @login_required
 @role_required("operator")
 def update_all():
-    """Updates all user-installed Ansible collections."""
+    """Queues the update of all user-installed collections; the job page shows its progress."""
 
-    result = run_tool(ANSIBLE_GALAXY, ['collection', 'list', '--format', 'json'], env=tool_env(), timeout=LIST_SECONDS)
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        job_id, new = queue_update_job(cur, current_user.id, "galaxy")
+        conn.commit()
+    except Exception as e:
+        logger.error(f"Update could not be queued: {e}")
+        flash("The update could not be started", "danger")
+        return redirect(url_for("collections.index"))
+    finally:
+        cur.close()
+        conn.close()
 
-    if result.returncode == 0:
-        try:
-            raw = json.loads(result.stdout)
-            names = [name for path, cols in raw.items() if '.ansible/collections' in path for name in cols]
-            done, failed, skipped = run_for_each(names, ANSIBLE_GALAXY, lambda name: ['collection', 'install', name, '--upgrade'],
-                                                 tool_env(), PAGE_TOOL_SECONDS - LIST_SECONDS)
-            for name, error in failed.items():
-                logger.error(f"Ansible collection '{sanitize_log(name)}' update failed (by {current_user.id}): {sanitize_log(error)}")
-            logger.info(f"Ansible: {len(done)} of {len(names)} collections updated by {current_user.id}")
-            audit("collection.update_all", None, f"{len(done)} of {len(names)} collections")
-            for text, category in update_messages("collections", done, failed, skipped):
-                flash(text, category)
-        except Exception as e:
-            logger.error(f"Ansible collection update failed (by {current_user.id}): {e}")
-            flash(f"Failed to update collections: {e}", "danger")
+    if new:
+        audit("collection.update_all", f"job #{job_id}")
     else:
-        flash("Failed to list collections", "danger")
-
-    return redirect(url_for("collections.index"))
+        flash("This update is already waiting or running — this is it", "info")
+    return redirect(url_for("history.detail", job_id=job_id))

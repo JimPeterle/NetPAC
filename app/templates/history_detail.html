@@ -41,7 +41,7 @@
 
 <div id="tabOutput" class="content-card">
     <div class="card-header">
-        <h3 class="card-title">{{ {'ansible': 'Playbook Output', 'git': 'Git Sync Output'}.get(job.job_type, 'Script Output') }}</h3>
+        <h3 class="card-title">{{ {'ansible': 'Playbook Output', 'git': 'Git Sync Output', 'system': 'Update Output'}.get(job.job_type, 'Script Output') }}</h3>
         <div style="display: flex; align-items: center; gap: 0.75rem;">
             <span id="statusBadge">
                 {% if job.dry_run %}
@@ -70,6 +70,15 @@
     </div>
 
     <div class="card-body p-0">
+        {% if job.job_type == 'system' %}
+        {# 'Update all' writes a line '[n/total] …' per item; the bar shows how far it is #}
+        <div id="jobProgress" style="padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 0.75rem;">
+            <div style="flex: 1; height: 8px; background: var(--bg-table-head); border-radius: 4px; overflow: hidden;">
+                <div id="jobProgressBar" style="height: 100%; width: 0%; background: var(--accent); transition: width 0.4s ease;"></div>
+            </div>
+            <span id="jobProgressText" class="text-sm" style="color: var(--text-muted); min-width: 7rem; text-align: right;"></span>
+        </div>
+        {% endif %}
         <div class="script-code-viewer">
             <pre id="liveOutputPre" style="{% if not job.output %}display:none;{% endif %}"><code id="liveOutputCode" class="nohighlight">{{ job.output or '' }}</code></pre>
 
@@ -78,7 +87,7 @@
                 <p class="section-heading">Queued</p>
                 <p class="text-sm">Waiting for a free slot or until no other job is running on the same hosts</p>
                 {% elif job.status == 'running' %}
-                <p class="section-heading">{{ {'ansible': 'Playbook is running...', 'git': 'Git sync is running...'}.get(job.job_type, 'Script is running...') }}</p>
+                <p class="section-heading">{{ {'ansible': 'Playbook is running...', 'git': 'Git sync is running...', 'system': 'Update is running...'}.get(job.job_type, 'Script is running...') }}</p>
                 <p class="text-sm">Output will appear here shortly</p>
                 {% else %}
                 <p style="font-size: 1.125rem; margin-bottom: 0.5rem;">No output available</p>
@@ -174,7 +183,7 @@
                     <span class="job-info-value">#{{ job.job_id }}</span>
                 </div>
                 <div class="job-info-col">
-                    <span class="job-info-label">{{ {'ansible': 'Playbook', 'git': 'Job'}.get(job.job_type, 'Script') }}</span>
+                    <span class="job-info-label">{{ {'ansible': 'Playbook', 'git': 'Job', 'system': 'Job'}.get(job.job_type, 'Script') }}</span>
                     <span class="job-info-value">{{ job.script_name }}</span>
                 </div>
                 <div class="job-info-col">
@@ -235,6 +244,8 @@
                             {% if job.variables and job.variables.forks %}
                             <div><span class="var-label">Forks: {{ job.variables.forks }}</span></div>
                             {% endif %}
+                        {% elif job.job_type == 'system' %}
+                            <div><span class="var-label">No variables</span></div>
                         {% elif job.job_type == 'git' %}
                             <div><span class="var-label">{{ 'Automatic sync' if job.variables and job.variables.trigger == 'automatic' else 'Started by hand' }}</span></div>
                         {% else %}
@@ -329,6 +340,26 @@
 <script>
     const liveOutput = renderAnsi(document.getElementById('liveOutputCode'), document.getElementById('liveOutputCode').textContent);
 
+    // Progress of 'Update all': the last line '[n/total]' of the output
+    let progressText = document.getElementById('liveOutputCode').textContent;
+    function showProgress() {
+        const bar = document.getElementById('jobProgressBar');
+        if (!bar) return;
+        const steps = [...progressText.matchAll(/^\[(\d+)\/(\d+)\]/gm)];
+        const finished = {{ (job.status not in ('running', 'planned'))|tojson }};
+        let done = 0, total = 0;
+        if (steps.length) {
+            const last = steps[steps.length - 1];
+            total = Number(last[2]);
+            // the current item counts once its line ends, or when the whole job is over
+            done = Number(last[1]) - (/\n$/.test(progressText) || finished ? 0 : 1);
+        }
+        const percent = total ? Math.round(done / total * 100) : (finished ? 100 : 0);
+        bar.style.width = percent + '%';
+        document.getElementById('jobProgressText').textContent = total ? `${done} / ${total} · ${percent} %` : (finished ? 'Done' : 'Starting…');
+    }
+    showProgress();
+
     {% if job.status in ('running', 'planned') %}
     function closeCancelModal() {
         document.getElementById('cancelModalOverlay').style.display = 'none';
@@ -370,7 +401,10 @@
             })
             .then(data => {
                 if (data.offset < outputOffset) liveOutput.reset();
+                if (data.offset < outputOffset) progressText = '';
                 if (data.output) {
+                    progressText += data.output;
+                    showProgress();
                     liveOutput.append(data.output);
                     document.getElementById('liveOutputPre').style.display = '';
                     document.getElementById('noOutputPlaceholder').style.display = 'none';

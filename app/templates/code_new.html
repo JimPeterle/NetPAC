@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {# Code page of the new design: Python scripts and Ansible playbooks in one list (see web/views/design.py) #}
-{% from "_file_list.html" import icon, back_row %}
+{% from "_file_list.html" import icon %}
 
 {% macro code_row(entry, label=None) %}
 {% set python = entry.kind == 'python' %}
@@ -56,28 +56,37 @@
 
 <div class="content-card">
     <div class="card-header">
-        <div>
+        {# Where you are: a button one folder up, then the path; the last part is the folder that is open #}
+        <div class="code-path">
             {% if current_path %}
-            <div class="hint-muted">
-                <a href="{{ url_for('scripts.index') }}" class="text-muted-alt folder-link">Code</a>
-                {% set ns = namespace(path='') %}
-                {% for part in current_path.split('/') %}
-                {% set ns.path = ns.path ~ '/' ~ part if ns.path else part %}
-                <span class="mx-0_25rem">›</span>
-                <a href="{{ url_for('scripts.index', path=ns.path) }}" class="text-muted-alt folder-link">{{ part }}</a>
-                {% endfor %}
-            </div>
+            <a href="{{ url_for('scripts.index', path=current_path.rsplit('/', 1)[0] if '/' in current_path else None) }}" class="code-up folder-link" title="Up one folder" aria-label="Up one folder">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+            </a>
             {% endif %}
-            <h3 class="card-title">{{ current_path.rsplit('/', 1)[-1] if current_path else 'Files' }}</h3>
+            <nav class="code-crumbs" aria-label="Folder">
+                {% if current_path %}
+                <a href="{{ url_for('scripts.index') }}" class="folder-link">All files</a>
+                {% set parts = current_path.split('/') %}
+                {% set ns = namespace(path='') %}
+                {% for part in parts %}
+                {% set ns.path = ns.path ~ '/' ~ part if ns.path else part %}
+                <span class="code-crumb-sep" aria-hidden="true">/</span>
+                {% if loop.last %}
+                <span class="code-crumb-current" aria-current="page">{{ part }}</span>
+                {% else %}
+                <a href="{{ url_for('scripts.index', path=ns.path) }}" class="folder-link">{{ part }}</a>
+                {% endif %}
+                {% endfor %}
+                {% else %}
+                <span class="code-crumb-current">All files</span>
+                {% endif %}
+            </nav>
         </div>
         <span class="card-badge"><span id="codeCount">{{ entries|length }}</span> Entries</span>
     </div>
     <div class="card-body">
         {% if entries or files %}
         <ul class="script-list" id="folderList">
-            {% if current_path %}
-            {{ back_row(url_for('scripts.index', path=current_path.rsplit('/', 1)[0] if '/' in current_path else None)) }}
-            {% endif %}
             {% for entry in entries %}
             {{ code_row(entry) }}
             {% endfor %}

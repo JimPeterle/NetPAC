@@ -9,10 +9,12 @@ from flask_login import current_user, login_required
 
 from netpacapp.core.config import VENV_DIR
 from netpacapp.core.environment import tool_env
+from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
-from netpacapp.core.process import LIST_SECONDS, PAGE_TOOL_SECONDS, run_for_each, run_tool
+from netpacapp.core.process import LIST_SECONDS, run_tool
+from netpacapp.services.update_jobs import queue_update_job
 from netpacapp.web.auth import audit, role_required
-from netpacapp.web.messages import error_excerpt, update_messages
+from netpacapp.web.messages import error_excerpt
 
 bp = Blueprint("venv", __name__)
 
@@ -139,25 +141,23 @@ def update():
 @login_required
 @role_required("operator")
 def update_all():
-    """Updates all outdated packages in the venv."""
+    """Queues the update of all outdated packages; the job page shows its progress."""
 
-    env = tool_env()
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        job_id, new = queue_update_job(cur, current_user.id, "pip")
+        conn.commit()
+    except Exception as e:
+        logger.error(f"Update could not be queued: {e}")
+        flash("The update could not be started", "danger")
+        return redirect(url_for("venv.index"))
+    finally:
+        cur.close()
+        conn.close()
 
-    result = run_tool(VENV_PIP, ['list', '--outdated', '--format=json'], env=env, timeout=PAGE_TOOL_SECONDS / 2)
-    
-    if result.returncode == 0:
-        outdated = json.loads(result.stdout)
-        done, failed, skipped = run_for_each([pkg['name'] for pkg in outdated],
-                                             VENV_PIP, lambda name: ['install', '--upgrade', name], env,
-                                             PAGE_TOOL_SECONDS / 2)
-        for name, error in failed.items():
-            logger.error(f"venv package '{sanitize_log(name)}' update failed (by {current_user.id}): {sanitize_log(error)}")
-        logger.info(f"venv: {len(done)} of {len(outdated)} packages updated by {current_user.id}")
-        audit("venv.update_all", None, f"{len(done)} of {len(outdated)} packages")
-        for text, category in update_messages("packages", done, failed, skipped):
-            flash(text, category)
+    if new:
+        audit("venv.update_all", f"job #{job_id}")
     else:
-        logger.error(f"venv update check failed (by {current_user.id}): {sanitize_log(result.stderr)}")
-        flash("Failed to check for updates", "danger")
-
-    return redirect(url_for("venv.index"))
+        flash("This update is already waiting or running — this is it", "info")
+    return redirect(url_for("history.detail", job_id=job_id))

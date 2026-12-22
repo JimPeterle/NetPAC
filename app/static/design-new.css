@@ -1353,3 +1353,61 @@ a.dash-figure:hover,
     max-height: 420px;
     overflow-y: auto;
 }
+
+/* Code page: the path of the open folder in the card header */
+.code-path {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    min-width: 0;
+}
+
+.code-up {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text-secondary);
+}
+
+.code-up:hover {
+    background: var(--bg-table-hover);
+    color: var(--text-primary);
+}
+
+.code-crumbs {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+    overflow: hidden;
+    font-size: 1rem;
+    white-space: nowrap;
+}
+
+.code-crumbs a {
+    color: var(--text-muted);
+    font-weight: 500;
+    text-decoration: none;
+}
+
+.code-crumbs a:hover {
+    color: var(--accent);
+}
+
+.code-crumb-sep {
+    color: var(--text-muted);
+    opacity: 0.6;
+}
+
+.code-crumb-current {
+    overflow: hidden;
+    color: var(--text-primary);
+    font-weight: 600;
+    text-overflow: ellipsis;
+}
+

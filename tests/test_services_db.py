@@ -13,7 +13,7 @@ if os.environ.get("NETPAC_TEST_PAGES") != "1":
 
 from netpacapp.core.config import SCRIPTS_DIR
 from netpacapp.core.db import get_db, run_startup_migrations
-from netpacapp.services import executor, git_jobs, job_runner, scheduling
+from netpacapp.services import executor, git_jobs, job_runner, scheduling, update_jobs
 from netpacapp.services.git_sync import build_git_env, sync_repository
 from netpacapp.services.job_runner import EXECUTOR_JOBS, stream_job_output
 
@@ -178,6 +178,50 @@ def test_automatic_sync_waits_for_its_interval(monkeypatch):
         assert git_jobs.queue_auto_sync() is None
     finally:
         execute("DELETE FROM history_jobs WHERE job_type = 'git'")
+
+
+def test_update_job_shows_each_item_and_the_failures(monkeypatch):
+    codes = {"good": "pass", "bad": "import sys; sys.exit('no such package')", "other": "pass"}
+    monkeypatch.setattr(update_jobs, "update_steps", lambda task: (
+        [(name, "1.0 → 2.0") for name in codes], sys.executable, lambda name: ["-c", codes[name]], "package(s)"))
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            job_id, new = update_jobs.queue_update_job(cur, "admin", "pip")
+            again = update_jobs.queue_update_job(cur, "admin", "pip")
+        conn.commit()
+        assert new and again == (job_id, False)
+        update_jobs.run_update_job(job_id, "pip")
+        status, output, name = execute("SELECT status, output, script_name FROM history_jobs WHERE job_id = %s", (job_id,))[0][0]
+        assert (status, name) == ("failed", "Update Python packages")
+        assert "[1/3] good 1.0 → 2.0 … ok" in output and "[2/3] bad 1.0 → 2.0 … FAILED" in output
+        assert "no such package" in output and "[3/3] other" in output and "2 of 3 updated, 1 failed" in output
+    finally:
+        conn.close()
+        execute("DELETE FROM history_jobs WHERE job_type = 'system'")
+
+
+def test_cancelled_update_job_stops_before_the_next_item(monkeypatch):
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            job_id, _ = update_jobs.queue_update_job(cur, "admin", "galaxy")
+        conn.commit()
+    finally:
+        conn.close()
+
+    def cancel_after_first(name):
+        execute("UPDATE history_jobs SET status = 'cancelled' WHERE job_id = %s", (job_id,))
+        return ["-c", "pass"]
+
+    monkeypatch.setattr(update_jobs, "update_steps", lambda task: (
+        [("a.one", "1.0"), ("a.two", "1.0")], sys.executable, cancel_after_first, "collection(s)"))
+    try:
+        update_jobs.run_update_job(job_id, "galaxy")
+        status, output = execute("SELECT status, output FROM history_jobs WHERE job_id = %s", (job_id,))[0][0]
+        assert status == "cancelled" and "[1/2] a.one" in output and "a.two" not in output and "cancelled" in output
+    finally:
+        execute("DELETE FROM history_jobs WHERE job_type = 'system'")
 
 
 def test_only_old_lock_files_are_removed(repo):
