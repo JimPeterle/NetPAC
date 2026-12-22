@@ -26,15 +26,19 @@ HELP_PAGES = [
                        ("install-docker", "Installation with Docker"), ("uninstall", "Remove NetPAC"),
                        ("development", "Development")]),
 ]
-HELP_NAMES = {name for _, pages in HELP_PAGES for name, _ in pages}
+# the files of the help pages; a page is only opened through this list, never from the address itself
+HELP_FILES = {name: os.path.join(DOCS_DIR, f"{name}.md") for _, pages in HELP_PAGES for name, _ in pages}
 DOC_LINK = re.compile(r'href="([a-z-]+)\.md(#[^"]*)?"')
 
 
 def load_md(name, keep_title=True):
-    """Loads docs/<name>.md as HTML ("" if missing); the dashboard of the old design leaves out the first heading."""
+    """Loads the help page <name> from docs/ as HTML ("" if unknown or missing); the old dashboard leaves out the first heading."""
 
+    path = HELP_FILES.get(name)
+    if path is None:
+        return ""
     try:
-        with open(os.path.join(DOCS_DIR, f"{name}.md"), "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             text = f.read()
     except FileNotFoundError:
         return ""
@@ -48,7 +52,7 @@ def link_help_pages(html):
 
     def replace(match):
         name, anchor = match.group(1), match.group(2) or ""
-        if name not in HELP_NAMES:
+        if name not in HELP_FILES:
             return match.group(0)
         return f'href="{url_for("dashboard.help", name=name)}{anchor}"'
 
@@ -63,7 +67,7 @@ def help_page(name):
 
     if not new_design():
         return redirect(url_for("dashboard.index"))
-    if name not in HELP_NAMES:
+    if name not in HELP_FILES:
         abort(404)
     return render_template("help_new.html", pages=HELP_PAGES, active=name, content=link_help_pages(load_md(name)))
 

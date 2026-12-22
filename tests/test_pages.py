@@ -1019,3 +1019,31 @@ def test_new_design_shows_guides_and_docs_on_the_help_page(preview):
     assert location_path(preview.get("/help")) == "/dashboard"
     page = preview.get("/dashboard").data.decode()
     assert 'href="/help"' not in page and "Script directory" in page and "<h1>Python scripts</h1>" not in page
+
+
+def test_new_design_code_page_shows_folders_of_both(preview):
+    Path(SCRIPTS_DIR, "shared").mkdir(exist_ok=True)
+    Path(PLAYBOOKS_DIR, "shared").mkdir(exist_ok=True)
+    Path(SCRIPTS_DIR, "shared", "tool.py").write_text("print(1)\n")
+    Path(PLAYBOOKS_DIR, "shared", "play.yml").write_text("- hosts: all\n  tasks: []\n")
+    try:
+        page = log_in(preview, "vera").get("/scripts").data.decode()
+        assert page.count('href="/scripts?path=shared"') == 1, "a folder in both is listed once"
+        page = preview.get("/scripts?path=shared").data.decode()
+        assert 'href="/scripts/shared/tool.py"' in page and 'href="/playbooks/shared/play.yml"' in page
+        assert location_path(preview.get("/scripts/shared")) == "/scripts"
+        assert location_path(preview.get("/playbooks/shared")) == "/scripts"
+        assert preview.get("/scripts?path=missing").status_code == 404
+        assert preview.get("/scripts?path=../etc").status_code == 403
+    finally:
+        for path in (Path(SCRIPTS_DIR, "shared", "tool.py"), Path(PLAYBOOKS_DIR, "shared", "play.yml")):
+            path.unlink()
+        Path(SCRIPTS_DIR, "shared").rmdir()
+        Path(PLAYBOOKS_DIR, "shared").rmdir()
+
+
+def test_new_design_host_names_are_no_links_for_editors(preview, client):
+    assert 'class="host-link"' not in log_in(preview, "admin").get("/hosts").data.decode()
+    assert 'href="/host/r1" class="action-button' in preview.get("/hosts").data.decode(), "the pencil opens the host"
+    assert 'class="host-link"' in log_in(preview, "vera").get("/hosts").data.decode(), "viewers have no pencil"
+    assert 'class="host-link"' in log_in(client, "admin").get("/hosts").data.decode(), "the old design keeps the link"

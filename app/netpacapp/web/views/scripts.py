@@ -38,14 +38,51 @@ def index():
 
     all_scripts = repo_file_entries(SCRIPTS_DIR, ('.py',))
     if new_design():
-        # the new design lists Python scripts and Ansible playbooks together as "Code"
-        playbooks = repo_file_entries(PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS)
-        files = [dict(entry, kind="python") for entry in all_scripts] + [dict(entry, kind="ansible") for entry in playbooks]
-        kind = request.args.get("kind")
-        return render_template("code_new.html", files=sorted(files, key=lambda f: f["path"].lower()),
-                               kind=kind if kind in ("python", "ansible") else "all", git_config=load_git_config())
+        return render_code_page(all_scripts)
 
     return render_template("scripts.html", entries=entries, git_config=load_git_config(), current_path="", all_scripts=all_scripts)
+
+
+def render_code_page(all_scripts):
+    """Code page of the new design: the folders and files of the scripts and the playbooks together."""
+
+    path = request.args.get("path", "").strip("/")
+    entries = code_entries(path)
+    if entries is None:
+        abort(404)
+    playbooks = repo_file_entries(PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS)
+    files = [dict(entry, kind="python") for entry in all_scripts] + [dict(entry, kind="ansible") for entry in playbooks]
+    kind = request.args.get("kind")
+    return render_template("code_new.html", entries=entries, current_path=path,
+                           files=sorted(files, key=lambda f: f["path"].lower()),
+                           kind=kind if kind in ("python", "ansible") else "all", git_config=load_git_config())
+
+
+def code_entries(path):
+    """Lists one folder of the scripts and the playbooks together; a folder in both is shown once; None if missing."""
+
+    folders, files, found = {}, [], False
+    for kind, local_dir, extensions in (("python", SCRIPTS_DIR, ('.py',)), ("ansible", PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS)):
+        base_dir, target = resolve_repo_path(path, local_dir)
+        if target is None:
+            abort(403)
+        if not os.path.isdir(target):
+            continue
+        found = True
+        entries = list_dir_entries(target, path, base_dir, extensions)
+        if path == "" and os.path.exists(GIT_DIR):
+            entries.append(file_entry(GIT_DIR, "git", "git", extensions))
+        for entry in entries:
+            if not entry["is_dir"]:
+                files.append(dict(entry, kind=kind))
+            elif entry["name"] in folders:
+                # the same folder in both: its item count would mix both, so it is left out
+                folders[entry["name"]]["count"] = None
+            else:
+                folders[entry["name"]] = dict(entry)
+    if not found and path:
+        return None
+    return sort_entries(list(folders.values())) + sorted(files, key=lambda f: f["name"].lower())
 
 
 @bp.route("/scripts/", defaults={"subpath": ""})
@@ -64,6 +101,8 @@ def view(subpath):
         abort(404)
 
     if os.path.isdir(target):
+        if new_design():
+            return redirect(url_for("scripts.index", path=subpath))
         return render_template("scripts.html", entries=list_dir_entries(target, subpath, base_dir, ('.py',)), current_path=subpath, git_config=load_git_config())
 
     try:
