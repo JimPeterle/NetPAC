@@ -58,10 +58,12 @@ def make_module(directory):
             return False
 
         def search(self, base, search_filter, attributes=None, size_limit=0):
+            # like Active Directory, names are compared without upper and lower case
             directory.filters.append(search_filter)
             name = re.search(r"sAMAccountName=([^)]*)\)", search_filter).group(1)
             self.response = [{"type": "searchResEntry", "dn": dn, "attributes": {"memberOf": groups}}
-                             for dn, (_, account, groups) in directory.users.items() if account == name]
+                             for dn, (_, account, groups) in directory.users.items()
+                             if account.casefold() == name.casefold()]
             self.response.append({"type": "searchResRef", "uri": ["ldap://other.example.com/"]})
             return True
 
