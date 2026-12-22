@@ -267,7 +267,7 @@ LDAP_ADMINS = "CN=NetPAC Admins,OU=Groups,DC=example,DC=com"
 
 def ldap_directory():
     return ldap_fake.Directory({
-        "CN=Lara,OU=Users,DC=example,DC=com": ("lara-pw", "lara", [LDAP_ADMINS]),
+        "CN=Rittersporn,OU=Users,DC=example,DC=com": ("rittersporn-pw", "rittersporn", [LDAP_ADMINS]),
         "CN=Lena,OU=Users,DC=example,DC=com": ("lena-pw", "lena", []),
         "CN=Admin,OU=Users,DC=example,DC=com": ("admin-pw", "admin", [LDAP_ADMINS]),
     })
@@ -292,10 +292,10 @@ def test_ldap_settings_are_saved_and_tested(client, monkeypatch):
         # the saved password stays when the field is left empty
         post(client, "/settings/ldap", {**LDAP_FORM, "bind_password": ""})
         assert execute_rows("SELECT encrypted_bind_password FROM ldap")[0][0] == row[1]
-        response = post(client, "/settings/ldap/test", {**LDAP_FORM, "bind_password": "", "test_username": "lara",
-                                                        "test_password": "lara-pw"})
+        response = post(client, "/settings/ldap/test", {**LDAP_FORM, "bind_password": "", "test_username": "rittersporn",
+                                                        "test_password": "rittersporn-pw"})
         assert response.json["success"] and "role: Admin" in response.json["message"]
-        response = post(client, "/settings/ldap/test", {**LDAP_FORM, "test_username": "lara", "test_password": "wrong"})
+        response = post(client, "/settings/ldap/test", {**LDAP_FORM, "test_username": "rittersporn", "test_password": "wrong"})
         assert not response.json["success"]
 
         post(client, "/settings/ldap", {**LDAP_FORM, "server_url": "http://dc01.example.com"})
@@ -318,30 +318,30 @@ def test_ldap_login_creates_the_account_with_the_role_of_its_groups(client, monk
         return location_path(browser.post("/", data={"username": name, "password": password, "auth_mode": "ldap"}))
 
     try:
-        assert login_as("lara", "lara-pw") == "/totp/setup"
+        assert login_as("rittersporn", "rittersporn-pw") == "/totp/setup"
         assert login_as("lena", "lena-pw") == "/totp/setup"
-        assert list(execute_rows("SELECT name, method, role FROM user WHERE name IN ('lara', 'lena') ORDER BY name")) == \
-            [("lara", "ldap", "admin"), ("lena", "ldap", "viewer")]
+        assert list(execute_rows("SELECT name, method, role FROM user WHERE name IN ('rittersporn', 'lena') ORDER BY name")) == \
+            [("lena", "ldap", "viewer"), ("rittersporn", "ldap", "admin")]
 
         # wrong password, an empty password and the name of a local account don't get in
-        assert login_as("lara", "wrong") == "/"
-        assert login_as("lara", "") == "/"
-        assert login_as("*", "lara-pw") == "/"
+        assert login_as("rittersporn", "wrong") == "/"
+        assert login_as("rittersporn", "") == "/"
+        assert login_as("*", "rittersporn-pw") == "/"
         assert "sAMAccountName=\\2a)" in directory.filters[-1], "the name is escaped in the filter"
         assert login_as("admin", "admin-pw") == "/"
         assert execute_rows("SELECT method FROM user WHERE name = 'admin'")[0][0] != "ldap"
 
         # the role follows the groups on the next login
-        directory.users["CN=Lara,OU=Users,DC=example,DC=com"] = ("lara-pw", "lara", [])
-        assert login_as("LARA", "lara-pw") == "/totp/setup"
-        assert execute_rows("SELECT role FROM user WHERE name = 'lara'")[0][0] == "viewer"
+        directory.users["CN=Rittersporn,OU=Users,DC=example,DC=com"] = ("rittersporn-pw", "rittersporn", [])
+        assert login_as("RITTERSPORN", "rittersporn-pw") == "/totp/setup"
+        assert execute_rows("SELECT role FROM user WHERE name = 'rittersporn'")[0][0] == "viewer"
 
         # with a login group, users outside of it are refused
         post(client, "/settings/ldap", {**LDAP_FORM, "bind_password": "", "login_group": LDAP_ADMINS})
         assert login_as("lena", "lena-pw") == "/"
     finally:
         post(client, "/settings/ldap/delete")
-        execute("DELETE FROM user WHERE name IN ('lara', 'lena')")
+        execute("DELETE FROM user WHERE name IN ('rittersporn', 'lena')")
 
 
 def test_git_sync_runs_as_a_job_in_the_history(client, monkeypatch, tmp_path):
