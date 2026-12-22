@@ -29,11 +29,51 @@ def index():
         ORDER BY g.name
     """)
     groups = cur.fetchall()
+    usage = load_group_usage(cur, [group[1] for group in groups])
 
     cur.close()
     conn.close()
 
-    return render_template("groups.html", groups=groups)
+    return render_template("groups.html", groups=groups, usage=usage)
+
+
+def target_names(target):
+    """Returns the lower-case names of a comma-separated job target (group names match without case)."""
+
+    return {item.strip().lower() for item in (target or "").split(",") if item.strip()}
+
+
+def load_group_usage(cur, names):
+    """Returns per group name the templates, schedules and workflows that target it (for the delete warning)."""
+
+    usage = {name: {"templates": [], "schedules": [], "workflows": []} for name in names}
+    by_lower = {name.lower(): name for name in names}
+
+    def add(target, kind, label):
+        """Adds a label to every group named in the target."""
+
+        for item in target_names(target):
+            if item in by_lower and label not in usage[by_lower[item]][kind]:
+                usage[by_lower[item]][kind].append(label)
+
+    cur.execute("SELECT name, target FROM playbook_templates ORDER BY name")
+    for name, target in cur.fetchall():
+        add(target, "templates", name)
+    cur.execute("""
+        SELECT s.job_id, s.schedule_expression, COALESCE(t.target, s.target)
+        FROM schedule_jobs s LEFT JOIN playbook_templates t ON t.template_id = s.template_id
+        WHERE s.workflow_id IS NULL ORDER BY s.job_id
+    """)
+    for job_id, expression, target in cur.fetchall():
+        add(target, "schedules", f"#{job_id} ({expression})")
+    cur.execute("""
+        SELECT w.name, t.target FROM workflow_nodes n
+        JOIN workflows w ON w.workflow_id = n.workflow_id
+        JOIN playbook_templates t ON t.template_id = n.template_id ORDER BY w.name
+    """)
+    for name, target in cur.fetchall():
+        add(target, "workflows", name)
+    return usage
 
 
 def normalize_group_vars(raw):
