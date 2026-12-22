@@ -46,7 +46,7 @@
                                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
                             </svg>
                         </button>
-                        <button type="button" class="action-button action-button-secondary" title="Delete group" onclick='confirmDelete({{ group[0] }}, {{ group[1]|tojson }})'>
+                        <button type="button" class="action-button action-button-secondary" title="Delete group" onclick='confirmDelete({{ group[0] }}, {{ group[1]|tojson }}, {{ group[2] }}, {{ usage[group[1]]|tojson }})'>
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2">
                                 <polyline points="3 6 5 6 21 6"/>
                                 <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>
@@ -132,6 +132,15 @@
         </div>
         <div class="p-1_5rem">
             <p id="deleteMessage" class="dialog-text"></p>
+            <div id="deleteHostWarning" style="display: none; margin-bottom: 1rem; padding: 0.75rem 1rem; border: 1px solid var(--warning); border-radius: 8px; background: var(--warning-dim); color: var(--text-primary);">
+                <strong id="deleteHostCount"></strong>
+                They stay, but lose this group and its Ansible variables.
+            </div>
+            <div id="deleteUsageWarning" style="display: none; margin-bottom: 1rem; padding: 0.75rem 1rem; border: 1px solid var(--warning); border-radius: 8px; background: var(--warning-dim); color: var(--text-primary);">
+                <strong>This group is the target of other jobs.</strong>
+                Their next run fails until they get another target:
+                <ul id="deleteUsageList" style="margin: 0.5rem 0 0; padding-left: 1.25rem;"></ul>
+            </div>
             <p class="dialog-error">This will also remove the group from all assigned hosts!</p>
         </div>
         <div style="padding: 1rem 1.5rem; background: var(--bg-table-head); border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 0.5rem; border-radius: 0 0 12px 12px;">
@@ -159,8 +168,19 @@
         });
     });
 
-    function confirmDelete(groupId, groupName) {
+    function confirmDelete(groupId, groupName, hostCount, usage) {
         document.getElementById('deleteMessage').textContent = `Do you really want to delete the group "${groupName}"?`;
+        document.getElementById('deleteHostWarning').style.display = hostCount ? 'block' : 'none';
+        document.getElementById('deleteHostCount').textContent = hostCount === 1 ? '1 host is in this group.' : `${hostCount} hosts are in this group.`;
+        const lines = [['Templates', usage.templates], ['Schedules', usage.schedules], ['Workflows', usage.workflows]]
+            .filter(([, names]) => names.length)
+            .map(([label, names]) => {
+                const item = document.createElement('li');
+                item.textContent = `${label}: ${names.join(', ')}`;
+                return item;
+            });
+        document.getElementById('deleteUsageList').replaceChildren(...lines);
+        document.getElementById('deleteUsageWarning').style.display = lines.length ? 'block' : 'none';
         document.getElementById('deleteGroupId').value = groupId;
         openModalAnimated('deleteModalOverlay');
     }

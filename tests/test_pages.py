@@ -1049,3 +1049,14 @@ def test_new_design_host_names_are_no_links_for_editors(preview):
     # the preview fixture is the same client; without the cookie it shows the old design
     preview.delete_cookie("netpac_design")
     assert 'class="host-link"' in log_in(preview, "admin").get("/hosts").data.decode(), "the old design keeps the link"
+
+
+def test_group_delete_dialog_names_hosts_and_jobs_that_target_the_group(client, data):
+    page = log_in(client, "admin").get("/groups").data.decode()
+    call = re.search(r'confirmDelete\(\d+, "core", (\d+), (.*?)\)\'', page)
+    assert call, "the delete button passes host count and targets"
+    usage = json.loads(call.group(2))
+    assert int(call.group(1)) >= 1
+    assert "Ping core" in usage["templates"] and "Hello" not in usage["templates"]
+    assert any("0 3 * * *" in schedule for schedule in usage["schedules"])
+    assert "deleteUsageWarning" in page and "deleteHostWarning" in page
