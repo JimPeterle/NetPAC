@@ -1,5 +1,5 @@
 {% macro settings_tabs(active, links=False) %}
-{% set tabs = [('user', 'User'), ('netbox', 'NetBox'), ('backends', 'Secret backends'), ('radius', 'Radius'), ('notifications', 'Notifications'), ('git', 'Git'), ('ssl', 'SSL/TLS'), ('backup', 'Backup'), ('logs', 'Logs'), ('metrics', 'Metrics')] %}
+{% set tabs = [('user', 'User'), ('netbox', 'NetBox'), ('backends', 'Secret backends'), ('radius', 'Radius'), ('ldap', 'LDAP'), ('notifications', 'Notifications'), ('git', 'Git'), ('ssl', 'SSL/TLS'), ('backup', 'Backup'), ('logs', 'Logs'), ('metrics', 'Metrics')] %}
 {% if not can('admin') %}{% set tabs = [('user', 'User'), ('netbox', 'NetBox')] if can('operator') else [('user', 'User')] %}{% endif %}
 {% if new_design %}{{ settings_nav(active) }}{% else %}
 <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; border-bottom: 1px solid var(--border);">
@@ -21,7 +21,7 @@
 
 {# The new design shows the pages of the settings as a menu at the left #}
 {% macro settings_nav(active) %}
-{% set menu = [('Access', [('user', 'My account', 'viewer'), ('users', 'Users', 'admin'), ('tokens', 'API tokens', 'operator'), ('radius', 'RADIUS', 'admin')]),
+{% set menu = [('Access', [('user', 'My account', 'viewer'), ('users', 'Users', 'admin'), ('tokens', 'API tokens', 'operator'), ('radius', 'RADIUS', 'admin'), ('ldap', 'LDAP / AD', 'admin')]),
                ('Integrations', [('netbox', 'NetBox', 'operator'), ('git', 'Git', 'admin'), ('backends', 'Secret backends', 'admin'), ('notifications', 'Notifications', 'admin'), ('metrics', 'Metrics', 'admin')]),
                ('System', [('ssl', 'SSL/TLS', 'admin'), ('backup', 'Backup', 'admin'), ('logs', 'Logs', 'admin'), ('audit', 'Audit', 'admin')])] %}
 <nav class="settings-nav" aria-label="Settings">

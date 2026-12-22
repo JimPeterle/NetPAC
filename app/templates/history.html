@@ -7,10 +7,10 @@
 <div class="page-header">
     <div class="page-header-content">
         <h1 class="page-title">History</h1>
-        <p class="page-subtitle" id="historySubtitle">{{ 'Python and Ansible jobs' if new_design else 'Playbook execution history' if mode == 'ansible' else 'Script execution history' }}</p>
+        <p class="page-subtitle" id="historySubtitle">{{ 'Python, Ansible and Git sync jobs' if new_design else 'Playbook execution history' if mode == 'ansible' else 'Script execution history' }}</p>
     </div>
     <div class="page-header-actions">
-        {% if new_design %}{% with filters = [('all', 'All'), ('python', 'Python'), ('ansible', 'Ansible')] %}{% include '_design_filter.html' %}{% endwith %}{% endif %}
+        {% if new_design %}{% with filters = [('all', 'All'), ('python', 'Python'), ('ansible', 'Ansible'), ('git', 'Git')] %}{% include '_design_filter.html' %}{% endwith %}{% endif %}
         <button class="action-button action-button-secondary" onclick="location.reload()">
             <span>Refresh</span>
         </button>

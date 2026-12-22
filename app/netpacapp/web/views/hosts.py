@@ -11,6 +11,8 @@ from netpacapp.core.validation import validate_hostname
 from netpacapp.services.host_vars import group_vars, host_vars_text, load_host_vars, merge_vars, parse_host_vars, show_value
 from netpacapp.services.netbox import NETBOX_SYNC_LOCK, NetBoxSaveError, load_netbox_settings, sync_netbox
 from netpacapp.services.netbox_sync import NetBoxError, load_data, netbox_vars, parse_platform_map
+from netpacapp.services.scheduling import register_schedules_again
+from netpacapp.services.targets import load_target_usage, name_clash, rename_in_targets
 from netpacapp.web.auth import audit, role_required, safe_back_url
 from netpacapp.web.templating import new_design
 
@@ -76,6 +78,7 @@ def by_group(group_id):
 
         cur.execute("SELECT group_id, name, ansible_vars FROM host_groups ORDER BY name")
         available_groups = cur.fetchall()
+        usage = load_target_usage(cur, [row[1] for row in all_hosts])
 
     except HTTPException:
         raise
@@ -85,12 +88,25 @@ def by_group(group_id):
         host_groups = {}
         group_name = ""
         available_groups = []
+        usage = {}
     finally:
         cur.close()
         conn.close()
 
     return render_template("hosts.html", hosts=all_hosts, host_groups=host_groups, filtered_group=group_name,
-                           available_groups=available_groups, **host_page_netbox(all_hosts))
+                           available_groups=available_groups, usage=usage, **host_page_netbox(all_hosts))
+
+
+def load_used_by(cur, hostname, group_names):
+    """Returns the templates, schedules and workflows that run on a host, by its name or one of its groups."""
+
+    usage = load_target_usage(cur, [hostname] + group_names)
+    used_by = []
+    for kind, label in (("templates", "Template"), ("schedules", "Schedule"), ("workflows", "Workflow")):
+        for name in [hostname] + group_names:
+            via = "this host" if name == hostname else f"group {name}"
+            used_by += [{"kind": label, "name": item, "via": via} for item in usage[name][kind]]
+    return used_by
 
 
 def load_host_page(hostname):
@@ -109,6 +125,7 @@ def load_host_page(hostname):
             WHERE m.host_id = %s ORDER BY g.name
         """, (row[0],))
         groups = cur.fetchall()
+        used_by = load_used_by(cur, row[1], [name for _, name, _ in groups])
     finally:
         cur.close()
         conn.close()
@@ -124,7 +141,7 @@ def load_host_page(hostname):
     return {"host": {"id": row[0], "hostname": row[1], "description": row[2] or "", "is_active": bool(row[3]),
                      "type": row[4], "missing": bool(row[7])},
             "netbox": netbox, "groups": [(group_id, name) for group_id, name, _ in groups],
-            "vars_text": host_vars_text(row[5]), "effective": effective}
+            "vars_text": host_vars_text(row[5]), "effective": effective, "used_by": used_by}
 
 
 @bp.route("/host/<hostname>")
@@ -184,6 +201,10 @@ def save_host(cur, host_id, form, from_netbox=False):
     _, error = parse_host_vars(form["vars_text"])
     if error:
         return error
+    old_name = None
+    if host_id is not None:
+        cur.execute("SELECT hostname FROM hosts WHERE host_id = %s", (host_id,))
+        old_name = cur.fetchone()[0]
     if not from_netbox:
         error = validate_hostname(form["hostname"])
         if error:
@@ -191,6 +212,10 @@ def save_host(cur, host_id, form, from_netbox=False):
         cur.execute("SELECT COUNT(*) FROM hosts WHERE hostname = %s AND host_id <> %s", (form["hostname"], host_id or 0))
         if cur.fetchone()[0]:
             return f"Host '{form['hostname']}' already exists"
+        if old_name is None or old_name.lower() != form["hostname"].lower():
+            error = name_clash(cur, form["hostname"], "host")
+            if error:
+                return error
     cur.execute("SELECT group_id FROM host_groups")
     group_ids = form["group_ids"] & {row[0] for row in cur.fetchall()}
 
@@ -204,10 +229,27 @@ def save_host(cur, host_id, form, from_netbox=False):
     else:
         cur.execute("UPDATE hosts SET hostname = %s, description = %s, is_active = %s, host_vars = %s WHERE host_id = %s",
                     (form["hostname"], form["description"], form["is_active"], form["vars_text"] or None, host_id))
+        form["renamed"] = rename_in_targets(cur, old_name, form["hostname"])
     cur.execute("DELETE FROM host_group_membership WHERE host_id = %s", (host_id,))
     for group_id in sorted(group_ids):
         cur.execute("INSERT INTO host_group_membership (host_id, group_id) VALUES (%s, %s)", (host_id, group_id))
     return None
+
+
+def register_renamed_schedules(cur, renamed):
+    """Registers the schedules again whose target got the new name of a host (renamed: from rename_in_targets)."""
+
+    if renamed and renamed[1]:
+        register_schedules_again(cur, renamed[1])
+
+
+def renamed_note(renamed):
+    """Returns the part of the message that says in how many targets the host was renamed ("" if none)."""
+
+    if not renamed or not (renamed[0] or renamed[1]):
+        return ""
+    parts = [f"{count} {label}{'s' if count != 1 else ''}" for count, label in ((renamed[0], "template"), (len(renamed[1]), "schedule")) if count]
+    return f" — the new name is also in the target of {' and '.join(parts)}"
 
 
 def write_host_form(host_id, form, from_netbox=False):
@@ -222,6 +264,7 @@ def write_host_form(host_id, form, from_netbox=False):
             conn.rollback()
             return error
         conn.commit()
+        register_renamed_schedules(cur, form.get("renamed"))
         return None
     except Exception as e:
         conn.rollback()
@@ -253,7 +296,7 @@ def save(hostname):
 
     logger.info(f"Host '{sanitize_log(hostname)}' saved (now '{sanitize_log(form['hostname'])}', groups {sanitize_log(sorted(form['group_ids']))}) by {current_user.id}")
     audit("host.update", hostname, f"now: {form['hostname']}, active: {form['is_active']}, groups: {sorted(form['group_ids'])}, variables")
-    flash(f"Host '{form['hostname']}' saved", "success")
+    flash(f"Host '{form['hostname']}' saved{renamed_note(form.get('renamed'))}", "success")
     return redirect(url_for("hosts.detail", hostname=form["hostname"]))
 
 
@@ -322,12 +365,13 @@ def index():
 
     cur.execute("SELECT group_id, name, ansible_vars FROM host_groups ORDER BY name")
     available_groups = cur.fetchall()
+    usage = load_target_usage(cur, [row[1] for row in all_hosts])
 
     cur.close()
     conn.close()
 
     return render_template("hosts.html", hosts=all_hosts, host_groups=host_groups, available_groups=available_groups,
-                           **host_page_netbox(all_hosts))
+                           usage=usage, **host_page_netbox(all_hosts))
 
 
 @bp.route("/hosts", methods=["POST"])
@@ -352,6 +396,10 @@ def add():
         cur.execute("SELECT COUNT(*) FROM hosts WHERE hostname = %s", (hostname,))
         if cur.fetchone()[0] > 0:
             flash(f"Host '{hostname}' already exists", "danger")
+            return redirect(url_for("hosts.index"))
+        error = name_clash(cur, hostname, "host")
+        if error:
+            flash(error, "danger")
             return redirect(url_for("hosts.index"))
 
         conn.begin()
@@ -406,12 +454,16 @@ def update():
         if row[2] == "netbox":
             hostname, description = row[1], row[3] or ""
         error = validate_hostname(hostname)
+        if not error and hostname.lower() != row[1].lower():
+            cur.execute("SELECT COUNT(*) FROM hosts WHERE hostname = %s AND host_id <> %s", (hostname, host_id))
+            error = f"Host '{hostname}' already exists" if cur.fetchone()[0] else name_clash(cur, hostname, "host")
         if error:
             flash(error, "danger")
             return redirect(url_for("hosts.index"))
 
         conn.begin()
         cur.execute("UPDATE hosts SET hostname = %s, description = %s WHERE host_id = %s", (hostname, description, host_id))
+        renamed = rename_in_targets(cur, row[1], hostname)
 
         cur.execute("DELETE FROM host_group_membership WHERE host_id = %s", (host_id,))
         for gid in group_ids:
@@ -419,9 +471,10 @@ def update():
                 cur.execute("INSERT INTO host_group_membership (host_id, group_id) VALUES (%s, %s)", (host_id, gid))
 
         conn.commit()
+        register_renamed_schedules(cur, renamed)
         logger.info(f"Host '{sanitize_log(original_hostname)}' updated (now '{sanitize_log(hostname)}', groups {sanitize_log(group_ids)}) by {current_user.id}")
         audit("host.update", original_hostname, f"now: {hostname}, groups: {group_ids}")
-        flash(f"Host '{hostname}' updated", "success")
+        flash(f"Host '{hostname}' updated{renamed_note(renamed)}", "success")
 
     except Exception as e:
         logger.error(f"Exception on update_host: {type(e).__name__}: {e}")

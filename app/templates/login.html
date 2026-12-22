@@ -100,6 +100,13 @@
                             <span class="auth-option-text">Radius</span>
                         </label>
 
+                        {% if ldap_enabled %}
+                        <input type="radio" id="authLdap" name="auth_mode" value="ldap">
+                        <label for="authLdap" class="auth-option">
+                            <span class="auth-option-text">LDAP</span>
+                        </label>
+                        {% endif %}
+
                         <input type="radio" id="authLocal" name="auth_mode" value="local">
                         <label for="authLocal" class="auth-option">
                             <span class="auth-option-text">Local</span>
@@ -128,6 +135,18 @@
     function hidePassword() {
         document.getElementById('passwordInput').type = 'password';
     }
+
+    // The browser remembers the last login method, so LDAP users don't have to choose it every time
+    (function () {
+        const radios = document.querySelectorAll('input[name="auth_mode"]');
+        try {
+            const last = localStorage.getItem('netpac-auth-mode');
+            radios.forEach(r => { if (r.value === last) r.checked = true; });
+        } catch (e) { /* no storage: keep the default */ }
+        radios.forEach(r => r.addEventListener('change', () => {
+            try { localStorage.setItem('netpac-auth-mode', r.value); } catch (e) { /* no storage */ }
+        }));
+    })();
 </script>
 </body>
 </html>

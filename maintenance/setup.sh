@@ -309,6 +309,7 @@ sudo apt install python3-pil -y
 sudo apt install python3-apscheduler -y
 sudo apt install python3-sqlalchemy -y
 sudo apt install python3-yaml -y
+sudo apt install python3-ldap3 -y
 sudo apt install python3-venv -y
 
 echo ""

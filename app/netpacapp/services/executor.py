@@ -8,6 +8,7 @@ from netpacapp.services.queue_rules import jobs_conflict
 
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import exec_logger, sanitize_log
+from netpacapp.services.git_jobs import run_git_sync_job
 from netpacapp.services.heartbeat import HEARTBEAT_SECONDS, record_heartbeat
 from netpacapp.services.job_queue import decode_payload, fail_queued_job, resolve_job_hosts
 from netpacapp.services.job_runner import (EXECUTOR_JOBS, EXECUTOR_JOBS_LOCK, EXECUTOR_STOPPING, JOB_INTERRUPTED_NOTE,
@@ -202,7 +203,10 @@ def start_claimed_job(job_id):
 
     secrets = json.loads(credential) if credential else {}
     secret_args = (secrets.get("secret_1", ""), secrets.get("secret_2", ""), secrets.get("secret_3", ""))
-    if job_type == "ansible":
+    if job_type == "git":
+        target_fn = run_git_sync_job
+        args = (job_id,)
+    elif job_type == "ansible":
         target_fn = execute_playbook_background
         args = (job_id, script_name, target, payload.get("extra_vars", ""), *secret_args, bool(dry_run), payload.get("forks"),
                 payload.get("workflow_vars"), payload.get("untrusted_vars"))

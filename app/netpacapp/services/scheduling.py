@@ -247,6 +247,20 @@ def register_schedule_job(job_id, script_name, user_id, target, variables, secre
     )
 
 
+def register_schedules_again(cur, job_ids):
+    """Registers changed schedules again (e.g. after a host was renamed in their target); inactive ones stay out."""
+
+    for job_id in job_ids:
+        try:
+            cur.execute(f"SELECT {SCHEDULE_JOB_COLUMNS} FROM schedule_jobs WHERE job_id = %s AND is_active = TRUE", (job_id,))
+            row = cur.fetchone()
+            if row:
+                register_schedule_job(*row)
+        except Exception as e:
+            # the change is saved; the scheduler service reads all schedules again when it restarts
+            scheduler_logger.error(f"Schedule #{job_id} could not be registered again: {sanitize_log(e)}")
+
+
 def load_jobs_from_db():
     """Registers all active schedules from the database (scheduler start)."""
 

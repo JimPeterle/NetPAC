@@ -18,6 +18,7 @@ from netpacapp.services.templates import build_template_job
 from netpacapp.services.workflows import load_workflow, start_problem
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.forms import load_secret_choices, parse_playbook_target
+from netpacapp.web.templating import new_design
 
 bp = Blueprint("schedule", __name__)
 
@@ -27,38 +28,87 @@ bp = Blueprint("schedule", __name__)
 def index():
     """Lists all schedules with the form for new ones."""
 
+    return render_template("schedule.html", **load_schedule_page())
+
+
+def load_schedule_page():
+    """Returns the schedules and the choices of the schedule form (templates, workflows, files, secrets)."""
+
     conn = get_db()
     cur = conn.cursor()
-    
-    cur.execute("""
-        SELECT job_id, script_name, user_id, target, variables, is_active, created_at, schedule_expression, credential,
-               use_venv, job_type, template_id, workflow_id
-        FROM schedule_jobs ORDER BY created_at DESC
-    """)
-    jobs = cur.fetchall()
+    try:
+        cur.execute("""
+            SELECT job_id, script_name, user_id, target, variables, is_active, created_at, schedule_expression, credential,
+                   use_venv, job_type, template_id, workflow_id
+            FROM schedule_jobs ORDER BY created_at DESC
+        """)
+        jobs = cur.fetchall()
 
-    cur.execute("SELECT template_id, name, job_type FROM playbook_templates ORDER BY name")
-    templates = []
-    for template_id, name, template_type in cur.fetchall():
-        job, error = build_template_job(cur, template_id)
-        templates.append({"id": template_id, "name": name, "job_type": template_type or "ansible", "problem": error,
-                          "playbook": job["script_name"] if job else "", "target": job["target"] if job else ""})
+        cur.execute("SELECT template_id, name, job_type FROM playbook_templates ORDER BY name")
+        templates = []
+        for template_id, name, template_type in cur.fetchall():
+            job, error = build_template_job(cur, template_id)
+            templates.append({"id": template_id, "name": name, "job_type": template_type or "ansible", "problem": error,
+                              "playbook": job["script_name"] if job else "", "target": job["target"] if job else ""})
 
-    cur.execute("SELECT workflow_id FROM workflows ORDER BY name, workflow_id")
-    workflows = []
-    for (workflow_id,) in cur.fetchall():
-        workflow = load_workflow(cur, workflow_id)
-        workflows.append({"id": workflow_id, "name": workflow["name"], "steps": len(workflow["nodes"]),
-                          "problem": start_problem(cur, workflow)})
+        cur.execute("SELECT workflow_id FROM workflows ORDER BY name, workflow_id")
+        workflows = []
+        for (workflow_id,) in cur.fetchall():
+            workflow = load_workflow(cur, workflow_id)
+            workflows.append({"id": workflow_id, "name": workflow["name"], "steps": len(workflow["nodes"]),
+                              "problem": start_problem(cur, workflow)})
+    finally:
+        cur.close()
+        conn.close()
 
-    cur.close()
-    conn.close()
+    return {"jobs": jobs, "secrets": load_secret_choices(), "templates": templates,
+            "template_names": {t["id"]: t for t in templates},
+            "workflows": workflows, "workflow_names": {w["id"]: w for w in workflows},
+            "scripts": list_repo_files(SCRIPTS_DIR, ('.py',)),
+            "playbooks": list_repo_files(PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS)}
 
-    return render_template("schedule.html", jobs=jobs, secrets=load_secret_choices(), templates=templates,
-                           template_names={t["id"]: t for t in templates},
-                           workflows=workflows, workflow_names={w["id"]: w for w in workflows},
-                           scripts=list_repo_files(SCRIPTS_DIR, ('.py',)),
-                           playbooks=list_repo_files(PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS))
+
+def schedule_edit_data(job):
+    """Returns a schedule row as the values the schedule form is filled with (as the list of the old design does)."""
+
+    return {"id": job[0], "job_type": job[10] or "python", "script_name": job[1], "target": job[3] or "",
+            "schedule": job[7], "variables": json.loads(job[4]) if job[4] else {},
+            "secrets": json.loads(job[8]) if job[8] else {}, "use_venv": job[9],
+            "template_id": job[11], "workflow_id": job[12]}
+
+
+@bp.route("/schedule/new")
+@login_required
+@role_required("operator")
+def new_page():
+    """Page to add a schedule (new design); the old design adds schedules in a dialog."""
+
+    if not new_design():
+        return redirect(url_for("schedule.index"))
+    return render_template("schedule_form_new.html", schedule=None, **load_schedule_page())
+
+
+@bp.route("/schedule/edit/<int:cron_id>")
+@login_required
+@role_required("operator")
+def edit_page(cron_id):
+    """Page to edit a schedule (new design); the old design edits schedules in a dialog."""
+
+    if not new_design():
+        return redirect(url_for("schedule.index"))
+    data = load_schedule_page()
+    job = next((job for job in data["jobs"] if job[0] == cron_id), None)
+    if job is None:
+        abort(404)
+    return render_template("schedule_form_new.html", schedule=schedule_edit_data(job), **data)
+
+
+def back_to_form(cron_id=None):
+    """Where a schedule form goes after an error: back to its page in the new design, else to the list."""
+
+    if new_design():
+        return redirect(url_for("schedule.edit_page", cron_id=cron_id) if cron_id else url_for("schedule.new_page"))
+    return redirect(url_for("schedule.index"))
 
 
 def parse_schedule_form(form):
@@ -191,7 +241,7 @@ def add():
     error = error or check_schedule_workflow(data) or apply_schedule_template(data)
     if error:
         flash(error, "danger")
-        return redirect(url_for("schedule.index"))
+        return back_to_form()
     job_type, script_name, target, schedule = data["job_type"], data["script_name"], data["target"], data["schedule"]
     variables, secrets_json, use_venv = data["variables"], data["secrets_json"], data["use_venv"]
 
@@ -236,7 +286,7 @@ def edit(cron_id):
     error = error or check_schedule_workflow(data) or apply_schedule_template(data)
     if error:
         flash(error, "danger")
-        return redirect(url_for("schedule.index"))
+        return back_to_form(cron_id)
 
     conn = get_db()
     cur = conn.cursor()

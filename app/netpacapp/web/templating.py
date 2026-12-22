@@ -51,9 +51,9 @@ DESIGN_COOKIE = "netpac_design"
 
 
 def new_design():
-    """True if this browser uses the preview of the new design (see web/views/design.py)."""
+    """True unless this browser switched back to the old design with /design/old (see web/views/design.py)."""
 
-    return has_request_context() and request.cookies.get(DESIGN_COOKIE) == "new"
+    return has_request_context() and request.cookies.get(DESIGN_COOKIE) != "old"
 
 
 def inject_app_info():

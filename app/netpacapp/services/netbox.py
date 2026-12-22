@@ -3,6 +3,7 @@
 import json
 
 from netpacapp.services.host_vars import add_missing_vars, load_host_vars
+from netpacapp.services.targets import rename_in_targets
 from netpacapp.services.netbox_sync import (FILTER_KEYS, NetBoxError, fetch_objects, load_data, netbox_vars, parse_filter,
                          parse_platform_map, plan_sync, to_host)
 
@@ -53,9 +54,13 @@ def fetch_netbox_hosts(config):
     return hosts, unnamed
 
 
-def apply_netbox_plan(cur, plan):
-    """Writes the changes of a sync plan to the database."""
+def apply_netbox_plan(cur, plan, old_names=None):
+    """Writes the changes of a sync plan to the database; returns the ids of schedules whose target was renamed.
 
+    A host renamed in NetBox keeps its place in the targets of templates and schedules (old_names: host_id -> name).
+    """
+
+    renamed_schedules = []
     for host in plan["create"]:
         cur.execute("""
             INSERT INTO hosts (hostname, type, description, netbox_id, netbox_data, netbox_synced_at)
@@ -67,8 +72,24 @@ def apply_netbox_plan(cur, plan):
                              netbox_missing = 0, netbox_synced_at = NOW()
             WHERE host_id = %s
         """, (host["name"], host["description"], host["netbox_id"], json.dumps(host["data"]), host_id))
+        old_name = (old_names or {}).get(host_id)
+        if old_name and old_name != host["name"]:
+            renamed_schedules += rename_in_targets(cur, old_name, host["name"])[1]
     for host_id in plan["missing"]:
         cur.execute("UPDATE hosts SET netbox_missing = 1 WHERE host_id = %s", (host_id,))
+    return renamed_schedules
+
+
+def keep_group_names_free(cur, plan):
+    """Moves NetBox hosts named like a group from the plan to the skipped hosts (a host and a group never share a name)."""
+
+    cur.execute("SELECT LOWER(name) FROM host_groups")
+    groups = {row[0] for row in cur.fetchall()}
+    reason = "a group has this name — rename the group or the device"
+    plan["conflicts"] += [(host["name"], reason) for host in plan["create"] if host["name"].lower() in groups]
+    plan["conflicts"] += [(host["name"], reason) for _, host in plan["update"] if host["name"].lower() in groups]
+    plan["create"] = [host for host in plan["create"] if host["name"].lower() not in groups]
+    plan["update"] = [(host_id, host) for host_id, host in plan["update"] if host["name"].lower() not in groups]
 
 
 NETBOX_SYNC_LOCK = "netpac_netbox_sync"
@@ -131,9 +152,14 @@ def sync_netbox(config):
         cur.execute("SELECT host_id, hostname, type, netbox_id, netbox_missing FROM hosts")
         existing = [dict(zip(("host_id", "hostname", "type", "netbox_id", "netbox_missing"), row)) for row in cur.fetchall()]
         plan = plan_sync(existing, fetched)
+        keep_group_names_free(cur, plan)
         conn.begin()
-        apply_netbox_plan(cur, plan)
+        renamed_schedules = apply_netbox_plan(cur, plan, {host["host_id"]: host["hostname"] for host in existing})
         conn.commit()
+        if renamed_schedules:
+            # imported here: only the web interface syncs NetBox, the background services don't need the scheduler
+            from netpacapp.services.scheduling import register_schedules_again
+            register_schedules_again(cur, renamed_schedules)
     except Exception as e:
         conn.rollback()
         raise NetBoxSaveError(str(e)) from e

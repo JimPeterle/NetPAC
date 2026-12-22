@@ -7,17 +7,16 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from flask_login import current_user, login_required
 
 from netpacapp.core.config import GIT_DIR, PLAYBOOK_EXTENSIONS, PLAYBOOKS_DIR, SCRIPTS_DIR
-from netpacapp.core.crypto import encryption
+from netpacapp.core.db import get_db
 from netpacapp.core.logs import exec_logger, logger, sanitize_log
 from netpacapp.core.paths import resolve_repo_path
-from netpacapp.core.redaction import hide_url_login
 from netpacapp.core.validation import parse_var_count
-from netpacapp.services.git_sync import build_git_env, load_git_config, sync_repository
+from netpacapp.services.git_jobs import queue_git_sync
+from netpacapp.services.git_sync import load_git_config
 from netpacapp.services.job_queue import enqueue_job
 from netpacapp.services.repo_files import file_entry, list_dir_entries, repo_file_entries, sort_entries
 from netpacapp.web.auth import audit, role_required, safe_back_url
 from netpacapp.web.forms import load_secret_choices
-from netpacapp.web.messages import error_excerpt
 from netpacapp.web.templating import new_design
 
 bp = Blueprint("scripts", __name__)
@@ -168,43 +167,27 @@ def run(subpath):
 @login_required
 @role_required("operator")
 def sync():
-    """Clones or pulls the configured Git repository; used by the script and the playbook page and returns to either."""
+    """Queues a sync of the configured Git repository and shows it in the history; the executor runs it."""
 
-    git_config  = load_git_config()
-    repo_url    = git_config.get("repo_url", "")
-    branch      = git_config.get("branch", "main")
-    token_enc   = git_config.get("token_encrypted", "")
-
-    if not repo_url:
+    if not load_git_config().get("repo_url", ""):
         flash("No Git repository has been configured. Please set it up in the settings first.", "warning")
         return redirect(safe_back_url("scripts.index"))
-    
-    token = ""
-    if token_enc and encryption.is_available():
-        try:
-            token = encryption.decrypt(token_enc)
-        except Exception as e:
-            logger.error(f"Error decrypting git token: {e}")
-            flash("Error decrypting git token", "danger")
-            return redirect(safe_back_url("scripts.index"))
 
-    git_env = build_git_env(token)
-
+    conn = get_db()
+    cur = conn.cursor()
     try:
-        ok, error = sync_repository(repo_url, branch, GIT_DIR, git_env)
-
-        if ok:
-            logger.info(f"Git sync successful by {current_user.id}: {hide_url_login(repo_url)} @ {branch}")
-            audit("git.sync", hide_url_login(repo_url), f"branch: {branch}")
-            flash("Git sync successful", "success")
-        else:
-            safe_stderr = hide_url_login(error.replace(token, "***") if token else error)
-            logger.error(f"Git sync failed for {current_user.id}: {safe_stderr}")
-            flash(f"Sync failed: {error_excerpt(safe_stderr)}", "danger")
-
+        job_id, new = queue_git_sync(cur, current_user.id, "manual")
+        conn.commit()
     except Exception as e:
-        safe_err = hide_url_login(str(e).replace(token, "***") if token else str(e))
-        logger.error(f"Git sync error: {safe_err}")
-        flash(f"Error sync: {error_excerpt(safe_err)}", "danger")
+        logger.error(f"Git sync could not be queued: {e}")
+        flash("The Git sync could not be started", "danger")
+        return redirect(safe_back_url("scripts.index"))
+    finally:
+        cur.close()
+        conn.close()
 
-    return redirect(safe_back_url("scripts.index"))
+    if new:
+        audit("git.sync", f"job #{job_id}", "manual")
+    else:
+        flash("A Git sync is already waiting or running — this is it", "info")
+    return redirect(url_for("history.detail", job_id=job_id))

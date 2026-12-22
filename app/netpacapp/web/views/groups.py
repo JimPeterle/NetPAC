@@ -3,12 +3,14 @@
 import re
 
 import pymysql
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
+from netpacapp.services.targets import load_target_usage, name_clash
 from netpacapp.web.auth import audit, role_required
+from netpacapp.web.templating import new_design
 
 bp = Blueprint("groups", __name__)
 
@@ -29,51 +31,12 @@ def index():
         ORDER BY g.name
     """)
     groups = cur.fetchall()
-    usage = load_group_usage(cur, [group[1] for group in groups])
+    usage = load_target_usage(cur, [group[1] for group in groups])
 
     cur.close()
     conn.close()
 
     return render_template("groups.html", groups=groups, usage=usage)
-
-
-def target_names(target):
-    """Returns the lower-case names of a comma-separated job target (group names match without case)."""
-
-    return {item.strip().lower() for item in (target or "").split(",") if item.strip()}
-
-
-def load_group_usage(cur, names):
-    """Returns per group name the templates, schedules and workflows that target it (for the delete warning)."""
-
-    usage = {name: {"templates": [], "schedules": [], "workflows": []} for name in names}
-    by_lower = {name.lower(): name for name in names}
-
-    def add(target, kind, label):
-        """Adds a label to every group named in the target."""
-
-        for item in target_names(target):
-            if item in by_lower and label not in usage[by_lower[item]][kind]:
-                usage[by_lower[item]][kind].append(label)
-
-    cur.execute("SELECT name, target FROM playbook_templates ORDER BY name")
-    for name, target in cur.fetchall():
-        add(target, "templates", name)
-    cur.execute("""
-        SELECT s.job_id, s.schedule_expression, COALESCE(t.target, s.target)
-        FROM schedule_jobs s LEFT JOIN playbook_templates t ON t.template_id = s.template_id
-        WHERE s.workflow_id IS NULL ORDER BY s.job_id
-    """)
-    for job_id, expression, target in cur.fetchall():
-        add(target, "schedules", f"#{job_id} ({expression})")
-    cur.execute("""
-        SELECT w.name, t.target FROM workflow_nodes n
-        JOIN workflows w ON w.workflow_id = n.workflow_id
-        JOIN playbook_templates t ON t.template_id = n.template_id ORDER BY w.name
-    """)
-    for name, target in cur.fetchall():
-        add(target, "workflows", name)
-    return usage
 
 
 def normalize_group_vars(raw):
@@ -102,6 +65,10 @@ def add():
     conn = get_db()
     cur = conn.cursor()
     try:
+        clash = name_clash(cur, name, "group")
+        if clash:
+            flash(clash, "danger")
+            return redirect(url_for("groups.index"))
         cur.execute("INSERT INTO host_groups (name, ansible_vars) VALUES (%s, %s)", (name, ansible_vars))
         conn.commit()
         logger.info(f"Group '{sanitize_log(name)}' created by {current_user.id}")
@@ -116,6 +83,153 @@ def add():
         cur.close()
         conn.close()
 
+    return redirect(url_for("groups.index"))
+
+
+# --------------------
+#   Group page of the new design: variables, hosts and what runs on the group
+# --------------------
+GROUP_NAME_RE = re.compile(r'^[a-zA-Z0-9_]+$')
+
+
+def load_group_page(group_id=None):
+    """Returns the data of the group page (group_id None: a new group), or None if the group doesn't exist."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        group, members, used_by = None, set(), []
+        if group_id is not None:
+            cur.execute("SELECT group_id, name, ansible_vars FROM host_groups WHERE group_id = %s", (group_id,))
+            row = cur.fetchone()
+            if not row:
+                return None
+            group = {"id": row[0], "name": row[1], "vars": row[2] or ""}
+            cur.execute("SELECT host_id FROM host_group_membership WHERE group_id = %s", (group_id,))
+            members = {r[0] for r in cur.fetchall()}
+            usage = load_target_usage(cur, [group["name"]])[group["name"]]
+            used_by = [{"kind": label, "name": name, "via": "this group"}
+                       for kind, label in (("templates", "Template"), ("schedules", "Schedule"), ("workflows", "Workflow"))
+                       for name in usage[kind]]
+        cur.execute("SELECT host_id, hostname, type, is_active FROM hosts ORDER BY hostname")
+        hosts = [{"id": r[0], "hostname": r[1], "type": r[2], "is_active": bool(r[3])} for r in cur.fetchall()]
+    finally:
+        cur.close()
+        conn.close()
+    return {"group": group, "members": members, "hosts": hosts, "used_by": used_by}
+
+
+def render_group_page(data, form=None):
+    """Shows the group page with the saved values or, after an error, the values that were entered."""
+
+    if form is None:
+        group = data["group"] or {"name": "", "vars": ""}
+        form = {"name": group["name"], "vars": group["vars"], "host_ids": data["members"]}
+    return render_template("group_form_new.html", form=form, **data)
+
+
+def read_group_form(form):
+    """Reads name, variables and hosts of the group page."""
+
+    host_ids = set()
+    for value in form.getlist("host_ids"):
+        if value.isdigit():
+            host_ids.add(int(value))
+    return {"name": form.get("name", "").strip(), "vars": normalize_group_vars(form.get("ansible_vars", "")),
+            "host_ids": host_ids}
+
+
+def save_group_page(group_id, form):
+    """Writes the group page in one transaction (group_id None: a new group); returns (group_id, error)."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        conn.begin()
+        if group_id is None:
+            if not form["name"]:
+                return None, "Group name is required"
+            if not GROUP_NAME_RE.match(form["name"]):
+                return None, "Group name can only contain letters, numbers, and underscores (no spaces or special characters)"
+            cur.execute("SELECT COUNT(*) FROM host_groups WHERE name = %s", (form["name"],))
+            if cur.fetchone()[0]:
+                return None, f"Group '{form['name']}' already exists"
+            clash = name_clash(cur, form["name"], "group")
+            if clash:
+                return None, clash
+            cur.execute("INSERT INTO host_groups (name, ansible_vars) VALUES (%s, %s)", (form["name"], form["vars"]))
+            group_id = cur.lastrowid
+        else:
+            cur.execute("UPDATE host_groups SET ansible_vars = %s WHERE group_id = %s", (form["vars"], group_id))
+        cur.execute("SELECT host_id FROM hosts")
+        host_ids = form["host_ids"] & {row[0] for row in cur.fetchall()}
+        cur.execute("DELETE FROM host_group_membership WHERE group_id = %s", (group_id,))
+        for host_id in sorted(host_ids):
+            cur.execute("INSERT INTO host_group_membership (host_id, group_id) VALUES (%s, %s)", (host_id, group_id))
+        conn.commit()
+        return group_id, None
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"Error saving group '{sanitize_log(form['name'])}': {type(e).__name__}: {sanitize_log(e)}")
+        return None, "Error saving the group"
+    finally:
+        cur.close()
+        conn.close()
+
+
+@bp.route("/group/<int:group_id>")
+@login_required
+def page(group_id):
+    """Group page of the new design; viewers and the old design see the hosts of the group."""
+
+    if not (new_design() and current_user.has_role("operator")):
+        return redirect(url_for("hosts.by_group", group_id=group_id))
+    data = load_group_page(group_id)
+    if data is None:
+        abort(404)
+    return render_group_page(data)
+
+
+@bp.route("/group/<int:group_id>", methods=["POST"])
+@login_required
+@role_required("operator")
+def save(group_id):
+    """Saves the variables and the hosts of a group (group page of the new design)."""
+
+    data = load_group_page(group_id)
+    if data is None:
+        abort(404)
+    form = read_group_form(request.form)
+    form["name"] = data["group"]["name"]
+    _, error = save_group_page(group_id, form)
+    if error:
+        flash(error, "danger")
+        return render_group_page(data, form)
+    logger.info(f"Group '{sanitize_log(form['name'])}' saved with {len(form['host_ids'])} host(s) by {current_user.id}")
+    audit("group.update", form["name"], f"{len(form['host_ids'])} host(s), variables")
+    flash(f"Group '{form['name']}' saved", "success")
+    return redirect(url_for("groups.page", group_id=group_id))
+
+
+@bp.route("/groups/new", methods=["GET", "POST"])
+@login_required
+@role_required("operator")
+def new():
+    """Page to add a group with its variables and hosts (new design); the old design adds groups in a dialog."""
+
+    if not new_design():
+        return redirect(url_for("groups.index"))
+    data = load_group_page()
+    if request.method == "GET":
+        return render_group_page(data)
+    form = read_group_form(request.form)
+    group_id, error = save_group_page(None, form)
+    if error:
+        flash(error, "danger")
+        return render_group_page(data, form)
+    logger.info(f"Group '{sanitize_log(form['name'])}' created with {len(form['host_ids'])} host(s) by {current_user.id}")
+    audit("group.create", form["name"], f"{len(form['host_ids'])} host(s)")
+    flash(f"Group '{form['name']}' created", "success")
     return redirect(url_for("groups.index"))
 
 

@@ -53,7 +53,7 @@
     </div>
     {% endif %}
 
-    {% if user_method == 'radius' %}
+    {% if user_method in ('radius', 'ldap') %}
     <div class="content-card mt-0">
         <div class="card-header">
             <h3 class="card-title">Password changes are only possible for local users</h3>
@@ -187,7 +187,7 @@
                     {% for user in users %}
                     <tr>
                         <td style="font-weight: 600;">{{ user.name }}{% if user.name == current_user.id %} <span style="color: var(--text-muted); font-weight: normal;">(you)</span>{% endif %}</td>
-                        <td style="color: var(--text-muted);">{{ 'RADIUS' if user.method == 'radius' else 'Local' }}</td>
+                        <td style="color: var(--text-muted);">{{ {'radius': 'RADIUS', 'ldap': 'LDAP'}.get(user.method, 'Local') }}</td>
                         <td>
                             {% if user.name == protected_admin or user.name == current_user.id %}
                             <span class="status-badge status-running" title="{{ 'The user admin always keeps the Admin role' if user.name == protected_admin else 'Your own role can only be changed by another admin' }}">{{ role_labels[user.role] }}</span>
@@ -216,7 +216,7 @@
             </table>
             <p class="form-hint card-head-plain">
                 Admin: everything · Operator: everything except Settings and Health · Viewer: view only.
-                RADIUS users are added as Viewer on their first login.
+                RADIUS and LDAP users are added on their first login, as Viewer unless the LDAP groups give a role.
             </p>
         </div>
     </div>
@@ -604,6 +604,8 @@
     </div>
 </div>
 
+{% include '_settings_ldap.html' %}
+
 <div id="tabNotifications" style="{{ 'display: none;' if active_tab != 'notifications' else '' }}">
     <div class="content-card mt-0">
         <div class="card-header">
@@ -837,14 +839,39 @@
                     </span>
                 </div>
 
+                {% set auto_labels = {0: 'Off', 15: 'Every 15 minutes', 30: 'Every 30 minutes', 60: 'Every hour', 360: 'Every 6 hours', 1440: 'Once a day'} %}
+                <div class="form-group mb-20">
+                    <label class="form-label" for="gitAutoSync">Automatic sync</label>
+                    <select id="gitAutoSync" name="auto_sync_minutes" class="form-input">
+                        {% for minutes in auto_sync_choices %}
+                        <option value="{{ minutes }}" {% if minutes == git_config.auto_sync_minutes %}selected{% endif %}>{{ auto_labels[minutes] }}</option>
+                        {% endfor %}
+                    </select>
+                    <span class="form-hint">Every sync runs as a job and shows up in the History; failed syncs trigger the notification rules.</span>
+                </div>
+
                 <button type="submit" class="action-button action-button-primary">
                     <span>Save</span>
                 </button>
+                {% if git_config.repo_url %}
+                <button type="submit" form="gitSyncNowForm" class="action-button action-button-secondary" style="margin-left: 0.5rem;">
+                    <span>Sync now</span>
+                </button>
+                {% endif %}
             </form>
+            {% if git_config.repo_url %}
+            <form id="gitSyncNowForm" action="{{ url_for('scripts.sync') }}" method="POST" class="m-0">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+            </form>
+            {% endif %}
 
             {% if git_config.repo_url %}
             <div style="margin-top: 16px; padding: 12px 16px; background: var(--success-dim); border: 1px solid var(--success); border-radius: 8px; font-size: 14px; color: var(--success);">
                 Active: <strong>{{ git_config.repo_url }}</strong> @ <strong>{{ git_config.branch }}</strong>
+                {% if git_config.last_sync %}
+                <br>Last sync: <a href="{{ url_for('history.detail', job_id=git_config.last_sync.job_id) }}" style="color: inherit;">job #{{ git_config.last_sync.job_id }}</a>,
+                {{ git_config.last_sync.status }}, {{ git_config.last_sync.started_at.strftime('%Y-%m-%d %H:%M') if git_config.last_sync.started_at else '' }}
+                {% endif %}
             </div>
             {% endif %}
         </div>
@@ -1342,7 +1369,7 @@
 {% block extra_js %}
 <script>
     function switchSettingsTab(tab) {
-        const tabs = { user: 'tabUser', netbox: 'tabNetbox', backends: 'tabBackends', radius: 'tabRadius', notifications: 'tabNotifications', git: 'tabGit', logs: 'tabLogs', backup: 'tabBackup', ssl: 'tabSsl', metrics: 'tabMetrics' };
+        const tabs = { user: 'tabUser', netbox: 'tabNetbox', backends: 'tabBackends', radius: 'tabRadius', ldap: 'tabLdap', notifications: 'tabNotifications', git: 'tabGit', logs: 'tabLogs', backup: 'tabBackup', ssl: 'tabSsl', metrics: 'tabMetrics' };
 
         Object.entries(tabs).forEach(([key, id]) => {
             const el = document.getElementById(id);
@@ -1360,7 +1387,7 @@
             }
         });
 
-        ['User', 'Netbox', 'Radius', 'Notifications', 'Git', 'Logs', 'Backup', 'Ssl'].forEach(name => {
+        ['User', 'Netbox', 'Radius', 'Ldap', 'Notifications', 'Git', 'Logs', 'Backup', 'Ssl'].forEach(name => {
             const btn = document.getElementById(`tabBtn${name}`);
             if (!btn) return;
             const isActive = name.toLowerCase() === tab;

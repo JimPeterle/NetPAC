@@ -1,129 +1,6 @@
 {% extends "base.html" %}
 {# Templates page of the new design: Python and Ansible templates in one list (see web/views/design.py) #}
 
-{% macro secret_select(name, id) %}
-<select name="{{ name }}" id="{{ id }}" class="form-input{{ ' mt-0_5rem' if name != 'secret_1' else '' }}">
-    <option value="">None</option>
-    {% for s in secrets %}
-    <option value="{{ s.name }}">{{ s.name }}{% if s.type and s.type != 'password' %} – {{ s.type_label }}{% endif %}{% if s.username %} ({{ s.username }}){% endif %}</option>
-    {% endfor %}
-</select>
-{% endmacro %}
-
-{% macro template_form(p, title, action, submit) %}
-<div id="{{ p }}Modal" class="tpl-modal" style="display: none;">
-    <div class="tpl-dialog">
-        <div class="dialog-head tpl-dialog-head">
-            <h2 class="dialog-title">{{ title }}</h2>
-            <span id="{{ p }}KindChip" class="source-chip kind-chip" style="display: none;"></span>
-        </div>
-        <form method="POST" action="{{ action }}" id="{{ p }}Form">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <input type="hidden" name="job_type" id="{{ p }}JobType" value="python">
-            <div class="tpl-dialog-body">
-
-                {% if p == 'create' %}
-                <div class="form-group">
-                    <label class="form-label">Type</label>
-                    <div class="segmented" role="group" aria-label="Type">
-                        <button type="button" class="segmented-btn" data-kind="python" onclick="setKind('create', 'python')">Python</button>
-                        <button type="button" class="segmented-btn" data-kind="ansible" onclick="setKind('create', 'ansible')">Ansible</button>
-                    </div>
-                </div>
-                {% endif %}
-
-                <div class="form-group">
-                    <label class="form-label">Name *</label>
-                    <input type="text" name="name" id="{{ p }}Name" class="form-input" placeholder="Deploy Config" required>
-                </div>
-
-                <div class="form-group">
-                    <label class="form-label">Description</label>
-                    <input type="text" name="description" id="{{ p }}Description" class="form-input" placeholder="Optional description">
-                </div>
-
-                <div class="form-group">
-                    <label class="form-label"><span data-only="python">Python script</span><span data-only="ansible">Ansible playbook</span> *</label>
-                    <div class="relative">
-                        <input type="text" id="{{ p }}File" class="form-input cursor-pointer" placeholder="Search or select a file..." autocomplete="off" readonly onclick="toggleFiles('{{ p }}')">
-                        <input type="hidden" name="playbook_path" id="{{ p }}FilePath" required>
-                        <div id="{{ p }}Dropdown" class="tpl-dropdown" style="display: none;">
-                            <div class="dropdown-search">
-                                <svg class="search-icon-wide" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                                <input type="text" id="{{ p }}Filter" class="form-input search-input-sm" placeholder="Search..." oninput="filterFiles('{{ p }}')" onclick="event.stopPropagation()">
-                            </div>
-                            <ul id="{{ p }}Files" class="dropdown-list">
-                                {% for path in scripts %}
-                                <li class="dropdown-item" data-kind="python" data-value="{{ path }}" onclick='selectFile({{ p|tojson }}, {{ path|tojson }})'>{{ path }}</li>
-                                {% endfor %}
-                                {% for path in playbooks %}
-                                <li class="dropdown-item" data-kind="ansible" data-value="{{ path }}" onclick='selectFile({{ p|tojson }}, {{ path|tojson }})'>{{ path }}</li>
-                                {% endfor %}
-                            </ul>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="form-group" data-only="python">
-                    <label class="form-label">Target</label>
-                    <input type="text" name="target" id="{{ p }}PythonTarget" class="form-input" placeholder="Optional — group or hostname, comma-separated">
-                </div>
-                <div class="form-group" data-only="ansible">
-                    <label class="form-label">Target *</label>
-                    <input type="text" name="target" id="{{ p }}AnsibleTarget" class="form-input" placeholder="Group or Hostname">
-                    <label class="tpl-check">
-                        <input type="checkbox" name="run_local" id="{{ p }}RunLocal" onchange="toggleRunLocal('{{ p }}')" class="checkbox">
-                        Run on the NetPAC server (localhost)
-                    </label>
-                </div>
-
-                <div class="form-group" data-only="python">
-                    <label class="form-label">Fixed Arguments</label>
-                    <span class="form-hint tpl-hint">Always passed — one argument per line, available as sys.argv[1], sys.argv[2] … (max. {{ max_script_vars }})</span>
-                    <textarea name="script_args" id="{{ p }}Args" class="form-input textarea-plain" rows="3" placeholder="prod&#10;berlin"></textarea>
-                </div>
-                <div class="form-group tpl-check-row" data-only="python">
-                    <input type="checkbox" name="use_venv" id="{{ p }}Venv" class="checkbox-pointer">
-                    <label for="{{ p }}Venv" class="form-label label-plain">Run in virtual environment (venv)</label>
-                </div>
-
-                <div class="form-group" data-only="ansible">
-                    <label class="form-label">Extra Vars</label>
-                    <span class="form-hint tpl-hint">Always passed — one variable per line, format: Key=Value</span>
-                    <textarea name="extra_vars" id="{{ p }}ExtraVars" class="form-input textarea-plain" rows="4" placeholder="Version=12&#10;Env=prod"></textarea>
-                </div>
-                <div class="form-group" data-only="ansible">
-                    <label class="form-label">Forks</label>
-                    <span class="form-hint tpl-hint">How many hosts Ansible works on at the same time. Empty = default (5, or forks from an ansible.cfg next to the playbook).</span>
-                    <input type="number" name="forks" id="{{ p }}Forks" class="form-input max-w-10rem" min="1" max="{{ max_forks }}" step="1" placeholder="Default">
-                </div>
-
-                <div class="form-group">
-                    <label class="form-label">Survey Fields</label>
-                    <span class="form-hint tpl-hint" data-only="python">Asked when the template is launched. Each field is passed to the script as environment variable NETPAC_VAR_&lt;NAME&gt; (e.g. field "version" → NETPAC_VAR_VERSION).</span>
-                    <span class="form-hint tpl-hint" data-only="ansible">Asked when the template is launched. Values override Extra Vars with the same name.</span>
-                    <div id="{{ p }}Fields"></div>
-                    <button type="button" class="action-button action-button-secondary" onclick="addFieldRow('{{ p }}Fields')">+ Add field</button>
-                    <input type="hidden" name="fields_json" id="{{ p }}FieldsJson">
-                </div>
-
-                <div class="form-group">
-                    <label class="form-label">Secrets</label>
-                    {{ secret_select('secret_1', p ~ 'Secret1') }}
-                    {{ secret_select('secret_2', p ~ 'Secret2') }}
-                    {{ secret_select('secret_3', p ~ 'Secret3') }}
-                </div>
-
-            </div>
-            <div class="tpl-dialog-foot">
-                <button type="button" class="action-button action-button-secondary" onclick="closeModal('{{ p }}Modal')">Cancel</button>
-                <button type="submit" class="action-button action-button-primary">{{ submit }}</button>
-            </div>
-        </form>
-    </div>
-</div>
-{% endmacro %}
-
 {% block title %}Templates - NetPAC{% endblock %}
 
 {% block content %}
@@ -137,7 +14,7 @@
             <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><input type="text" id="templateSearch" class="search-input pl-32" placeholder="Search templates...">
         </div>
         {% if can('operator') %}
-        <button class="action-button action-button-primary" onclick="openCreateModal()">+ New Template</button>
+        <a href="{{ url_for('templates.new_page') }}" class="action-button action-button-primary">+ New Template</a>
         {% endif %}
     </div>
 </div>
@@ -184,24 +61,9 @@
                                     {% endif %}
                                     <button type="submit" class="action-button action-button-success btn-compact">Launch</button>
                                 </form>
-                                <button class="action-button action-button-secondary btn-compact" title="Edit"
-                                        data-id="{{ t.template_id }}"
-                                        data-kind="{{ t.job_type }}"
-                                        data-name="{{ t.name }}"
-                                        data-description="{{ t.description or '' }}"
-                                        data-file="{{ t.playbook_path }}"
-                                        data-target="{{ t.target or '' }}"
-                                        data-extravars="{{ t.extra_vars or '' }}"
-                                        data-args="{{ t.script_args or '' }}"
-                                        data-venv="{{ '1' if t.use_venv else '' }}"
-                                        data-forks="{{ t.forks or '' }}"
-                                        data-fields='{{ t.fields|tojson }}'
-                                        data-secret1="{{ t.secret_1 or '' }}"
-                                        data-secret2="{{ t.secret_2 or '' }}"
-                                        data-secret3="{{ t.secret_3 or '' }}"
-                                        onclick="openEditModal(this)">
+                                <a href="{{ url_for('templates.edit_page', template_id=t.template_id) }}" class="action-button action-button-secondary btn-compact" title="Edit">
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                                </button>
+                                </a>
                                 <button class="action-button action-button-danger btn-compact" title="Delete"
                                         onclick='openDeleteModal({{ t.template_id }}, {{ t.name|tojson }}, {{ t.schedules|tojson }}, {{ t.workflows|tojson }})'>
                                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
@@ -229,8 +91,6 @@
 </div>
 
 {% if can('operator') %}
-{{ template_form('create', 'New Template', url_for('templates.create'), 'Create Template') }}
-{{ template_form('edit', 'Edit Template', '', 'Save Changes') }}
 
 <div id="deleteModal" class="tpl-modal" style="display: none;">
     <div class="tpl-dialog tpl-dialog-small">
@@ -297,9 +157,6 @@ searchBox.addEventListener('input', function () {
 });
 
 {% if can('operator') %}
-bindFieldEditor('createForm', 'createFields', 'createFieldsJson');
-bindFieldEditor('editForm', 'editFields', 'editFieldsJson');
-
 function closeModal(id) {
     document.getElementById(id).style.display = 'none';
 }
@@ -308,92 +165,6 @@ function closeModal(id) {
 document.querySelectorAll('.tpl-modal').forEach(modal => {
     modal.addEventListener('click', e => { if (e.target === modal) closeModal(modal.id); });
 });
-
-// shows the fields of one type; the fields of the other type are disabled and not sent
-function setKind(p, kind) {
-    const modal = document.getElementById(`${p}Modal`);
-    document.getElementById(`${p}JobType`).value = kind;
-    modal.querySelectorAll('[data-only]').forEach(el => {
-        const on = el.dataset.only === kind;
-        el.style.display = on ? '' : 'none';
-        el.querySelectorAll('input, textarea, select').forEach(input => { input.disabled = !on; });
-    });
-    modal.querySelectorAll('.segmented-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.kind === kind));
-    modal.querySelectorAll(`#${p}Files li`).forEach(li => { li.hidden = li.dataset.kind !== kind; });
-    const chip = document.getElementById(`${p}KindChip`);
-    chip.textContent = kind === 'python' ? 'Python' : 'Ansible';
-    chip.className = `source-chip kind-chip kind-${kind}`;
-    const file = document.getElementById(`${p}FilePath`).value;
-    const known = [...modal.querySelectorAll(`#${p}Files li`)].some(li => !li.hidden && li.dataset.value === file);
-    if (file && !known) selectFile(p, '');
-    toggleRunLocal(p);
-}
-
-function toggleRunLocal(p) {
-    const local = document.getElementById(`${p}RunLocal`).checked;
-    const target = document.getElementById(`${p}AnsibleTarget`);
-    const ansible = document.getElementById(`${p}JobType`).value === 'ansible';
-    target.style.display = local ? 'none' : '';
-    target.required = ansible && !local;
-    if (local) target.value = '';
-}
-
-function toggleFiles(p) {
-    const dropdown = document.getElementById(`${p}Dropdown`);
-    const open = dropdown.style.display === 'none';
-    dropdown.style.display = open ? 'block' : 'none';
-    if (open) document.getElementById(`${p}Filter`).focus();
-}
-
-function filterFiles(p) {
-    const filter = document.getElementById(`${p}Filter`).value.toLowerCase();
-    document.querySelectorAll(`#${p}Files li`).forEach(li => {
-        li.style.display = li.dataset.value.toLowerCase().includes(filter) ? '' : 'none';
-    });
-}
-
-function selectFile(p, path) {
-    document.getElementById(`${p}File`).value = path;
-    document.getElementById(`${p}FilePath`).value = path;
-    document.getElementById(`${p}Dropdown`).style.display = 'none';
-}
-
-document.addEventListener('click', e => {
-    ['create', 'edit'].forEach(p => {
-        const dropdown = document.getElementById(`${p}Dropdown`);
-        if (!dropdown.contains(e.target) && e.target !== document.getElementById(`${p}File`)) dropdown.style.display = 'none';
-    });
-});
-
-function openCreateModal() {
-    setKind('create', document.getElementById('createJobType').value);
-    openModalAnimated('createModal');
-}
-
-function openEditModal(btn) {
-    const d = btn.dataset;
-    document.getElementById('editForm').action = `/playbook_templates/edit/${d.id}`;
-    document.getElementById('editName').value = d.name;
-    document.getElementById('editDescription').value = d.description;
-    selectFile('edit', d.file);
-    const local = d.kind === 'ansible' && d.target === 'localhost';
-    document.getElementById('editRunLocal').checked = local;
-    document.getElementById('editAnsibleTarget').value = d.kind === 'ansible' && !local ? d.target : '';
-    document.getElementById('editPythonTarget').value = d.kind === 'python' ? d.target : '';
-    document.getElementById('editExtraVars').value = d.extravars;
-    document.getElementById('editForks').value = d.forks;
-    document.getElementById('editArgs').value = d.args;
-    document.getElementById('editVenv').checked = d.venv === '1';
-    renderFieldEditor('editFields', JSON.parse(d.fields || '[]'));
-    document.getElementById('editSecret1').value = d.secret1;
-    document.getElementById('editSecret2').value = d.secret2;
-    document.getElementById('editSecret3').value = d.secret3;
-    // the type of a template stays; the file list keeps the selected file even if it is gone
-    setKind('edit', d.kind);
-    selectFile('edit', d.file);
-    document.getElementById('editKindChip').style.display = '';
-    openModalAnimated('editModal');
-}
 
 function openDeleteModal(templateId, name, schedules, workflows) {
     document.getElementById('deleteMessage').textContent = `Do you really want to delete the template "${name}"?`;
