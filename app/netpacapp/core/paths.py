@@ -28,10 +28,20 @@ def is_repo_folder_name(name):
     return name.startswith(REPO_PREFIX) and bool(REPO_NAME_RE.match(name[len(REPO_PREFIX):]))
 
 
+def inside(root, *parts):
+    """root joined with parts; raises ValueError if the result is not below root (e.g. through '..')."""
+
+    root = os.path.normpath(root)
+    path = os.path.normpath(os.path.join(root, *parts))
+    if not path.startswith(root + os.sep):
+        raise ValueError(f"{path} is outside of {root}")
+    return path
+
+
 def repo_dir(name):
     """The checkout folder of a repository by its name ('roles' → /var/lib/netpac/repos/git-roles)."""
 
-    return os.path.join(REPOS_ROOT, REPO_PREFIX + name)
+    return inside(REPOS_ROOT, REPO_PREFIX + name)
 
 
 def suggest_repo_name(repo_url, taken=()):
@@ -82,9 +92,10 @@ def repo_base(first_part):
         # older paths (history, reruns): 'git' stands for the repository the old checkout was moved to
         name = legacy_repo_name()
         first_part = REPO_PREFIX + name if name else ""
-    if is_repo_folder_name(first_part) and os.path.isdir(os.path.join(REPOS_ROOT, first_part)):
-        return os.path.join(REPOS_ROOT, first_part)
-    return None
+    if not is_repo_folder_name(first_part):
+        return None
+    base = inside(REPOS_ROOT, first_part)
+    return base if os.path.isdir(base) else None
 
 
 REQUIREMENTS_FOLDER = ".requirements"
@@ -93,7 +104,7 @@ REQUIREMENTS_FOLDER = ".requirements"
 def requirements_dir(folder):
     """Where the requirements of a repository are installed ('git-roles' → repos/.requirements/git-roles)."""
 
-    return os.path.join(REPOS_ROOT, REQUIREMENTS_FOLDER, folder)
+    return inside(REPOS_ROOT, REQUIREMENTS_FOLDER, folder)
 
 
 def repo_folder_of(subpath):

@@ -121,10 +121,11 @@ def directory_state(config, entries):
         return "unclear"
     entry = entries[0]
     try:
-        if int(entry.get("uac") or 0) & AD_ACCOUNT_DISABLED:
-            return "disabled"
+        uac = int(entry.get("uac") or 0)
     except (TypeError, ValueError):
-        pass
+        uac = 0  # not an AD account flag: OpenLDAP and others have no such attribute
+    if uac & AD_ACCOUNT_DISABLED:
+        return "disabled"
     allowed, _ = role_from_groups(config, entry.get("groups") or [])
     return "active" if allowed else "not_in_group"
 

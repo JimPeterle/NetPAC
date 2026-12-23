@@ -2,12 +2,14 @@
 
 import os
 import shutil
+import stat
 
 from netpacapp.core.config import GIT_DIR, PLAYBOOKS_DIR, SCRIPTS_DIR
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.core import paths
-from netpacapp.core.paths import LEGACY_ALIAS_FILE, REPO_NAME_RE, REPO_PREFIX, legacy_repo_name, repo_dir, suggest_repo_name
+from netpacapp.core.paths import (LEGACY_ALIAS_FILE, REPO_NAME_RE, REPO_PREFIX, inside, legacy_repo_name, repo_dir,
+                                  suggest_repo_name)
 from netpacapp.services.git_sync import GIT_CONFIG_FILE, load_git_config
 
 REPO_COLUMNS = ("repo_id", "name", "repo_url", "branch", "token_encrypted", "auto_sync_minutes", "install_requirements")
@@ -51,7 +53,7 @@ def check_repo_name(name, taken):
         return f"There is already a repository named '{name}'"
     folder = REPO_PREFIX + name
     for local_dir in (SCRIPTS_DIR, PLAYBOOKS_DIR):
-        if os.path.exists(os.path.join(local_dir, folder)):
+        if os.path.exists(inside(local_dir, folder)):
             return f"There is already a folder '{folder}' in {local_dir} — choose another name"
     if os.path.exists(repo_dir(name)):
         return f"The folder {repo_dir(name)} already exists — choose another name or remove the folder"
@@ -127,7 +129,8 @@ def migrate_locked(conn, cur):
             logger.error(f"Git: {target} exists already, the old checkout {GIT_DIR} was not moved")
             return
         os.mkdir(target)
-        os.chmod(target, 0o770)
+        # the same access as the old checkout had (the app user and the group of the script runner)
+        os.chmod(target, stat.S_IMODE(os.stat(GIT_DIR).st_mode))
         # the folder git itself can't move (its parent belongs to root), its content can
         for entry in os.listdir(GIT_DIR):
             os.rename(os.path.join(GIT_DIR, entry), os.path.join(target, entry))
