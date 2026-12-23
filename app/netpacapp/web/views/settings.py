@@ -273,6 +273,7 @@ def new_git_repo():
     conn = get_db()
     cur = conn.cursor()
     try:
+        conn.begin()
         cur.execute("""
             INSERT INTO git_repos (name, repo_url, branch, token_encrypted, auto_sync_minutes, install_requirements)
             VALUES (%s, %s, %s, %s, %s, %s)

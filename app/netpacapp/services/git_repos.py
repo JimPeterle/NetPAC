@@ -135,6 +135,7 @@ def migrate_locked(conn, cur):
             f.write(name + "\n")
         logger.info(f"Git: moved the checkout {GIT_DIR} to {target}")
 
+    conn.begin()
     if repo_url:
         cur.execute("""
             INSERT INTO git_repos (name, repo_url, branch, token_encrypted, auto_sync_minutes) VALUES (%s, %s, %s, %s, %s)

@@ -414,6 +414,8 @@ def import_hosts():
     conn = get_db()
     cur = conn.cursor()
     try:
+        # the connection commits every statement on its own; the preview must be able to roll back
+        conn.begin()
         report = import_inventory(cur, inventory, update_existing)
         if do_import and not report["errors"]:
             conn.commit()
