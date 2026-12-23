@@ -10,7 +10,7 @@
     </div>
     <div class="page-header-actions">
         {% if venv_exists and can('operator') %}
-        <form method="POST" action="{{ url_for('venv.update_all') }}" class="m-0" onsubmit="showSpinner(this)">
+        <form method="POST" action="{{ url_for('venv.update_all') }}" class="m-0">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="action-button action-button-secondary">
                 Update All

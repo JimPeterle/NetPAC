@@ -135,7 +135,7 @@ def index():
     cur.execute("""
         SELECT job_id, script_name, started_at, job_type
         FROM history_jobs
-        WHERE status = 'failed' AND (job_type IS NULL OR job_type <> 'git')
+        WHERE status = 'failed' AND (job_type IS NULL OR job_type NOT IN ('git', 'system'))
         ORDER BY started_at DESC
         LIMIT 5
     """)

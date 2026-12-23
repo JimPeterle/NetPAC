@@ -206,7 +206,8 @@ Vaultwarden doesn't offer the Secrets Manager and can't be used as a backend.
 - Scripts and playbooks can keep files between runs in `/var/lib/netpac/data` (environment variable
   `NETPAC_DATA_DIR`); the folder is kept across updates.
 - A Python virtual environment (venv) is available for scripts. Packages are installed, updated
-  and removed in the web interface.
+  and removed in the web interface. **Update All** runs as a job named *Update Python packages*: the job page in
+  the History shows each package as it is updated, with a progress bar, and the job can be cancelled there.
 - **Script templates** (**Templates** in Python mode) save a script with target, fixed arguments,
   venv, secrets and survey fields. Survey values reach the script as environment variables
   `NETPAC_VAR_<NAME>`, e.g. the field `version` as `NETPAC_VAR_VERSION`.
@@ -226,7 +227,8 @@ Vaultwarden doesn't offer the Secrets Manager and can't be used as a backend.
   exactly as typed and doesn't run templates (`{{ … }}`) in them; default values of the template may contain some.
 - For playbook jobs, the **Hosts** tab shows the result per host; failed hosts can be re-run with one click.
 - Ansible collections are installed, updated and removed in the web interface. Collections of the
-  system installation are shown separately as read-only.
+  system installation are shown separately as read-only. **Update All** runs as a job named
+  *Update Ansible collections*, with live output and a progress bar like the update of the Python packages.
 
 ## Workflows
 

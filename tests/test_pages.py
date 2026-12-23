@@ -391,6 +391,34 @@ def test_git_sync_runs_as_a_job_in_the_history(client, monkeypatch, tmp_path):
         execute("DELETE FROM history_jobs WHERE job_type = 'git'")
 
 
+@pytest.mark.parametrize("path, name", [("/venv/update_all", "Update Python packages"),
+                                        ("/ansible_collections/update_all", "Update Ansible collections")])
+def test_update_all_runs_as_a_job_with_progress(client, path, name):
+    try:
+        job_path = location_path(post(client, path))
+        assert job_path.startswith("/history/") and location_path(post(client, path)) == job_path
+        job_id = int(job_path.rsplit("/", 1)[1])
+        assert list(execute_rows("SELECT script_name, job_type, status FROM history_jobs WHERE job_id = %s", (job_id,))) == \
+            [(name, "system", "planned")]
+        page = log_in(client, "admin").get(job_path).data.decode()
+        assert "Update Output" in page and 'id="jobProgressBar"' in page
+    finally:
+        execute("DELETE FROM history_jobs WHERE job_type = 'system'")
+
+
+def test_code_page_shows_where_you_are(preview):
+    folder = SCRIPTS_DIR + "/navtest/inner"
+    os.makedirs(folder, exist_ok=True)
+    try:
+        page = log_in(preview, "admin").get("/scripts?path=navtest/inner").data.decode()
+        assert 'class="code-up folder-link"' in page and 'href="/scripts?path=navtest"' in page
+        assert '<span class="code-crumb-current" aria-current="page">inner</span>' in page
+        assert "Parent folder" not in page and '<h3 class="card-title">' not in page
+    finally:
+        os.rmdir(folder)
+        os.rmdir(SCRIPTS_DIR + "/navtest")
+
+
 def test_graph_names_differ_for_similar_paths():
     names = {graph_file_name(path) for path in ("a/b.yml", "a_b.yml", "a/b.yaml", "git/a/b.yml")}
     assert len(names) == 4

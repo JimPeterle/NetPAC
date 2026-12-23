@@ -5,6 +5,7 @@ import threading
 import time
 
 from netpacapp.services.queue_rules import jobs_conflict
+from netpacapp.services.update_jobs import run_update_job
 
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import exec_logger, sanitize_log
@@ -206,6 +207,9 @@ def start_claimed_job(job_id):
     if job_type == "git":
         target_fn = run_git_sync_job
         args = (job_id,)
+    elif job_type == "system":
+        target_fn = run_update_job
+        args = (job_id, payload.get("task"))
     elif job_type == "ansible":
         target_fn = execute_playbook_background
         args = (job_id, script_name, target, payload.get("extra_vars", ""), *secret_args, bool(dry_run), payload.get("forks"),

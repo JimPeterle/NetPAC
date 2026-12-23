@@ -3,7 +3,6 @@
 import os
 import signal
 import subprocess
-import time
 
 TERMINATE_SECONDS = 5
 
@@ -47,23 +46,3 @@ def run_tool(program, args, env=None, timeout=PAGE_TOOL_SECONDS, cwd=None):
         signal_group(process, signal.SIGKILL)
         process.wait()
         raise
-
-
-def run_for_each(names, program, make_args, env=None, seconds=PAGE_TOOL_SECONDS):
-    """Runs the program with the arguments make_args(name) for every name within a common time limit.
-
-    Returns (names that worked, {name: error}, names not started because the time was over).
-    """
-
-    done, failed = [], {}
-    deadline = time.monotonic() + seconds
-    for index, name in enumerate(names):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return done, failed, list(names[index:])
-        result = run_tool(program, make_args(name), env=env, timeout=remaining)
-        if result.returncode == 0:
-            done.append(name)
-        else:
-            failed[name] = result.stderr
-    return done, failed, []

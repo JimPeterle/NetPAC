@@ -5,7 +5,7 @@ import time
 import pytest
 
 from netpacapp.core import process
-from netpacapp.core.process import run_for_each, run_tool
+from netpacapp.core.process import run_tool
 
 
 def python(code):
@@ -49,14 +49,3 @@ def test_tool_that_ignores_the_signal_is_killed_with_its_children(monkeypatch):
         time.sleep(0.1)
     else:
         pytest.fail("the child process is still running")
-
-
-def test_run_for_each_reports_failures():
-    codes = {"good": "pass", "bad": "import sys; sys.exit('no such package')", "other": "pass"}
-    done, failed, skipped = run_for_each(list(codes), sys.executable, lambda name: python(codes[name]))
-    assert done == ["good", "other"] and failed == {"bad": "no such package\n"} and skipped == []
-
-
-def test_run_for_each_stops_at_the_time_limit():
-    done, failed, skipped = run_for_each(["slow", "next"], sys.executable, lambda name: python("import time; time.sleep(60)"), seconds=1)
-    assert done == [] and list(failed) == ["slow"] and skipped == ["next"]
