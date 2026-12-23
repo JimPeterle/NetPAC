@@ -13,7 +13,8 @@ if os.environ.get("NETPAC_TEST_PAGES") != "1":
 
 from netpacapp.core.config import SCRIPTS_DIR
 from netpacapp.core.db import get_db, run_startup_migrations
-from netpacapp.services import executor, git_jobs, job_runner, scheduling, update_jobs
+from netpacapp.core import paths
+from netpacapp.services import executor, git_jobs, git_repos, git_sync, job_runner, scheduling, update_jobs
 from netpacapp.services.git_sync import build_git_env, sync_repository
 from netpacapp.services.job_runner import EXECUTOR_JOBS, stream_job_output
 
@@ -112,72 +113,177 @@ def test_sync_of_a_missing_branch_fails(repo):
     assert (repo[1] / "play.yml").read_text() == "stable"
 
 
-def run_git_job(monkeypatch, repo, branch="main"):
-    """Queues a Git sync job for the test repository and runs it like the executor does; returns (status, output)."""
+@pytest.fixture
+def repos_root(tmp_path, monkeypatch):
+    """An empty folder for the checkouts; the rows of git_repos are removed afterwards."""
 
-    monkeypatch.setattr(git_jobs, "GIT_DIR", str(repo[1]))
-    monkeypatch.setattr(git_jobs, "load_git_config", lambda: {"repo_url": str(repo[0]), "branch": branch})
+    root = tmp_path / "repos"
+    root.mkdir()
+    monkeypatch.setattr(paths, "REPOS_ROOT", str(root))
+    yield root
+    execute("DELETE FROM git_repos")
+    execute("DELETE FROM history_jobs WHERE job_type = 'git'")
+
+
+def add_repo(name, url, branch="main", auto=0, requirements=False):
+    execute("INSERT INTO git_repos (name, repo_url, branch, auto_sync_minutes, install_requirements) VALUES (%s, %s, %s, %s, %s)",
+            (name, url, branch, auto, requirements))
+
+
+def run_git_job(name):
+    """Queues the sync of a repository and runs it like the executor does; returns (status, output, job type)."""
+
     conn = get_db()
     try:
         with conn.cursor() as cur:
-            job_id, new = git_jobs.queue_git_sync(cur, "admin", "manual")
+            job_id, new = git_jobs.queue_git_sync(cur, "admin", "manual", name)
         conn.commit()
     finally:
         conn.close()
     assert new
-    git_jobs.run_git_sync_job(job_id)
+    git_jobs.run_git_sync_job(job_id, name)
     return execute("SELECT status, output, job_type FROM history_jobs WHERE job_id = %s", (job_id,))[0][0]
 
 
-def test_git_sync_job_shows_what_changed(monkeypatch, repo):
-    try:
-        status, output, job_type = run_git_job(monkeypatch, repo)
-        assert (status, job_type) == ("completed", "git")
-        assert "Repository cloned" in output and f"Repository: {repo[0]}" in output
+def test_git_sync_job_shows_what_changed(repos_root, repo):
+    add_repo("roles", str(repo[0]))
+    status, output, job_type = run_git_job("roles")
+    assert (status, job_type) == ("completed", "git")
+    assert "Repository cloned" in output and f"Repository: {repo[0]}" in output and "Folder: git-roles" in output
+    assert (repos_root / "git-roles" / "play.yml").read_text() == "stable"
 
-        status, output, _ = run_git_job(monkeypatch, repo)
-        assert status == "completed" and "Already up to date" in output
+    status, output, _ = run_git_job("roles")
+    assert status == "completed" and "Already up to date" in output
 
-        commit(repo[0], "new interface names")
-        status, output, _ = run_git_job(monkeypatch, repo)
-        assert status == "completed" and "1 new commit(s)" in output and "new interface names" in output
+    commit(repo[0], "new interface names")
+    status, output, _ = run_git_job("roles")
+    assert status == "completed" and "1 new commit(s)" in output and "new interface names" in output
 
-        status, output, _ = run_git_job(monkeypatch, repo, branch="nope")
-        assert status == "failed" and "ERROR: Git sync failed" in output
-    finally:
-        execute("DELETE FROM history_jobs WHERE job_type = 'git'")
+    execute("UPDATE git_repos SET branch = 'nope' WHERE name = 'roles'")
+    status, output, _ = run_git_job("roles")
+    assert status == "failed" and "ERROR: Git sync failed" in output
+
+    status, output, _ = run_git_job("gone")
+    assert status == "failed" and "'gone' no longer exists" in output
 
 
-def test_only_one_git_sync_waits_at_a_time():
+def test_requirements_are_installed_for_the_repository_only(repos_root, repo, monkeypatch):
+    (repo[0] / "collections").mkdir()
+    (repo[0] / "collections" / "requirements.yml").write_text("collections: [cisco.ios]\n")
+    commit(repo[0], "requirements")
+    calls, results = [], [0]
+    real_run_tool = git_jobs.run_tool
+
+    def fake_run_tool(program, args, **kwargs):
+        if program != git_jobs.ANSIBLE_GALAXY:
+            return real_run_tool(program, args, **kwargs)
+        calls.append((args, kwargs["env"].get("GIT_CONFIG_KEY_0")))
+        return subprocess.CompletedProcess(args, results[0], "Installing cisco.ios\n", "" if not results[0] else "no network\n")
+
+    monkeypatch.setattr(git_jobs, "run_tool", fake_run_tool)
+    add_repo("roles", str(repo[0]))
+    assert "Requirements" not in run_git_job("roles")[1] and calls == []
+
+    execute("UPDATE git_repos SET install_requirements = 1")
+    results[0] = 1
+    status, output, _ = run_git_job("roles")
+    assert status == "failed" and "ERROR: collections/requirements.yml (collections) could not be installed" in output
+    assert "no network" in output
+    results[0] = 0
+    status, output, _ = run_git_job("roles")
+    assert status == "completed" and "collections/requirements.yml: installed" in output
+    status, output, _ = run_git_job("roles")
+    assert status == "completed" and "unchanged, not installed again" in output
+
+    state = repos_root / ".requirements" / "git-roles"
+    assert [args for args, _ in calls] == [["collection", "install", "-r", str(repos_root / "git-roles" / "collections" /
+                                            "requirements.yml"), "-p", str(state / "collections")]] * 2
+    assert calls[0][1] is None  # the local test repository has no token
+    assert (state / "installed.json").exists()
+
+
+def test_the_token_only_goes_to_the_repositorys_server():
+    env = git_sync.build_galaxy_env("secret", "https://gitlab.example.com:8443/net/roles.git")
+    assert env["GIT_CONFIG_KEY_0"] == "http.https://gitlab.example.com:8443/.extraHeader"
+    assert env["GIT_CONFIG_VALUE_0"].startswith("Authorization: Basic ")
+    assert "GIT_CONFIG_KEY_0" not in git_sync.build_galaxy_env("", "https://gitlab.example.com/net/roles.git")
+    assert "GIT_CONFIG_KEY_0" not in git_sync.build_galaxy_env("secret", "http://gitlab.example.com/net/roles.git")
+
+
+def test_two_repositories_sync_side_by_side(repos_root, repo):
+    add_repo("roles", str(repo[0]))
+    add_repo("team-b", str(repo[0]), branch="dev")
+    assert run_git_job("roles")[0] == run_git_job("team-b")[0] == "completed"
+    assert not (repos_root / "git-roles" / "only_dev.yml").exists()
+    assert (repos_root / "git-team-b" / "only_dev.yml").exists()
+    assert [name for name, _ in paths.repo_folders()] == ["git-roles", "git-team-b"]
+    last = git_jobs.last_git_syncs()
+    assert set(last) == {"roles", "team-b"} and last["roles"]["status"] == "completed"
+
+
+def test_only_one_sync_of_a_repository_waits_at_a_time(repos_root):
+    add_repo("roles", "https://git.example.com/roles.git")
+    add_repo("team-b", "https://git.example.com/team-b.git")
     conn = get_db()
     try:
         with conn.cursor() as cur:
-            first = git_jobs.queue_git_sync(cur, "admin", "manual")
-            second = git_jobs.queue_git_sync(cur, "admin", "automatic")
+            first = git_jobs.queue_git_sync(cur, "admin", "manual", "roles")
+            second = git_jobs.queue_git_sync(cur, "admin", "automatic", "roles")
+            other = git_jobs.queue_git_sync(cur, "admin", "manual", "team-b")
+            every = git_jobs.queue_all_syncs(cur, "admin", "manual")
         conn.commit()
-        assert first[1] and second == (first[0], False)
     finally:
         conn.close()
-        execute("DELETE FROM history_jobs WHERE job_type = 'git'")
+    assert first[1] and second == (first[0], False)
+    assert other[1] and other[0] != first[0]
+    assert every == [("roles", first[0], False), ("team-b", other[0], False)]
+    assert execute("SELECT script_name FROM history_jobs WHERE job_id = %s", (other[0],))[0][0] == ("Git sync: team-b",)
 
 
-def test_automatic_sync_waits_for_its_interval(monkeypatch):
-    config = {"repo_url": "https://git.example.com/a.git", "branch": "main", "auto_sync_minutes": 60}
-    monkeypatch.setattr(git_jobs, "load_git_config", lambda: config)
+def test_automatic_sync_waits_for_its_interval(repos_root):
+    add_repo("roles", "https://git.example.com/roles.git", auto=60)
+    add_repo("team-b", "https://git.example.com/team-b.git", auto=0)
+    jobs = git_jobs.queue_auto_sync()
+    assert len(jobs) == 1 and git_jobs.queue_auto_sync() == []
+    job_id = jobs[0]
+    assert execute("SELECT user_id, variables, script_name FROM history_jobs WHERE job_id = %s", (job_id,))[0][0] == \
+        ("scheduler", '{"trigger": "automatic"}', "Git sync: roles")
+    execute("UPDATE history_jobs SET status = 'completed', started_at = NOW() - INTERVAL 30 MINUTE WHERE job_id = %s", (job_id,))
+    assert git_jobs.queue_auto_sync() == []
+    execute("UPDATE history_jobs SET started_at = NOW() - INTERVAL 61 MINUTE WHERE job_id = %s", (job_id,))
+    assert git_jobs.queue_auto_sync() not in ([], [job_id])
+    execute("DELETE FROM history_jobs WHERE job_type = 'git'")
+    execute("UPDATE git_repos SET auto_sync_minutes = 0")
+    assert git_jobs.queue_auto_sync() == []
+
+
+def test_the_old_repository_moves_to_its_new_folder(repos_root, repo, tmp_path, monkeypatch):
+    old = tmp_path / "git"
+    old.mkdir()
+    git(tmp_path, "clone", "--branch", "main", str(repo[0]), str(old))
+    config = tmp_path / "git_config.json"
+    config.write_text('{"repo_url": "https://git.example.com/net/Ansible-Roles.git", "branch": "main", '
+                      '"token_encrypted": "", "auto_sync_minutes": 15}')
+    monkeypatch.setattr(git_repos, "GIT_DIR", str(old))
+    monkeypatch.setattr(git_repos, "GIT_CONFIG_FILE", str(config))
+    monkeypatch.setattr(git_sync, "GIT_CONFIG_FILE", str(config))
+    execute("INSERT INTO playbook_templates (name, playbook_path) VALUES ('move-test', 'git/play.yml')")
     try:
-        job_id = git_jobs.queue_auto_sync()
-        assert job_id and git_jobs.queue_auto_sync() is None
-        assert execute("SELECT user_id, variables FROM history_jobs WHERE job_id = %s", (job_id,))[0][0] == \
-            ("scheduler", '{"trigger": "automatic"}')
-        execute("UPDATE history_jobs SET status = 'completed', started_at = NOW() - INTERVAL 30 MINUTE WHERE job_id = %s", (job_id,))
-        assert git_jobs.queue_auto_sync() is None
-        execute("UPDATE history_jobs SET started_at = NOW() - INTERVAL 61 MINUTE WHERE job_id = %s", (job_id,))
-        assert git_jobs.queue_auto_sync() not in (None, job_id)
-        execute("DELETE FROM history_jobs WHERE job_type = 'git'")
-        config["auto_sync_minutes"] = 0
-        assert git_jobs.queue_auto_sync() is None
+        git_repos.migrate_git_layout()
+        assert list(execute("SELECT name, repo_url, auto_sync_minutes FROM git_repos")[0]) == \
+            [("ansible-roles", "https://git.example.com/net/Ansible-Roles.git", 15)]
+        assert (repos_root / "git-ansible-roles" / "play.yml").read_text() == "stable"
+        assert (repos_root / "git-ansible-roles" / ".git").is_dir()
+        assert old.is_dir() and os.listdir(old) == []
+        assert list(execute("SELECT playbook_path FROM playbook_templates WHERE name = 'move-test'")[0]) == \
+            [("git-ansible-roles/play.yml",)]
+        assert not config.exists() and (tmp_path / "git_config.json.migrated").exists()
+        assert paths.resolve_repo_path("git/play.yml", str(tmp_path))[1] == str(repos_root / "git-ansible-roles" / "play.yml")
+        # a second start changes nothing
+        git_repos.migrate_git_layout()
+        assert len(execute("SELECT name FROM git_repos")[0]) == 1
     finally:
-        execute("DELETE FROM history_jobs WHERE job_type = 'git'")
+        execute("DELETE FROM playbook_templates WHERE name = 'move-test'")
 
 
 def test_update_job_shows_each_item_and_the_failures(monkeypatch):

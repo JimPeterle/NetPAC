@@ -9,7 +9,7 @@ def empty_ldap_config():
 
     return {"server_url": "", "start_tls": False, "verify_cert": True, "ca_cert": "", "bind_dn": "", "base_dn": "",
             "user_filter": LDAP_DEFAULT_FILTER, "admin_group": "", "operator_group": "", "login_group": "",
-            "timeout": 5, "password_set": False}
+            "timeout": 5, "lock_disabled_users": True, "password_set": False}
 
 
 def check_ldap_config(config):
@@ -83,6 +83,7 @@ def read_ldap_form(form):
     config["user_filter"] = config["user_filter"] or LDAP_DEFAULT_FILTER
     config["start_tls"] = form.get("start_tls") == "on"
     config["verify_cert"] = form.get("verify_cert") == "on"
+    config["lock_disabled_users"] = form.get("lock_disabled_users") == "on"
     config["ca_cert"] = form.get("ca_cert", "").strip()
     if len(config["ca_cert"]) > MAX_CA_CERT:
         return config, "The CA certificate is too long"
@@ -93,3 +94,37 @@ def read_ldap_form(form):
     except ValueError:
         return config, "The timeout must be a number"
     return config, check_ldap_config(config)
+
+
+# Active Directory: bit 2 of userAccountControl marks a disabled account
+AD_ACCOUNT_DISABLED = 0x2
+
+# Lock reasons start with this, so only locks of the directory check are lifted by it
+LDAP_LOCK_PREFIX = "LDAP: "
+
+LOCK_REASONS = {
+    "missing": LDAP_LOCK_PREFIX + "no longer in the directory",
+    "disabled": LDAP_LOCK_PREFIX + "disabled in the directory",
+    "not_in_group": LDAP_LOCK_PREFIX + "not in the login group",
+}
+
+
+def directory_state(config, entries):
+    """The state of a NetPAC user in the directory from its search results [{'groups', 'uac'}].
+
+    'active', 'missing', 'disabled', 'not_in_group' or 'unclear' (more than one entry: nothing is changed).
+    """
+
+    if not entries:
+        return "missing"
+    if len(entries) > 1:
+        return "unclear"
+    entry = entries[0]
+    try:
+        if int(entry.get("uac") or 0) & AD_ACCOUNT_DISABLED:
+            return "disabled"
+    except (TypeError, ValueError):
+        pass
+    allowed, _ = role_from_groups(config, entry.get("groups") or [])
+    return "active" if allowed else "not_in_group"
+

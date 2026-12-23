@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import time
+from urllib.parse import urlsplit
 
 from netpacapp.core.config import STATE_DIR, config_path
 from netpacapp.core.environment import tool_env
@@ -34,6 +35,23 @@ def build_git_env(token: str) -> dict:
         basic = base64.b64encode(f"oauth2:{token}".encode()).decode()
         env['GIT_CONFIG_COUNT'] = '1'
         env['GIT_CONFIG_KEY_0'] = 'http.extraHeader'
+        env['GIT_CONFIG_VALUE_0'] = f"Authorization: Basic {basic}"
+    return env
+
+
+def build_galaxy_env(token, repo_url):
+    """Environment for ansible-galaxy: the token only goes to the server of the repository.
+
+    ansible-galaxy clones roles and collections from Git URLs with git; the header is limited to URLs that start with
+    the repository's https://server/, so Galaxy, GitHub or any other server in requirements.yml never sees it.
+    """
+
+    env = tool_env(GIT_TERMINAL_PROMPT='0')
+    parts = urlsplit(repo_url or "")
+    if token and parts.scheme == "https" and parts.hostname:
+        basic = base64.b64encode(f"oauth2:{token}".encode()).decode()
+        env['GIT_CONFIG_COUNT'] = '1'
+        env['GIT_CONFIG_KEY_0'] = f"http.https://{parts.netloc.rsplit('@', 1)[-1]}/.extraHeader"
         env['GIT_CONFIG_VALUE_0'] = f"Authorization: Basic {basic}"
     return env
 

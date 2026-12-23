@@ -5,6 +5,7 @@ these tests only run with NETPAC_TEST_PAGES=1.
 """
 
 import http.server
+import io
 import json
 import os
 import re
@@ -25,20 +26,21 @@ if os.environ.get("NETPAC_TEST_PAGES") != "1":
 import netpac
 from netpacapp.core.config import APP_VERSION, PLAYBOOKS_DIR, SCRIPTS_DIR
 from netpacapp.core.crypto import encryption
+from netpacapp.core import paths
 from netpacapp.core.db import get_db, set_app_setting
-from netpacapp.services import git_sync, job_secrets
+from netpacapp.services import job_secrets
 from netpacapp.services.housekeeping import cleanup_job_history, get_history_retention_days
 from netpacapp.services.job_queue import resolve_job_hosts
+from netpacapp.services.ldap_users import check_ldap_users
 from netpacapp.services.netbox import load_inventory_vars
 from netpacapp.services.scheduling import load_jobs_from_db, trigger_schedule_job
 from netpacapp.services.templates import build_template_job
 from netpacapp.services.workflows import advance_workflows, cancel_workflow_run, save_workflow, start_workflow
 from netpacapp.web.auth import auth_fingerprint, load_auth_row
-from netpacapp.web import ldap_login
+from netpacapp.services import ldap_directory as ldap_login
 from netpacapp.web.extensions import limiter
 from netpacapp.web.views import login
 from netpacapp.web.views import metrics as metrics_view
-from netpacapp.web.views import settings as settings_view
 from netpacapp.web.views.playbooks import graph_file_name
 
 LOG_FILE = Path("/var/log/netpac/netpac.log")
@@ -135,7 +137,7 @@ def log_in(client, username):
     conn = get_db()
     try:
         with conn.cursor() as cur:
-            password_hash, totp_secret, _ = load_auth_row(cur, username)
+            password_hash, totp_secret = load_auth_row(cur, username)[:2]
     finally:
         conn.close()
     with client.session_transaction() as session:
@@ -362,33 +364,123 @@ def test_ldap_login_creates_the_account_with_the_role_of_its_groups(client, monk
         execute("DELETE FROM user WHERE name IN ('rittersporn', 'yennefer')")
 
 
-def test_git_sync_runs_as_a_job_in_the_history(client, monkeypatch, tmp_path):
-    config = tmp_path / "git_config.json"
-    for module in (settings_view, git_sync):
-        monkeypatch.setattr(module, "GIT_CONFIG_FILE", str(config))
+@pytest.fixture
+def repos_root(tmp_path, monkeypatch):
+    root = tmp_path / "repos"
+    root.mkdir()
+    monkeypatch.setattr(paths, "REPOS_ROOT", str(root))
+    yield root
+    execute("DELETE FROM git_repos")
+    execute("DELETE FROM history_jobs WHERE job_type = 'git'")
+
+
+GIT_FORM = {"repo_url": "https://git.example.com/net/Ansible-Roles.git", "branch": "main", "auto_sync_minutes": "15"}
+
+
+def test_git_repositories_are_added_and_synced_as_jobs(client, repos_root):
+    assert "Add repository" in log_in(client, "admin").get("/settings?tab=git").data.decode()
+    assert "git-" in client.get("/settings/git/new").data.decode()
+
+    response = post(client, "/settings/git/new", {**GIT_FORM, "name": ""})
+    assert response.status_code == 302
+    assert list(execute_rows("SELECT name, auto_sync_minutes FROM git_repos")) == [("ansible-roles", 15)]
+    first_job = execute_rows("SELECT job_id, script_name FROM history_jobs WHERE job_type = 'git'")
+    assert [row[1] for row in first_job] == ["Git sync: ansible-roles"]
+
+    # names are checked: taken, invalid or a folder that exists
+    for name in ("ansible-roles", "Bad_Name", "-x"):
+        post(client, "/settings/git/new", {**GIT_FORM, "name": name})
+    (repos_root / "git-taken").mkdir()
+    post(client, "/settings/git/new", {**GIT_FORM, "name": "taken"})
+    post(client, "/settings/git/new", {**GIT_FORM, "name": "team-b", "auto_sync_minutes": "7"})
+    assert [row[0] for row in execute_rows("SELECT name FROM git_repos ORDER BY name")] == ["ansible-roles"]
+
+    post(client, "/settings/git/new", {**GIT_FORM, "name": "team-b", "branch": "dev"})
+    page = log_in(client, "admin").get("/settings?tab=git").data.decode()
+    assert "ansible-roles" in page and "team-b" in page and "git-team-b/" in page
+
+    # Sync on the code page: one job per repository, the waiting one is reused
+    response = post(client, "/scripts/sync")
+    assert location_path(response) == "/history"
+    assert sorted(row[0] for row in execute_rows("SELECT script_name FROM history_jobs WHERE job_type = 'git'")) == \
+        ["Git sync: ansible-roles", "Git sync: team-b"]
+
+    response = post(client, "/settings/git/team-b/sync")
+    job_path = location_path(response)
+    assert job_path.startswith("/history/")
+    page = log_in(client, "admin").get(job_path).data.decode()
+    assert "Git Sync Output" in page and "Started by hand" in page
+
+    # Edit keeps the name; the interval is checked
+    post(client, "/settings/git/team-b/edit", {**GIT_FORM, "branch": "release", "auto_sync_minutes": "7"})
+    post(client, "/settings/git/team-b/edit", {**GIT_FORM, "branch": "release", "auto_sync_minutes": "60", "name": "other"})
+    assert list(execute_rows("SELECT name, branch, auto_sync_minutes FROM git_repos WHERE name = 'team-b'")) == \
+        [("team-b", "release", 60)]
+
+
+def test_git_repository_delete_waits_for_its_sync_and_removes_the_folder(client, repos_root):
+    post(client, "/settings/git/new", {**GIT_FORM, "name": "roles"})
+    (repos_root / "git-roles").mkdir()
+    (repos_root / "git-roles" / "play.yml").write_text("")
+    execute("INSERT INTO playbook_templates (name, playbook_path) VALUES ('repo-use', 'git-roles/play.yml')")
     try:
-        post(client, "/settings/git", {"repo_url": "https://git.example.com/a.git", "branch": "main", "auto_sync_minutes": "15"})
-        assert json.loads(config.read_text())["auto_sync_minutes"] == 15
-        post(client, "/settings/git", {"repo_url": "https://git.example.com/a.git", "branch": "main", "auto_sync_minutes": "7"})
-        assert json.loads(config.read_text())["auto_sync_minutes"] == 15
-
-        response = post(client, "/scripts/sync")
-        job_path = location_path(response)
-        assert response.status_code == 302 and job_path.startswith("/history/")
-        assert location_path(post(client, "/scripts/sync")) == job_path
-        job_id = int(job_path.rsplit("/", 1)[1])
-        assert list(execute_rows("SELECT script_name, job_type, status, user_id FROM history_jobs WHERE job_id = %s", (job_id,))) == \
-            [("Git sync", "git", "planned", "admin")]
-
-        page = log_in(client, "admin").get(job_path).data.decode()
-        assert "Git Sync Output" in page and "Started by hand" in page
-        assert f"#{job_id}" in log_in(client, "admin").get("/history?mode=git").data.decode()
-        assert f"#{job_id}" not in log_in(client, "admin").get("/history?mode=python").data.decode()
-        settings_page = log_in(client, "admin").get("/settings?tab=git").data.decode()
-        assert "Every 15 minutes" in settings_page and f"job #{job_id}" in settings_page
-        assert log_in(client, "admin").get("/dashboard").status_code == 200
+        assert 'data-templates="1"' in log_in(client, "admin").get("/settings?tab=git").data.decode()
+        post(client, "/settings/git/roles/delete")
+        assert execute_rows("SELECT name FROM git_repos")
+        execute("UPDATE history_jobs SET status = 'completed' WHERE job_type = 'git'")
+        post(client, "/settings/git/roles/delete")
+        assert not execute_rows("SELECT name FROM git_repos")
+        assert not (repos_root / "git-roles").exists()
     finally:
-        execute("DELETE FROM history_jobs WHERE job_type = 'git'")
+        execute("DELETE FROM playbook_templates WHERE name = 'repo-use'")
+
+
+def test_ldap_check_locks_users_the_directory_no_longer_allows(client, monkeypatch):
+    directory = ldap_directory()
+    monkeypatch.setattr(ldap_login, "ldap3_module", lambda: ldap_fake.make_module(directory))
+    post(client, "/settings/ldap", {**LDAP_FORM, "lock_disabled_users": "on"})
+    execute("INSERT INTO user (name, method, role) VALUES ('rittersporn', 'ldap', 'operator'), ('yennefer', 'ldap', 'viewer')")
+    yennefer = "CN=Yennefer,OU=Users,DC=example,DC=com"
+    session_client = netpac.app.test_client()
+
+    def locked():
+        return dict(execute_rows("SELECT name, locked_reason FROM user WHERE name IN ('rittersporn', 'yennefer')"))
+
+    try:
+        assert log_in(session_client, "yennefer").get("/dashboard").status_code == 200
+        assert check_ldap_users()["locked"] == [] and locked() == {"rittersporn": None, "yennefer": None}
+
+        # disabled in AD: locked, the open session ends
+        directory.users[yennefer] = ("keinemachtnilfgard", "yennefer", [], 514)
+        assert check_ldap_users()["locked"] == ["yennefer"]
+        assert locked()["yennefer"] == "LDAP: disabled in the directory"
+        assert location_path(session_client.get("/dashboard")) == "/"
+        assert 'title="LDAP: disabled in the directory">Locked</span>' in log_in(client, "admin").get("/settings?tab=users").data.decode()
+
+        # an outage or a search that finds nobody changes nothing
+        monkeypatch.setattr(ldap_login, "ldap3_module", lambda: ldap_fake.make_module(ldap_fake.Directory({})))
+        result = check_ldap_users()
+        assert "Not a single LDAP user" in result["error"] and locked()["rittersporn"] is None
+        post(client, "/settings/ldap", {**LDAP_FORM, "bind_password": "wrong", "lock_disabled_users": "on"})
+        assert check_ldap_users()["error"] and locked()["rittersporn"] is None
+        post(client, "/settings/ldap", {**LDAP_FORM, "lock_disabled_users": "on"})
+        monkeypatch.setattr(ldap_login, "ldap3_module", lambda: ldap_fake.make_module(directory))
+
+        # removed from AD, then back: locked, then unlocked again
+        del directory.users[yennefer]
+        assert check_ldap_users()["locked"] == ["yennefer"] and locked()["yennefer"] == "LDAP: no longer in the directory"
+        directory.users[yennefer] = ("keinemachtnilfgard", "yennefer", [])
+        assert check_ldap_users()["unlocked"] == ["yennefer"] and locked()["yennefer"] is None
+
+        # switching the check off lifts its locks
+        directory.users[yennefer] = ("keinemachtnilfgard", "yennefer", [], 514)
+        assert location_path(post(client, "/settings/ldap/check")) == "/settings"
+        assert locked()["yennefer"]
+        post(client, "/settings/ldap", {**LDAP_FORM, "bind_password": ""})
+        assert locked()["yennefer"] is None and check_ldap_users() is None
+    finally:
+        post(client, "/settings/ldap/delete")
+        execute("DELETE FROM user WHERE name IN ('rittersporn', 'yennefer')")
 
 
 @pytest.mark.parametrize("path, name", [("/venv/update_all", "Update Python packages"),
@@ -946,20 +1038,18 @@ def test_logout_ends_a_copied_session(client):
     assert other.get("/dashboard").status_code == 200
 
 
-def test_git_token_is_only_kept_for_its_server(client, monkeypatch, tmp_path):
-    config = tmp_path / "git_config.json"
-    for module in (settings_view, git_sync):
-        monkeypatch.setattr(module, "GIT_CONFIG_FILE", str(config))
-    form = {"repo_url": "https://git.example.com/a.git", "branch": "main"}
-    post(client, "/settings/git", {**form, "access_token": "token"})
-    stored = json.loads(config.read_text())["token_encrypted"]
+def test_git_token_is_only_kept_for_its_server(client, repos_root):
+    query = "SELECT token_encrypted, repo_url FROM git_repos WHERE name = 'a'"
+    post(client, "/settings/git/new", {**GIT_FORM, "repo_url": "https://git.example.com/a.git", "name": "a",
+                                       "access_token": "token"})
+    stored = execute_rows(query)[0][0]
     assert stored
-    post(client, "/settings/git", {**form, "repo_url": "https://git.example.com/b.git"})
-    assert json.loads(config.read_text())["token_encrypted"] == stored
-    post(client, "/settings/git", {**form, "repo_url": "https://user:pw@git.example.com/a.git"})
-    assert json.loads(config.read_text())["repo_url"] == "https://git.example.com/b.git"
-    post(client, "/settings/git", {**form, "repo_url": "https://other.example.com/a.git"})
-    assert json.loads(config.read_text())["token_encrypted"] == ""
+    post(client, "/settings/git/a/edit", {**GIT_FORM, "repo_url": "https://git.example.com/b.git"})
+    assert execute_rows(query)[0] == (stored, "https://git.example.com/b.git")
+    post(client, "/settings/git/a/edit", {**GIT_FORM, "repo_url": "https://user:pw@git.example.com/a.git"})
+    assert execute_rows(query)[0][1] == "https://git.example.com/b.git"
+    post(client, "/settings/git/a/edit", {**GIT_FORM, "repo_url": "https://other.example.com/a.git"})
+    assert execute_rows(query)[0][0] is None
 
 
 def test_notification_credentials_are_only_kept_for_their_server(client):
@@ -1323,3 +1413,37 @@ def test_new_design_edits_a_group_with_its_hosts(preview, data):
 
     page = log_in(preview, "vera").get(f"/group/{data['group']}")
     assert location_path(page) == f"/hosts/{data['group']}", "viewers see the hosts of the group"
+
+
+def test_inventory_import_shows_a_preview_and_then_imports(client):
+    ini = (b"[ios]\nimp-sw[1:2] ansible_host=10.0.0.1\n[ios:vars]\nansible_network_os=cisco.ios\n"
+           b"[core:children]\nios\n")
+    execute("INSERT INTO hosts (hostname, type, host_vars) VALUES ('imp-sw1', 'netpac', 'keep: 1\n')")
+    try:
+        assert "Inventory file" in log_in(client, "admin").get("/hosts/import").data.decode()
+        page = post(client, "/hosts/import", {"inventory": (io.BytesIO(ini), "hosts.ini"), "action": "preview"}).data.decode()
+        assert "Preview" in page and "imp-sw2" in page and "Import now" in page
+        assert not execute_rows("SELECT hostname FROM hosts WHERE hostname = 'imp-sw2'")
+
+        data = re.search(r'name="data" value="([^"]+)"', page).group(1)
+        page = post(client, "/hosts/import", {"filename": "hosts.ini", "data": data, "action": "import",
+                                              "update_existing": "on"}).data.decode()
+        assert "Imported" in page
+        assert [row[0] for row in execute_rows("SELECT hostname FROM hosts WHERE hostname LIKE 'imp-sw%%' ORDER BY 1")] == \
+            ["imp-sw1", "imp-sw2"]
+        assert execute_rows("SELECT host_vars FROM hosts WHERE hostname = 'imp-sw1'")[0][0] == \
+            "keep: 1\nansible_host: 10.0.0.1\n"
+        assert execute_rows("SELECT ansible_vars FROM host_groups WHERE name = 'ios'")[0][0] == "ansible_network_os=cisco.ios"
+        assert sorted(execute_rows("""
+            SELECT g.name, h.hostname FROM host_group_membership m JOIN hosts h ON h.host_id = m.host_id
+            JOIN host_groups g ON g.group_id = m.group_id WHERE h.hostname LIKE 'imp-sw%%'""")) == \
+            [("core", "imp-sw1"), ("core", "imp-sw2"), ("ios", "imp-sw1"), ("ios", "imp-sw2")]
+
+        # a host may not get the name of a group
+        page = post(client, "/hosts/import", {"inventory": (io.BytesIO(b"core\n"), "hosts.ini"), "action": "import"}).data.decode()
+        assert "Can&#39;t be imported" in page or "Can't be imported" in page
+        assert not execute_rows("SELECT hostname FROM hosts WHERE hostname = 'core'")
+    finally:
+        execute("DELETE FROM hosts WHERE hostname LIKE 'imp-sw%%'")
+        execute("DELETE FROM host_groups WHERE name IN ('ios', 'core')")
+

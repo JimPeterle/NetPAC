@@ -1,5 +1,8 @@
 """Hosts: list, hosts of a group, host page with variables, add, edit, bulk edit, enable/disable, delete, NetBox sync."""
 
+import base64
+import binascii
+
 import pymysql
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -9,6 +12,8 @@ from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.core.validation import validate_hostname
 from netpacapp.services.host_vars import group_vars, host_vars_text, load_host_vars, merge_vars, parse_host_vars, show_value
+from netpacapp.services.inventory_import import import_inventory
+from netpacapp.services.inventory_parse import MAX_UPLOAD_BYTES, InventoryError, read_inventory
 from netpacapp.services.netbox import NETBOX_SYNC_LOCK, NetBoxSaveError, load_netbox_settings, sync_netbox
 from netpacapp.services.netbox_sync import NetBoxError, load_data, netbox_vars, parse_platform_map
 from netpacapp.services.scheduling import register_schedules_again
@@ -372,6 +377,64 @@ def index():
 
     return render_template("hosts.html", hosts=all_hosts, host_groups=host_groups, available_groups=available_groups,
                            usage=usage, **host_page_netbox(all_hosts))
+
+
+@bp.route("/hosts/import", methods=["GET", "POST"])
+@login_required
+@role_required("operator")
+def import_hosts():
+    """Imports an Ansible inventory (INI, YAML or ZIP with group_vars/host_vars): first a preview, then the import."""
+
+    if request.method == "GET":
+        return render_template("hosts_import.html", max_mb=MAX_UPLOAD_BYTES // 1024 // 1024)
+
+    upload = request.files.get("inventory")
+    if upload and upload.filename:
+        filename = upload.filename
+        data = upload.read(MAX_UPLOAD_BYTES + 1)
+    else:
+        # the preview page sends the file back for the import
+        filename = request.form.get("filename", "")
+        try:
+            data = base64.b64decode(request.form.get("data", ""), validate=True)
+        except (binascii.Error, ValueError):
+            data = b""
+    update_existing = request.form.get("update_existing") == "on"
+    do_import = request.form.get("action") == "import"
+    if not data:
+        flash("Choose an inventory file", "warning")
+        return redirect(url_for("hosts.import_hosts"))
+
+    try:
+        inventory = read_inventory(data, filename)
+    except InventoryError as e:
+        flash(f"The inventory can't be imported: {e}", "danger")
+        return redirect(url_for("hosts.import_hosts"))
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        report = import_inventory(cur, inventory, update_existing)
+        if do_import and not report["errors"]:
+            conn.commit()
+        else:
+            conn.rollback()
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"Inventory import failed: {e}")
+        flash("The inventory could not be imported (details in netpac.log)", "danger")
+        return redirect(url_for("hosts.import_hosts"))
+    finally:
+        cur.close()
+        conn.close()
+
+    if do_import and not report["errors"]:
+        audit("hosts.import", filename, f"{len(report['hosts_new'])} new and {len(report['hosts_updated'])} updated host(s), "
+              f"{len(report['groups_new'])} new group(s), {report['memberships']} membership(s)")
+        logger.info(f"Inventory '{sanitize_log(filename)}' imported by {current_user.id}")
+    return render_template("hosts_import.html", max_mb=MAX_UPLOAD_BYTES // 1024 // 1024, report=report,
+                           imported=do_import and not report["errors"], filename=filename,
+                           data=base64.b64encode(data).decode(), update_existing=update_existing)
 
 
 @bp.route("/hosts", methods=["POST"])

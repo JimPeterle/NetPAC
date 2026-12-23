@@ -1,6 +1,7 @@
 import pytest
 
-from netpacapp.core.ldap_rules import LDAP_DEFAULT_FILTER, dn_key, read_ldap_form, role_from_groups, user_filter_for
+from netpacapp.core.ldap_rules import (LDAP_DEFAULT_FILTER, LOCK_REASONS, directory_state, dn_key, read_ldap_form, role_from_groups,
+                                       user_filter_for)
 from netpacapp.core.usernames import match_directory_name
 
 ADMINS = "CN=NetPAC Admins,OU=Groups,DC=example,DC=com"
@@ -81,3 +82,33 @@ def test_ldap_accounts_match_like_radius_accounts():
     assert match_directory_name("EXAMPLE\\jan", accounts, "ldap") == ("EXAMPLE\\jan", "jan")
     # a RADIUS account with the same short name is a different login method
     assert match_directory_name("olga@example.com", accounts, "ldap") == ("olga@example.com", None)
+
+
+@pytest.mark.parametrize("entries, expected", [
+    ([], "missing"),
+    ([{"groups": [], "uac": 512}], "active"),
+    ([{"groups": [], "uac": 514}], "disabled"),
+    ([{"groups": [], "uac": "514"}], "disabled"),
+    ([{"groups": [], "uac": None}], "active"),
+    ([{"groups": []}, {"groups": []}], "unclear"),
+])
+def test_directory_state_without_login_group(entries, expected):
+    assert directory_state({}, entries) == expected
+
+
+def test_directory_state_with_login_group():
+    config = {"login_group": USERS}
+    assert directory_state(config, [{"groups": [USERS], "uac": 512}]) == "active"
+    assert directory_state(config, [{"groups": [OPERATORS], "uac": 512}]) == "not_in_group"
+    # disabled wins over the group
+    assert directory_state(config, [{"groups": [USERS], "uac": 2}]) == "disabled"
+
+
+def test_lock_reasons_are_marked_as_coming_from_the_check():
+    assert all(reason.startswith("LDAP: ") for reason in LOCK_REASONS.values())
+
+
+def test_the_form_reads_the_user_check():
+    assert read_ldap_form({**FORM, "lock_disabled_users": "on"})[0]["lock_disabled_users"] is True
+    assert read_ldap_form(FORM)[0]["lock_disabled_users"] is False
+

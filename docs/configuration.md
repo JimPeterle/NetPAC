@@ -57,6 +57,15 @@ Admin, operator group → Operator, everyone else → Viewer), and a role change
 login. Only direct memberships count, not nested groups. When the groups lower a role, the user's schedules are
 paused and API tokens deleted, as with a role change by an admin.
 
+**Locking disabled users:** with **Lock users that are disabled or removed in the directory** (on by default),
+the scheduler looks up every LDAP user with the bind account every 15 minutes. A user that is disabled in Active
+Directory, no longer found or no longer in the login group is locked: open sessions end at the next click, API
+tokens are refused and the user's schedules are paused. The user list under **Settings → Users** marks them as
+**Locked**. As soon as the directory allows the user again (or the user logs in successfully), the lock is lifted;
+paused schedules stay paused until an operator activates them. When the bind account can't log in, a search fails
+or not a single user is found (for example after a wrong base DN), nobody is locked. **Check now** runs the check
+right away, and switching the option off lifts all locks it set.
+
 Names are matched like RADIUS names: `JAN` is the account `jan`. A name that belongs to a local or RADIUS account
 can't log in via LDAP. LDAP needs the package `python3-ldap3`; `setup.sh`, `netpac update` and the Docker image
 install it.
@@ -67,7 +76,7 @@ Every user has one of three roles:
 
 | Role | Permissions |
 |---|---|
-| **Admin** | Everything, including Settings (users and roles, RADIUS, LDAP, notifications, Git repository, SSL, backups, logs, audit log) and Health |
+| **Admin** | Everything, including Settings (users and roles, RADIUS, LDAP, notifications, Git repositories, SSL, backups, logs, audit log) and Health |
 | **Operator** | Everything except Settings and Health: run scripts and playbooks, manage hosts, groups, templates, schedules, secrets, Python packages and Ansible collections |
 | **Viewer** | View only: hosts, scripts, playbooks, templates, schedules, job history and the list of secrets — no changes |
 
@@ -95,6 +104,26 @@ hostname — with its variables in YAML, so lists and nested values are possible
 for config templates), and a table of the **effective variables**: what Ansible finally gets for the
 host and where each value comes from. Variables of a host override those of its groups. The host list can be searched and filtered by status; several hosts can
 be edited at once. A label shows where a host comes from: **NetPAC** (created here) or **NetBox**.
+
+### Importing an Ansible inventory
+
+**Hosts → Import** reads an existing Ansible inventory: an INI or YAML file (`hosts.ini`, `inventory.yml`), or a
+ZIP of the inventory folder with `group_vars/` and `host_vars/` (files or folders per group or host). Operators see
+a **preview** first: new and existing hosts and groups and everything to check. Nothing is saved before
+**Import now**.
+
+- Host ranges such as `sw[01:24].lab` become single hosts; host and group variables are taken over.
+- NetPAC has no nested groups: a child group stays a group, and its hosts are also added to every parent group,
+  so a job for the parent still reaches them.
+- Variables of `all` go to the group `all_vars`, which gets every imported host.
+- Group names with other characters than letters, digits and `_` are changed (`core-switches` → `core_switches`).
+- Values and files encrypted with Ansible Vault are skipped — enter them as secrets.
+- Group variables are stored as `name=value`: text that looks like a number (`port: "22"`) becomes a number, text
+  with line breaks is skipped. The preview lists such cases.
+- Existing hosts and groups keep their variables unless **Update the variables of hosts and groups that exist
+  already** is ticked; then imported values win and the others stay. Hosts from NetBox keep theirs. Group
+  memberships are only added; nothing is deleted.
+- A host can't get the name of a group (or the other way round); the import then stops without saving.
 
 ## NetBox inventory
 
@@ -300,22 +329,51 @@ if path := os.environ.get("NETPAC_OUTPUT_FILE"):
 
 ## Git sync
 
-Scripts and playbooks can be synced from a Git repository. An admin sets repository, branch and
-access token under **Settings → Git**; operators start the sync with the **Sync** button on the Code page,
-admins also with **Sync now** in the settings. Scripts and playbooks share the same repository.
+Scripts and playbooks can be synced from one or more Git repositories. An admin adds them under
+**Settings → Git → Add repository** with URL, branch, access token and automatic sync. Scripts and playbooks
+share the repositories.
 
-Every sync runs as a job named **Git sync** and shows up in the History (filter **Git**), with the commit before
-and after and the new commits. The executor runs it, so a sync never runs twice at the same time: a second click
-while one waits or runs opens the waiting one.
+Every repository has a **name**: lower case letters, digits and `-`, at most 40 characters. It is suggested from the
+last part of the URL (`…/ansible-roles.git` → `ansible-roles`). The repository is checked out to
+`/var/lib/netpac/repos/git-<name>` and shows up on the Code page as the folder `git-<name>`; templates and schedules
+use paths like `git-ansible-roles/site.yml`. The name can't change later, because those paths contain it.
 
-**Automatic sync** under **Settings → Git** syncs every 15 or 30 minutes, every hour, every 6 hours or once a day.
-The scheduler queues it when the last sync started longer ago than the interval; these jobs have the user
+Operators sync all repositories with the **Sync** button on the Code page; admins sync one with **Sync now** in the
+settings. Every sync runs as a job named **Git sync: &lt;name&gt;** and shows up in the History (filter **Git**), with
+the commit before and after and the new commits. Two repositories can sync at the same time, one repository never
+twice: a second click while its sync waits or runs opens the waiting one.
+
+**Automatic sync** syncs a repository every 15 or 30 minutes, every hour, every 6 hours or once a day.
+The scheduler queues it when its last sync started longer ago than the interval; these jobs have the user
 `scheduler`. Only failed syncs trigger the notification rules, so a rule for all jobs doesn't send a message
 every 15 minutes.
+
+**Requirements** (off by default, **Install requirements after each sync** in the repository settings): after each
+sync NetPAC installs `collections/requirements.yml`, `roles/requirements.yml` and a `requirements.yml` at the top of
+the repository with `ansible-galaxy`, like AWX does for projects.
+
+- Every repository gets folders of its own (`/var/lib/netpac/repos/.requirements/git-<name>`). Its playbooks find
+  these collections and roles first, then the ones installed under **Ansible Collections**; playbooks of other
+  repositories don't see them. So one repository can't replace a collection that others use.
+- A file is only installed again when it changed. The output is part of the sync job; a failed install makes the
+  job fail and is tried again with the next sync.
+- Roles and collections from Git URLs on the repository's own server get its access token, limited to that server
+  (`https://server/`). Galaxy, GitHub or any other server in the file never get it; private repositories there need
+  access for the NetPAC user (e.g. an SSH key).
+- Everyone who can push to the repository decides what is installed and run. Switch it on only for repositories you
+  trust as much as the playbooks in them.
+
+**Deleting** a repository removes its folder and its installed requirements. The dialog says how many templates and schedules use its files; they
+stop working until they point to other files. A repository can't be deleted while its sync waits or runs.
 
 A sync sets the checkout to exactly the state of the branch on the server, also after choosing another branch or
 after a force push. Files you changed directly on the server are kept; if the sync would overwrite one of them, it
 stops with an error. Don't commit in the checkout on the server: such commits are dropped by the next sync.
+
+**Update from older versions:** NetPAC had one repository in `/var/lib/netpac/git`. At the first start after the
+update it becomes a repository named after its URL: the files move to `/var/lib/netpac/repos/git-<name>`, and
+templates and schedules change from `git/…` to `git-<name>/…`. Older paths such as `git/site.yml` in the history
+still open the moved files. `netpac update` creates `/var/lib/netpac/repos`; with Docker the container does.
 
 The repository URL must not contain a user name or password; the access token has its own field and is stored encrypted.
 

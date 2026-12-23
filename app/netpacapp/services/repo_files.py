@@ -1,10 +1,9 @@
-"""Lists the files of the scripts and playbooks folders and of the Git checkout (no symlinks out, no .git)."""
+"""Lists the files of the scripts and playbooks folders and of the Git checkouts (no symlinks out, no .git)."""
 
 import os
 from datetime import datetime
 
-from netpacapp.core.config import GIT_DIR
-from netpacapp.core.paths import is_in_git_metadata, is_safe_path
+from netpacapp.core.paths import is_in_git_metadata, is_safe_path, repo_folders, resolve_repo_path
 
 
 def is_listable(path, base_dir):
@@ -15,12 +14,10 @@ def is_listable(path, base_dir):
 
 
 def list_repo_files(local_dir, extensions):
-    """Lists all matching files of a folder and the Git checkout (prefixed 'git/')."""
+    """Lists all matching files of a folder and of the Git checkouts (prefixed 'git-<name>/')."""
 
     result = []
-    roots = [(local_dir, "")]
-    if os.path.exists(GIT_DIR):
-        roots.append((GIT_DIR, "git/"))
+    roots = [(local_dir, "")] + [(path, name + "/") for name, path in repo_folders()]
 
     for base, prefix in roots:
         for root, dirs, files in os.walk(base):
@@ -62,8 +59,9 @@ def repo_file_entries(local_dir, extensions):
 
     entries = []
     for rel in list_repo_files(local_dir, extensions):
-        full = os.path.join(GIT_DIR, rel[4:]) if rel.startswith("git/") else os.path.join(local_dir, rel)
-        entries.append(file_entry(full, rel, rel))
+        full = resolve_repo_path(rel, local_dir)[1]
+        if full:
+            entries.append(file_entry(full, rel, rel))
     return entries
 
 
@@ -79,3 +77,10 @@ def list_dir_entries(target, subpath, base_dir, extensions):
             continue
         entries.append(file_entry(full, name, os.path.join(subpath, name) if subpath else name, extensions))
     return sort_entries(entries)
+
+
+def repo_folder_entries(extensions=None):
+    """The Git checkouts as folder entries for the top level of the file lists."""
+
+    return [dict(file_entry(path, name, name, extensions), repo=True) for name, path in repo_folders()]
+

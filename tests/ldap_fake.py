@@ -9,7 +9,7 @@ SERVICE_PASSWORD = "service-secret"
 
 
 class Directory:
-    """Users as {dn: (password, sAMAccountName, groups)}; records the filters it was searched with."""
+    """Users as {dn: (password, sAMAccountName, groups[, userAccountControl])}; records the filters it was searched with."""
 
     def __init__(self, users):
         self.users = users
@@ -31,7 +31,7 @@ class Server:
 
 
 def make_module(directory):
-    """Returns an object that works like the ldap3 module for ldap_login."""
+    """Returns an object that works like the ldap3 module for ldap_directory."""
 
     class Connection:
         def __init__(self, server, user=None, password=None, read_only=True, receive_timeout=None, raise_exceptions=False):
@@ -52,7 +52,8 @@ def make_module(directory):
             if self.user == SERVICE_DN and self.password == SERVICE_PASSWORD:
                 return True
             entry = directory.users.get(self.user)
-            if entry and self.password == entry[0]:
+            # like Active Directory, a disabled account (userAccountControl bit 2) can't bind
+            if entry and self.password == entry[0] and not (entry[3:] and entry[3] & 2):
                 return True
             self.result = {"description": "invalidCredentials"}
             return False
@@ -61,9 +62,9 @@ def make_module(directory):
             # like Active Directory, names are compared without upper and lower case
             directory.filters.append(search_filter)
             name = re.search(r"sAMAccountName=([^)]*)\)", search_filter).group(1)
-            self.response = [{"type": "searchResEntry", "dn": dn, "attributes": {"memberOf": groups}}
-                             for dn, (_, account, groups) in directory.users.items()
-                             if account.casefold() == name.casefold()]
+            self.response = [{"type": "searchResEntry", "dn": dn,
+                              "attributes": {"memberOf": entry[2], "userAccountControl": entry[3] if entry[3:] else 512}}
+                             for dn, entry in directory.users.items() if entry[1].casefold() == name.casefold()]
             self.response.append({"type": "searchResRef", "uri": ["ldap://other.example.com/"]})
             return True
 

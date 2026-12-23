@@ -9,13 +9,14 @@ from datetime import datetime
 from flask import Blueprint, render_template
 from flask_login import login_required
 
-from netpacapp.core.config import (DATA_DIR, GIT_DIR, PLAYBOOK_EXTENSIONS, PLAYBOOKS_DIR, SCRIPTS_DIR, VENV_DIR,
+from netpacapp.core.config import (DATA_DIR, PLAYBOOK_EXTENSIONS, PLAYBOOKS_DIR, SCRIPTS_DIR, VENV_DIR,
                                    db_database)
 from netpacapp.core.crypto import encryption
 from netpacapp.core.db import get_db
 from netpacapp.core.environment import ANSIBLE_GALAXY, tool_env
+from netpacapp.core.paths import REPO_PREFIX, REPOS_ROOT, repo_dir
 from netpacapp.services.executor import MAX_PARALLEL_JOBS
-from netpacapp.services.git_sync import load_git_config
+from netpacapp.services.git_repos import load_git_repos
 from netpacapp.services.heartbeat import HEARTBEAT_MAX_AGE, heartbeat_age, service_down_message
 from netpacapp.services.repo_files import list_repo_files
 from netpacapp.web.auth import role_required
@@ -138,7 +139,7 @@ def index():
         elif not os.access(folder, os.W_OK | os.X_OK):
             checks[key] = {'status': 'error', 'message': f"{folder} is not writable for the NetPAC user"}
         else:
-            count = len([f for f in list_repo_files(folder, extensions) if not f.startswith("git/")])
+            count = len([f for f in list_repo_files(folder, extensions) if not f.startswith(REPO_PREFIX)])
             checks[key] = {'status': 'ok', 'message': f"{folder} · {count} {'file' if count == 1 else 'files'}"}
 
     if not os.path.isdir(DATA_DIR):
@@ -148,17 +149,24 @@ def index():
     else:
         checks['data_dir'] = {'status': 'ok', 'message': f"{DATA_DIR} · data that scripts keep between runs (NETPAC_DATA_DIR)"}
 
-    git_config = load_git_config()
-    if not git_config.get("repo_url"):
+    repos = load_git_repos()
+    if not repos:
         checks['git'] = {'status': 'ok', 'message': "No repository configured"}
-    elif not os.path.isdir(os.path.join(GIT_DIR, ".git")):
-        checks['git'] = {'status': 'error', 'message': f"{git_config['repo_url']} is configured but not synced yet"}
+    elif not os.access(REPOS_ROOT, os.W_OK | os.X_OK):
+        checks['git'] = {'status': 'error', 'message': f"{REPOS_ROOT} is missing or not writable — run netpac update"}
     else:
-        marker = os.path.join(GIT_DIR, ".git", "FETCH_HEAD")
-        if not os.path.exists(marker):
-            marker = os.path.join(GIT_DIR, ".git", "HEAD")
-        synced = datetime.fromtimestamp(os.path.getmtime(marker)).strftime('%Y-%m-%d %H:%M')
-        checks['git'] = {'status': 'ok', 'message': f"{git_config['repo_url']} @ {git_config.get('branch', 'main')} · last sync {synced}"}
+        missing = [repo["name"] for repo in repos if not repo["synced"]]
+        if missing:
+            checks['git'] = {'status': 'error', 'message': f"Not synced yet: {', '.join(missing)}"}
+        else:
+            parts = []
+            for repo in repos:
+                marker = os.path.join(repo_dir(repo["name"]), ".git", "FETCH_HEAD")
+                if not os.path.exists(marker):
+                    marker = os.path.join(repo_dir(repo["name"]), ".git", "HEAD")
+                parts.append(f"{repo['name']} @ {repo['branch']} · last sync "
+                             f"{datetime.fromtimestamp(os.path.getmtime(marker)).strftime('%Y-%m-%d %H:%M')}")
+            checks['git'] = {'status': 'ok', 'message': "; ".join(parts)}
 
     try:
         ansible = shutil.which("ansible-playbook")

@@ -5,9 +5,11 @@ Store your local Python scripts here:
 
 **/var/lib/netpac/scripts/local**
 
-Remote Scripts over git, they will be stored here. Please don't put here any local Scripts:
+Scripts from Git repositories are stored in one folder per repository; don't put local scripts there:
 
-**/var/lib/netpac/git**
+**/var/lib/netpac/repos/git-&lt;name&gt;**
+
+On the Code page each repository is a folder `git-<name>`, and paths look like `git-<name>/site.yml`.
 
 ## Inventory
 

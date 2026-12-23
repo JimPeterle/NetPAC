@@ -187,7 +187,7 @@
                     {% for user in users %}
                     <tr>
                         <td style="font-weight: 600;">{{ user.name }}{% if user.name == current_user.id %} <span style="color: var(--text-muted); font-weight: normal;">(you)</span>{% endif %}</td>
-                        <td style="color: var(--text-muted);">{{ {'radius': 'RADIUS', 'ldap': 'LDAP'}.get(user.method, 'Local') }}</td>
+                        <td style="color: var(--text-muted);">{{ {'radius': 'RADIUS', 'ldap': 'LDAP'}.get(user.method, 'Local') }}{% if user.locked %} <span class="status-badge status-error" title="{{ user.locked }}">Locked</span>{% endif %}</td>
                         <td>
                             {% if user.name == protected_admin or user.name == current_user.id %}
                             <span class="status-badge status-running" title="{{ 'The user admin always keeps the Admin role' if user.name == protected_admin else 'Your own role can only be changed by another admin' }}">{{ role_labels[user.role] }}</span>
@@ -795,88 +795,81 @@
 <div id="tabGit" style="{{ 'display: none;' if active_tab != 'git' else '' }}">
     <div class="content-card mt-0">
         <div class="card-header">
-            <h3 class="card-title">Git repository</h3>
+            <h3 class="card-title">Git repositories</h3>
+            <a href="{{ url_for('settings.new_git_repo') }}" class="action-button action-button-primary">
+                <span>Add repository</span>
+            </a>
         </div>
         <div class="card-body p-30">
-            <div class="settings-section">
-                <div class="settings-info">
-                    <h4 class="settings-title">Repository configuration</h4>
-                    <p class="settings-description">
-                        Specify the GitLab repository from which the scripts will be loaded via sync.
-                        The personal access token is stored in encrypted form.
-                    </p>
-                </div>
-            </div>
-
-            <form action="{{ url_for('settings.save_git') }}" method="POST" style="margin-top: 20px;">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-
-                <div class="form-group mb-16">
-                    <label class="form-label">Repository URL</label>
-                    <input type="text" name="repo_url" class="form-input"
-                        placeholder="https://gitlab.com/org/repo.git"
-                        value="{{ git_config.repo_url }}" required>
-                    <span class="form-hint">Only HTTPS-URLs</span>
-                </div>
-
-                <div class="form-group mb-16">
-                    <label class="form-label">Branch</label>
-                    <input type="text" name="branch" class="form-input"
-                        placeholder="main"
-                        value="{{ git_config.branch }}">
-                </div>
-
-                <div class="form-group mb-20">
-                    <label class="form-label">Personal access token</label>
-                    <input type="password" name="access_token" class="form-input"
-                        placeholder="{% if git_config.token_encrypted %}Token saved – leave blank to keep{% else %}glpat-xxxxxxxxxxxxxxxxxxxx{% endif %}">
-                    <span class="form-hint">
-                        {% if git_config.token_encrypted %}
-                            ✓ Token is saved – fill this in only if you want to change it
-                        {% else %}
-                            GitLab → Settings → Access Tokens → Scope: read_repository
-                        {% endif %}
-                    </span>
-                </div>
-
-                {% set auto_labels = {0: 'Off', 15: 'Every 15 minutes', 30: 'Every 30 minutes', 60: 'Every hour', 360: 'Every 6 hours', 1440: 'Once a day'} %}
-                <div class="form-group mb-20">
-                    <label class="form-label" for="gitAutoSync">Automatic sync</label>
-                    <select id="gitAutoSync" name="auto_sync_minutes" class="form-input">
-                        {% for minutes in auto_sync_choices %}
-                        <option value="{{ minutes }}" {% if minutes == git_config.auto_sync_minutes %}selected{% endif %}>{{ auto_labels[minutes] }}</option>
+            <p class="settings-description mb-16">
+                Every repository is checked out to its own folder <code>git-&lt;name&gt;</code> and shows up on the Code page.
+                Each sync runs as a job and shows up in the History; failed syncs trigger the notification rules.
+                Access tokens are stored encrypted.
+            </p>
+            {% if git_repos %}
+            <div class="table-container">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Repository</th>
+                            <th>Automatic sync</th>
+                            <th>Last sync</th>
+                            <th class="text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for repo in git_repos %}
+                        <tr>
+                            <td><strong>{{ repo.name }}</strong><br><span class="form-hint m-0">{{ repo.folder }}/</span></td>
+                            <td style="max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ repo.repo_url }} @ {{ repo.branch }}">{{ repo.repo_url }} @ {{ repo.branch }}{% if repo.token_encrypted %} · token{% endif %}{% if repo.install_requirements %} · requirements{% endif %}</td>
+                            <td>{{ auto_sync_labels[repo.auto_sync_minutes] }}</td>
+                            <td>
+                                {% if repo.last_sync %}
+                                <a href="{{ url_for('history.detail', job_id=repo.last_sync.job_id) }}">#{{ repo.last_sync.job_id }}</a>
+                                <span class="status-badge status-{{ 'success' if repo.last_sync.status == 'completed' else ('error' if repo.last_sync.status == 'failed' else 'running') }}">{{ repo.last_sync.status }}</span>
+                                {% if repo.last_sync.started_at %}<br><span class="form-hint m-0">{{ repo.last_sync.started_at.strftime('%Y-%m-%d %H:%M') }}</span>{% endif %}
+                                {% else %}
+                                <span class="form-hint m-0">Never</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-right">
+                                <div style="display: flex; gap: 8px; justify-content: flex-end;">
+                                    <form action="{{ url_for('settings.sync_git_repo', name=repo.name) }}" method="POST" class="m-0">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                                        <button type="submit" class="action-button action-button-secondary">Sync now</button>
+                                    </form>
+                                    <a href="{{ url_for('settings.edit_git_repo', name=repo.name) }}" class="action-button action-button-secondary">Edit</a>
+                                    <form action="{{ url_for('settings.delete_git_repo', name=repo.name) }}" method="POST" class="m-0"
+                                          data-name="{{ repo.name }}" data-templates="{{ repo.usage.templates }}" data-schedules="{{ repo.usage.schedules }}"
+                                          onsubmit="return confirmDeleteGitRepo(this);">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                                        <button type="submit" class="action-button action-button-danger">Delete</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
                         {% endfor %}
-                    </select>
-                    <span class="form-hint">Every sync runs as a job and shows up in the History; failed syncs trigger the notification rules.</span>
-                </div>
-
-                <button type="submit" class="action-button action-button-primary">
-                    <span>Save</span>
-                </button>
-                {% if git_config.repo_url %}
-                <button type="submit" form="gitSyncNowForm" class="action-button action-button-secondary" style="margin-left: 0.5rem;">
-                    <span>Sync now</span>
-                </button>
-                {% endif %}
-            </form>
-            {% if git_config.repo_url %}
-            <form id="gitSyncNowForm" action="{{ url_for('scripts.sync') }}" method="POST" class="m-0">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-            </form>
-            {% endif %}
-
-            {% if git_config.repo_url %}
-            <div style="margin-top: 16px; padding: 12px 16px; background: var(--success-dim); border: 1px solid var(--success); border-radius: 8px; font-size: 14px; color: var(--success);">
-                Active: <strong>{{ git_config.repo_url }}</strong> @ <strong>{{ git_config.branch }}</strong>
-                {% if git_config.last_sync %}
-                <br>Last sync: <a href="{{ url_for('history.detail', job_id=git_config.last_sync.job_id) }}" style="color: inherit;">job #{{ git_config.last_sync.job_id }}</a>,
-                {{ git_config.last_sync.status }}, {{ git_config.last_sync.started_at.strftime('%Y-%m-%d %H:%M') if git_config.last_sync.started_at else '' }}
-                {% endif %}
+                    </tbody>
+                </table>
             </div>
+            {% else %}
+            <p class="form-hint">No repository yet — add one to load scripts and playbooks from Git.</p>
             {% endif %}
         </div>
     </div>
 </div>
+<script>
+    function confirmDeleteGitRepo(form) {
+        const name = form.dataset.name;
+        const templates = Number(form.dataset.templates), schedules = Number(form.dataset.schedules);
+        let text = `Delete the repository '${name}' and its folder git-${name}?`;
+        if (templates || schedules) {
+            text += `\n\n${templates} template(s) and ${schedules} schedule(s) use files of this repository. They stop working until you point them to other files.`;
+        }
+        return confirm(text);
+    }
+</script>
 
 {% if is_admin %}
 <div id="tabMetrics" style="{{ 'display: none;' if active_tab != 'metrics' else '' }}">

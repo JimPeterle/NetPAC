@@ -8,7 +8,7 @@ from netpacapp.core.ldap_rules import LDAP_DEFAULT_FILTER, empty_ldap_config, ro
 from netpacapp.core.logs import logger, sanitize_log
 
 LDAP_COLUMNS = ("server_url", "start_tls", "verify_cert", "ca_cert", "bind_dn", "base_dn", "user_filter",
-                "admin_group", "operator_group", "login_group", "timeout")
+                "admin_group", "operator_group", "login_group", "timeout", "lock_disabled_users")
 
 LDAP_MISSING_HINT = "The Python package ldap3 is missing — install it with: sudo apt install python3-ldap3"
 
@@ -58,6 +58,7 @@ def load_ldap_config():
             config[key] = value
     config["start_tls"] = bool(config["start_tls"])
     config["verify_cert"] = bool(config["verify_cert"])
+    config["lock_disabled_users"] = bool(config["lock_disabled_users"])
     config["timeout"] = int(config["timeout"] or 5)
     config["user_filter"] = config["user_filter"] or LDAP_DEFAULT_FILTER
     config["password_set"] = bool(row[-1])
@@ -190,6 +191,45 @@ def ldap_authenticate(config, bind_password, username, password):
 
     allowed, role = role_from_groups(config, groups)
     return {"dn": dn, "groups": list(groups), "allowed": allowed, "role": role}
+
+
+def ldap_user_entries(config, bind_password, names):
+    """Searches NetPAC user names with the bind account; returns {name: [{'groups', 'uac'}]}.
+
+    Raises LdapError when the bind account can't log in or a search fails, so a broken connection never looks
+    like users that are gone.
+    """
+
+    server = ldap_server(config)
+    search = ldap_bind(server, config, config.get("bind_dn"), bind_password)
+    if search is None:
+        raise LdapError("bind")
+    found = {}
+    try:
+        for name in names:
+            lookup = name.rsplit("\\", 1)[-1]
+            search_filter = user_filter_for(config, escape_for_filter(lookup))
+            if not search.search(config["base_dn"], search_filter, attributes=["memberOf", "userAccountControl"],
+                                 size_limit=2) and (search.result or {}).get("description") not in (None, "success", "sizeLimitExceeded"):
+                raise LdapError("search")
+            entries = []
+            for entry in search.response or []:
+                if entry.get("type") != "searchResEntry":
+                    continue
+                attributes = entry.get("attributes", {})
+                groups = attributes.get("memberOf") or []
+                uac = attributes.get("userAccountControl")
+                entries.append({"groups": [groups] if isinstance(groups, str) else list(groups),
+                                "uac": uac[0] if isinstance(uac, list) and uac else uac})
+            found[name] = entries
+    except LdapError:
+        raise
+    except Exception as e:
+        logger.error(f"LDAP user check failed: {type(e).__name__}: {sanitize_log(e)}")
+        raise LdapError("search")
+    finally:
+        search.unbind()
+    return found
 
 
 def ldap_is_configured():

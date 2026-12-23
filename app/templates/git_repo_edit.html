@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+
+{% block title %}{{ 'Edit repository' if repo else 'Add repository' }} - NetPAC{% endblock %}
+
+{% block content %}
+<div class="page-header">
+    <div class="page-header-content">
+        <h1 class="page-title">{{ 'Repository ' ~ repo.name if repo else 'Add repository' }}</h1>
+        <p class="page-subtitle">{{ 'Checked out to ' ~ repo.folder ~ '/' if repo else 'Scripts and playbooks from a Git repository' }}</p>
+    </div>
+    <div class="page-header-actions">
+        <a href="{{ url_for('settings.index', tab='git') }}" class="action-button action-button-secondary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+            <span>Back</span>
+        </a>
+    </div>
+</div>
+
+<div class="content-card mt-0">
+    <div class="card-header">
+        <h3 class="card-title">Repository</h3>
+        <div style="display: flex; gap: 12px;">
+            <a href="{{ url_for('settings.index', tab='git') }}" class="action-button action-button-secondary">Cancel</a>
+            <button type="submit" form="gitRepoForm" class="action-button action-button-primary">{{ 'Save' if repo else 'Add and sync' }}</button>
+        </div>
+    </div>
+    <div class="card-body p-30">
+        <form id="gitRepoForm" method="POST"
+              action="{{ url_for('settings.edit_git_repo', name=repo.name) if repo else url_for('settings.new_git_repo') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+
+            <div class="form-group mb-16">
+                <label class="form-label" for="gitRepoUrl">Repository URL</label>
+                <input type="text" id="gitRepoUrl" name="repo_url" class="form-input" placeholder="https://gitlab.com/org/repo.git"
+                       value="{{ form.repo_url }}" required>
+                <span class="form-hint">Only HTTPS URLs, without login data</span>
+            </div>
+
+            <div class="form-group mb-16">
+                <label class="form-label" for="gitRepoName">Name</label>
+                {% if repo %}
+                <input type="text" id="gitRepoName" class="form-input" value="{{ repo.name }}" disabled>
+                <span class="form-hint">The name can't change: templates and schedules use paths like {{ repo.folder }}/site.yml</span>
+                {% else %}
+                <input type="text" id="gitRepoName" name="name" class="form-input" value="{{ form.name }}" maxlength="40"
+                       pattern="[a-z0-9]([a-z0-9\-]{0,38}[a-z0-9])?" placeholder="from the URL">
+                <span class="form-hint">Folder: <code id="gitRepoFolder">git-{{ form.name or '…' }}</code> · lower case letters, digits and '-'; it can't be changed later</span>
+                {% endif %}
+            </div>
+
+            <div class="form-group mb-16">
+                <label class="form-label" for="gitRepoBranch">Branch</label>
+                <input type="text" id="gitRepoBranch" name="branch" class="form-input" placeholder="main" value="{{ form.branch }}">
+            </div>
+
+            <div class="form-group mb-16">
+                <label class="form-label" for="gitRepoToken">Personal access token</label>
+                <input type="password" id="gitRepoToken" name="access_token" class="form-input" autocomplete="new-password"
+                       placeholder="{% if form.token_encrypted %}Token saved – leave blank to keep{% else %}glpat-xxxxxxxxxxxxxxxxxxxx{% endif %}">
+                <span class="form-hint">
+                    {% if form.token_encrypted %}✓ Token is saved – fill this in only if you want to change it. It is removed when the URL points to another server.
+                    {% else %}Only for private repositories · GitLab → Settings → Access Tokens → Scope: read_repository{% endif %}
+                </span>
+            </div>
+
+            <div class="form-group mb-16">
+                <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: normal; cursor: pointer;">
+                    <input type="checkbox" name="install_requirements" {% if form.install_requirements %}checked{% endif %}>
+                    Install requirements after each sync
+                </label>
+                <span class="form-hint">
+                    collections/requirements.yml, roles/requirements.yml and requirements.yml are installed with
+                    ansible-galaxy when they changed — into folders of this repository only, used by its own playbooks.
+                    The output is part of the sync job.
+                </span>
+                <span class="form-hint" style="color: var(--warning);">
+                    Everyone who can push to this repository decides which collections and roles are installed
+                    and run by its playbooks. Switch it on only for repositories you trust like the playbooks in them.
+                </span>
+            </div>
+
+            <div class="form-group">
+                <label class="form-label" for="gitRepoAuto">Automatic sync</label>
+                <select id="gitRepoAuto" name="auto_sync_minutes" class="form-input">
+                    {% for minutes, label in auto_sync_labels.items() %}
+                    <option value="{{ minutes }}" {% if minutes == form.auto_sync_minutes|int %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+        </form>
+    </div>
+</div>
+
+{% if not repo %}
+<script>
+    (function () {
+        const url = document.getElementById('gitRepoUrl');
+        const name = document.getElementById('gitRepoName');
+        const folder = document.getElementById('gitRepoFolder');
+        let edited = name.value !== '';
+        function suggest(value) {
+            let last = value.replace(/\/+$/, '').split('/').pop() || '';
+            if (last.endsWith('.git')) last = last.slice(0, -4);
+            return last.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+        }
+        function show() { folder.textContent = 'git-' + (name.value || '…'); }
+        url.addEventListener('input', function () { if (!edited) { name.value = suggest(url.value); show(); } });
+        name.addEventListener('input', function () { edited = name.value !== ''; show(); });
+    })();
+</script>
+{% endif %}
+{% endblock %}

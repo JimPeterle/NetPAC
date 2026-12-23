@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+
+{% block title %}Import inventory - NetPAC{% endblock %}
+
+{% macro names(title, items) %}
+{% if items %}
+<div class="mb-16">
+    <div class="form-label">{{ title }} ({{ items|length }})</div>
+    <div class="form-hint m-0" style="max-height: 120px; overflow-y: auto;">{{ items|join(', ') }}</div>
+</div>
+{% endif %}
+{% endmacro %}
+
+{% block content %}
+<div class="page-header">
+    <div class="page-header-content">
+        <h1 class="page-title">Import inventory</h1>
+        <p class="page-subtitle">Hosts, groups and variables from an Ansible inventory</p>
+    </div>
+    <div class="page-header-actions">
+        <a href="{{ url_for('hosts.index') }}" class="action-button action-button-secondary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+            <span>Back</span>
+        </a>
+    </div>
+</div>
+
+{% if report %}
+<div class="content-card mt-0">
+    <div class="card-header">
+        <h3 class="card-title">
+            {% if report.errors %}Can't be imported{% elif imported %}Imported{% else %}Preview — nothing is saved yet{% endif %}
+            <span class="form-hint m-0">· {{ filename }}</span>
+        </h3>
+        {% if not report.errors and not imported %}
+        <form method="POST" action="{{ url_for('hosts.import_hosts') }}" class="m-0">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+            <input type="hidden" name="filename" value="{{ filename }}">
+            <input type="hidden" name="data" value="{{ data }}">
+            <input type="hidden" name="action" value="import">
+            {% if update_existing %}<input type="hidden" name="update_existing" value="on">{% endif %}
+            <button type="submit" class="action-button action-button-primary">Import now</button>
+        </form>
+        {% elif imported %}
+        <a href="{{ url_for('hosts.index') }}" class="action-button action-button-primary">Show hosts</a>
+        {% endif %}
+    </div>
+    <div class="card-body p-30">
+        {% for error in report.errors %}
+        <div class="alert alert-danger mb-16">{{ error }}</div>
+        {% endfor %}
+        {% if not report.errors %}
+        {{ names('New hosts', report.hosts_new) }}
+        {{ names('Existing hosts, variables updated', report.hosts_updated) }}
+        {{ names('Existing hosts, variables kept', report.hosts_kept) }}
+        {{ names('New groups', report.groups_new) }}
+        {{ names('Existing groups, variables updated', report.groups_updated) }}
+        {{ names('Existing groups, variables kept', report.groups_kept) }}
+        <div class="mb-16"><span class="form-label">New group memberships:</span> {{ report.memberships }}</div>
+        {% endif %}
+        {% if report.warnings %}
+        <div class="form-label">Please check</div>
+        <ul style="margin: 0; padding-left: 20px; color: var(--warning);">
+            {% for warning in report.warnings %}<li>{{ warning }}</li>{% endfor %}
+        </ul>
+        {% endif %}
+    </div>
+</div>
+{% endif %}
+
+<div class="content-card{{ ' mt-0' if not report }}">
+    <div class="card-header">
+        <h3 class="card-title">{{ 'Another file' if report else 'Inventory file' }}</h3>
+    </div>
+    <div class="card-body p-30">
+        <form method="POST" action="{{ url_for('hosts.import_hosts') }}" enctype="multipart/form-data">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+            <input type="hidden" name="action" value="preview">
+            <div class="form-group mb-16">
+                <label class="form-label" for="inventoryFile">File</label>
+                <input type="file" id="inventoryFile" name="inventory" class="form-input" accept=".ini,.yml,.yaml,.zip,.cfg,text/plain" required>
+                <span class="form-hint">
+                    An INI or YAML inventory (e.g. hosts.ini, inventory.yml), or a ZIP of the inventory folder with
+                    group_vars/ and host_vars/. At most {{ max_mb }} MB.
+                </span>
+            </div>
+            <div class="form-group mb-20">
+                <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: normal; cursor: pointer;">
+                    <input type="checkbox" name="update_existing" {% if update_existing %}checked{% endif %}>
+                    Update the variables of hosts and groups that exist already
+                </label>
+                <span class="form-hint">Imported values win, other variables stay. Without it existing hosts and groups keep their variables and only get the new group memberships.</span>
+            </div>
+            <button type="submit" class="action-button action-button-primary">Preview</button>
+        </form>
+        <div class="form-hint" style="margin-top: 20px;">
+            NetPAC has no nested groups: hosts of child groups are also added to their parent groups. Variables of
+            <code>all</code> go to the group <code>all_vars</code>. Values encrypted with Ansible Vault are skipped —
+            enter them as secrets. Nothing is deleted.
+        </div>
+    </div>
+</div>
+{% endblock %}
