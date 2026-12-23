@@ -15,7 +15,7 @@
             <span class="file-name">{{ label or entry.name }}</span>
             <span class="file-meta">
                 {% if entry.is_dir %}
-                {{ 'Git repository' if entry.path == 'git' else 'Folder' }}{% if entry.count is not none %} · {{ entry.count }} {{ 'item' if entry.count == 1 else 'items' }}{% endif %}
+                {{ 'Git repository' if entry.repo else 'Folder' }}{% if entry.count is not none %} · {{ entry.count }} {{ 'item' if entry.count == 1 else 'items' }}{% endif %}
                 {% else %}
                 <span class="source-chip kind-chip kind-{{ entry.kind }}">{{ 'Python' if python else 'Ansible' }}</span>
                 {% if entry.size is not none %}{{ entry.size|filesize }}{% endif %}
@@ -45,10 +45,10 @@
         <div class="search-container relative">
             <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><input type="text" id="codeSearch" class="search-input pl-32" placeholder="Search files...">
         </div>
-        {% if git_config.repo_url and can('operator') %}
+        {% if git_repos and can('operator') %}
         <form action="{{ url_for('scripts.sync') }}" method="POST" class="m-0">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
-            <button type="submit" class="action-button action-button-secondary" title="Git Pull: {{ git_config.repo_url }} @ {{ git_config.branch }}">Sync</button>
+            <button type="submit" class="action-button action-button-secondary" title="Git sync of {{ git_repos|map(attribute='name')|join(', ') }}">Sync</button>
         </form>
         {% endif %}
     </div>

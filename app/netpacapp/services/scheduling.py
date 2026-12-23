@@ -56,11 +56,11 @@ def parse_schedule(expression):
 
 
 def schedule_owner_allowed(cur, username):
-    """True if the owner of a schedule still exists and has at least the operator role."""
+    """True if the owner of a schedule still exists, isn't locked and has at least the operator role."""
 
     if username == PROTECTED_ADMIN:
         return True
-    cur.execute("SELECT role FROM user WHERE name = %s", (username,))
+    cur.execute("SELECT role FROM user WHERE name = %s AND locked_at IS NULL", (username,))
     row = cur.fetchone()
     return bool(row) and role_at_least(row[0], "operator")
 

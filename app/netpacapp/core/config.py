@@ -36,7 +36,7 @@ VENV_DIR = os.path.join(BASE_DIR, "venv")
 
 SCRIPTS_DIR = "/var/lib/netpac/scripts"
 PLAYBOOKS_DIR = "/var/lib/netpac/playbooks"
-GIT_DIR = "/var/lib/netpac/git"
+GIT_DIR = "/var/lib/netpac/git"  # checkout of older versions; its content moves to repos/git-<name> (core/paths.py) at the first start
 DATA_DIR = "/var/lib/netpac/data"
 PLAYBOOK_EXTENSIONS = ('.yml', '.yaml')
 

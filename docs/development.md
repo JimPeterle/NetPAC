@@ -5,7 +5,7 @@
 | Folder | Content |
 |---|---|
 | `app/` | NetPAC itself: the entry points (`netpac.py` for gunicorn, `netpac_executor.py`, `netpac_scheduler.py`, `db_migrations.py` for `netpac db`), the package `netpacapp/` with all code (see below), templates, static files |
-| `config/` | `secret_examples.env` (template), the RADIUS dictionary; locally also `secret.env`, `db_secrets.cnf`, `git_config.json` (not in Git) |
+| `config/` | `secret_examples.env` (template), the RADIUS dictionary; locally also `secret.env`, `db_secrets.cnf` (not in Git) |
 | `maintenance/` | `setup.sh`, `update_netpac.sh`, `uninstall.sh`, `update_vendor.py` and the `netpac` command |
 | `database/migrations/` | Database changes as numbered SQL files, applied automatically on start |
 | `docker/` | Dockerfile, docker-compose.yml, entrypoint and Gunicorn configuration of the image |
@@ -32,7 +32,7 @@ Everything the background services need lives in `app/netpacapp/core/` and `app/
 | `static/workflow_graph.js`, `workflow_editor.js` | Draws the workflow graph (editor and live view); side panel, step picker and saving of the editor |
 | `netpacapp/ansible_plugins/callback/` | Ansible callback that hands `set_stats` values to the next workflow step (loaded by Ansible, not by NetPAC) |
 | `netpacapp/services/scheduling.py`, `housekeeping.py`, `heartbeat.py` | Schedules, daily cleanup, service heartbeats |
-| `netpacapp/services/notifications.py`, `netbox.py`, `templates.py`, `monitoring.py`, `backup.py`, `git_sync.py` | Notifications, NetBox sync, job templates, metrics, backups, Git settings |
+| `netpacapp/services/notifications.py`, `netbox.py`, `templates.py`, `monitoring.py`, `backup.py`, `git_sync.py`, `git_repos.py`, `git_jobs.py` | Notifications, NetBox sync, job templates, metrics, backups, Git repositories and their sync jobs |
 | `netpacapp/web/factory.py`, `extensions.py`, `templating.py` | Web interface only: `create_app()` (Flask configuration, ProxyFix, blueprints), login manager, CSRF, rate limiter, bcrypt, template filters and helpers |
 | `netpacapp/web/auth.py` | User object, `role_required`, `audit()` with user and IP of the request, session fingerprint |
 | `netpacapp/web/forms.py` | Form helpers used by several areas (secret choices, playbook target) |
@@ -40,7 +40,9 @@ Everything the background services need lives in `app/netpacapp/core/` and `app/
 | `netpacapp/web/radius.py` | RADIUS login: settings, client, Message-Authenticator check (login and settings) |
 | `netpacapp/web/hooks.py` | Error page and the checks before every request (default password, long-running jobs) |
 | `netpacapp/web/views/*.py` | One blueprint per area; endpoints are named `<area>.<function>`, e.g. `url_for('health.index')` |
-| `netpacapp/services/repo_files.py` | Lists the files of the scripts and playbooks folders and the Git checkout |
+| `netpacapp/services/repo_files.py` | Lists the files of the scripts and playbooks folders and of the Git checkouts |
+| `netpacapp/services/inventory_parse.py`, `inventory_import.py` | Reads Ansible inventories (INI, YAML, ZIP) and writes them as hosts and groups |
+| `netpacapp/core/requirements_rules.py` | Which requirement files of a Git checkout are installed after a sync |
 
 `netpac_executor.py` and `netpac_scheduler.py` import only `netpacapp`, never `netpac.py`; the
 static test `tests/test_structure.py` checks this, that no module in `netpacapp/core/` and

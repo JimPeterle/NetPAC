@@ -54,7 +54,8 @@ def api_token_required(view):
             row = cur.fetchone()
             role = None
             if row:
-                cur.execute("SELECT role FROM user WHERE name = %s", (row[2],))
+                # a locked user's tokens stop working like those of a deleted user
+                cur.execute("SELECT role FROM user WHERE name = %s AND locked_at IS NULL", (row[2],))
                 user_row = cur.fetchone()
                 role = user_row[0] if user_row else None
                 if row[3] and may_use_api(row[2], role):
@@ -70,7 +71,7 @@ def api_token_required(view):
         if not row[3]:
             return api_error(401, "API token has expired")
         if not may_use_api(row[2], role):
-            audit("access.denied", request.endpoint, f"API token '{row[1]}', role {role or 'deleted'}", user=row[2])
+            audit("access.denied", request.endpoint, f"API token '{row[1]}', role {role or 'deleted or locked'}", user=row[2])
             return api_error(403, "Only operators and admins may use the API, not the local user admin")
 
         g.api_token, g.api_user, g.api_allow_jobs = row[1], row[2], bool(row[4])

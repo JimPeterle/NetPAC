@@ -10,11 +10,11 @@
         <p class="page-subtitle">Manage your scripts</p>
     </div>
     <div class="page-header-actions">
-        {% if git_config.repo_url and can('operator') %}
+        {% if git_repos and can('operator') %}
         <form action="{{ url_for('scripts.sync') }}" method="POST" style="display:inline; margin:0;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
             <button type="submit" class="action-button action-button-secondary"
-                    title="Git Pull: {{ git_config.repo_url }} @ {{ git_config.branch }}">
+                    title="Git sync of {{ git_repos|map(attribute='name')|join(', ') }}">
                 <span>Sync</span>
             </button>
         </form>

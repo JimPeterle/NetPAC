@@ -13,17 +13,18 @@ from flask_login import login_required, login_user, logout_user
 from pyrad.client import Timeout as RadiusTimeout
 
 from netpacapp.core.db import get_db
+from netpacapp.core.ldap_rules import LDAP_LOCK_PREFIX
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.core.roles import PROTECTED_ADMIN, role_at_least
 from netpacapp.core.totp import consume_totp_code, decrypt_totp_secret, encrypt_totp_secret, match_totp_counter
 from netpacapp.core.usernames import match_directory_name
 from netpacapp.core.validation import MAX_USERNAME_LENGTH
+from netpacapp.services.ldap_directory import (LdapError, get_ldap_bind_password, ldap_authenticate, ldap_error_text, ldap_is_configured,
+                                           load_ldap_config)
 from netpacapp.services.scheduling import pause_user_schedules
 from netpacapp.web.api_rules import may_use_api
 from netpacapp.web.auth import User, audit, password_matches, remember_auth_state, revoke_session
 from netpacapp.web.extensions import bcrypt, get_real_ip, limiter
-from netpacapp.web.ldap_login import (LdapError, get_ldap_bind_password, ldap_authenticate, ldap_error_text, ldap_is_configured,
-                                      load_ldap_config)
 from netpacapp.web.radius import (RADIUS_MA_MISSING_HINT, RADIUS_TIMEOUT_HINT, get_radius_secret, load_radius_config,
                                   make_radius_client, radius_is_configured, radius_reply_is_authentic)
 from netpacapp.web.views.users import delete_user_api_tokens
@@ -204,7 +205,7 @@ def continue_directory_login(username, method, role=None):
             flash(f"Your account already exists as '{other}' — log in with this name", "danger")
             return redirect(url_for("auth.login"))
 
-        cur.execute("SELECT totp_confirmed, method, role FROM user WHERE name = %s", (username,))
+        cur.execute("SELECT totp_confirmed, method, role, locked_reason FROM user WHERE name = %s", (username,))
         row = cur.fetchone()
 
         if row is not None and row[1] != method:
@@ -222,7 +223,13 @@ def continue_directory_login(username, method, role=None):
             session["pre_auth_user"] = username
             return redirect(url_for("auth.totp_setup"))
 
-        totp_confirmed, _, current_role = row
+        totp_confirmed, _, current_role, locked_reason = row
+        if locked_reason and locked_reason.startswith(LDAP_LOCK_PREFIX):
+            # the directory accepted the password just now, so the account is active there again
+            cur.execute("UPDATE user SET locked_at = NULL, locked_reason = NULL WHERE name = %s", (username,))
+            conn.commit()
+            logger.info(f"LDAP user '{sanitize_log(username)}' unlocked by a successful login")
+            audit("user.unlocked", username, "successful LDAP login", user=username)
         if role and role != current_role and username != PROTECTED_ADMIN:
             cur.execute("UPDATE user SET role = %s WHERE name = %s", (role, username))
             paused = pause_user_schedules(cur, username) if not role_at_least(role, "operator") else []

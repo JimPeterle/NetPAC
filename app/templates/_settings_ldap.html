@@ -91,6 +91,19 @@
                     </span>
                 </div>
 
+                <div class="form-group mb-16">
+                    <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: normal; cursor: pointer;">
+                        <input type="checkbox" name="lock_disabled_users" {% if ldap_config.lock_disabled_users %}checked{% endif %}>
+                        Lock users that are disabled or removed in the directory
+                    </label>
+                    <span class="form-hint">
+                        Every 15 minutes NetPAC looks up all LDAP users with the bind account. Users that are disabled,
+                        removed or no longer in the login group are locked: their sessions end, their API tokens and schedules
+                        stop working. They are unlocked as soon as the directory allows them again. If the server can't be
+                        reached or not a single user is found, nobody is locked.
+                    </span>
+                </div>
+
                 <div class="form-group mb-20">
                     <label class="form-label" for="ldapTimeout">Timeout (seconds)</label>
                     <input type="number" id="ldapTimeout" name="timeout" class="form-input" min="1" max="60" value="{{ ldap_config.timeout }}">
@@ -101,6 +114,25 @@
                     <span>Test Login</span>
                 </button>
             </form>
+
+            {% if ldap_config.server_url and ldap_config.lock_disabled_users %}
+            {% set check = ldap_config.last_check %}
+            <div style="margin-top: 16px; padding: 12px 16px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; display: flex; justify-content: space-between; align-items: center; gap: 1rem;">
+                <span>
+                    {% if not check %}
+                    The user check hasn't run yet.
+                    {% elif check.error %}
+                    <span style="color: var(--danger);">Last user check ({{ check.at }}): {{ check.error }}</span>
+                    {% else %}
+                    Last user check ({{ check.at }}): {{ check.checked }} LDAP user(s){% if check.locked %}, locked: {{ check.locked|join(', ') }}{% endif %}{% if check.unlocked %}, unlocked: {{ check.unlocked|join(', ') }}{% endif %}{% if check.still_locked %}, still locked: {{ check.still_locked|join(', ') }}{% endif %}
+                    {% endif %}
+                </span>
+                <form method="POST" action="{{ url_for('settings.check_ldap_now') }}" class="m-0">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                    <button type="submit" class="action-button action-button-secondary">Check now</button>
+                </form>
+            </div>
+            {% endif %}
 
             {% if ldap_config.server_url %}
             <div style="margin-top: 16px; padding: 12px 16px; background: var(--success-dim); border: 1px solid var(--success); border-radius: 8px; font-size: 14px; color: var(--success); display: flex; justify-content: space-between; align-items: center; gap: 1rem;">

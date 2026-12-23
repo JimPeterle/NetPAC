@@ -206,7 +206,7 @@ def start_claimed_job(job_id):
     secret_args = (secrets.get("secret_1", ""), secrets.get("secret_2", ""), secrets.get("secret_3", ""))
     if job_type == "git":
         target_fn = run_git_sync_job
-        args = (job_id,)
+        args = (job_id, payload.get("repo"))
     elif job_type == "system":
         target_fn = run_update_job
         args = (job_id, payload.get("task"))

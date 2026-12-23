@@ -11,17 +11,17 @@ from flask import (Blueprint, abort, flash, make_response, redirect, render_temp
                    url_for)
 from flask_login import current_user, login_required
 
-from netpacapp.core.config import GIT_DIR, PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS
+from netpacapp.core.config import PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS
 from netpacapp.core.environment import tool_env
 from netpacapp.core.logs import exec_logger, logger, sanitize_log
 from netpacapp.core.process import LIST_SECONDS, run_tool
 from netpacapp.core.paths import resolve_repo_path
 from netpacapp.core.redaction import history_variables
 from netpacapp.core.validation import forks_info, parse_extra_vars, parse_forks
-from netpacapp.services.git_sync import load_git_config
+from netpacapp.services.git_repos import load_git_repos
 from netpacapp.services.graph_builder import GraphError, build_playbook_dot
 from netpacapp.services.job_queue import enqueue_job
-from netpacapp.services.repo_files import file_entry, list_dir_entries, repo_file_entries, sort_entries
+from netpacapp.services.repo_files import list_dir_entries, repo_file_entries, repo_folder_entries, sort_entries
 from netpacapp.web.auth import audit, role_required
 from netpacapp.web.forms import load_secret_choices
 from netpacapp.web.messages import error_excerpt
@@ -54,12 +54,12 @@ def browse(subpath):
 
     if subpath == "" or os.path.isdir(target):
         entries = list_dir_entries(target, subpath, base_dir, PLAYBOOK_EXTENSIONS)
-        if subpath == "" and os.path.exists(GIT_DIR):
-            entries = sort_entries(entries + [file_entry(GIT_DIR, "git", "git", PLAYBOOK_EXTENSIONS)])
+        if subpath == "":
+            entries = sort_entries(entries + repo_folder_entries(PLAYBOOK_EXTENSIONS))
 
         all_playbooks = repo_file_entries(PLAYBOOKS_DIR, PLAYBOOK_EXTENSIONS)
 
-        return render_template("playbooks.html", entries=entries, all_playbooks=all_playbooks, secrets=load_secret_choices(), current_path=subpath, git_config=load_git_config())
+        return render_template("playbooks.html", entries=entries, all_playbooks=all_playbooks, secrets=load_secret_choices(), current_path=subpath, git_repos=load_git_repos())
 
     elif os.path.isfile(target) and target.endswith(PLAYBOOK_EXTENSIONS):
         try:

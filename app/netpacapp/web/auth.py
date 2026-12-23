@@ -103,9 +103,9 @@ def auth_fingerprint(password_hash, totp_secret):
 
 
 def load_auth_row(cur, username):
-    """Loads password hash, TOTP secret and role of a user."""
+    """Loads password hash, TOTP secret, role and whether the user is locked."""
 
-    cur.execute("SELECT password, totp_secret, role FROM user WHERE name = %s", (username,))
+    cur.execute("SELECT password, totp_secret, role, locked_at IS NOT NULL FROM user WHERE name = %s", (username,))
     return cur.fetchone()
 
 
@@ -156,6 +156,10 @@ def load_user(user_id):
         session.clear()
         return None
     if row is None:
+        return None
+    if row[3]:
+        # locked by the LDAP user check: the session ends at the next request
+        session.clear()
         return None
 
     if not hmac.compare_digest(session.get("auth_fp", ""), auth_fingerprint(row[0], row[1])):

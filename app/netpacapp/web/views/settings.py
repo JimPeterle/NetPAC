@@ -1,6 +1,5 @@
 """Settings page with its tabs and the settings without their own area: Git, logs, retention, NetBox, RADIUS, LDAP."""
 
-import json
 import os
 import re
 import subprocess
@@ -21,10 +20,14 @@ from netpacapp.core.paths import is_safe_path
 from netpacapp.core.redaction import hide_url_login
 from netpacapp.core.roles import PROTECTED_ADMIN, ROLE_LABELS, ROLE_LEVELS
 from netpacapp.core.validation import same_server
-from netpacapp.services.git_jobs import AUTO_SYNC_CHOICES, auto_sync_minutes, last_git_sync
-from netpacapp.services.git_sync import GIT_CONFIG_FILE, load_git_config
+from netpacapp.services.git_jobs import AUTO_SYNC_CHOICES, auto_sync_minutes, last_git_syncs, queue_git_sync
+from netpacapp.services.git_repos import (check_repo_name, get_git_repo, load_git_repos, remove_checkout, repo_usage,
+                                          suggest_repo_name)
 from netpacapp.services.housekeeping import get_history_retention_days
 from netpacapp.services.job_secrets import load_secret_backends
+from netpacapp.services.ldap_directory import (LDAP_COLUMNS, LdapError, get_ldap_bind_password, ldap_authenticate, ldap_error_text,
+                                           load_ldap_config)
+from netpacapp.services.ldap_users import check_ldap_users, last_ldap_check, unlock_ldap_users
 from netpacapp.services.metrics import METRICS_ENABLED_SETTING, METRICS_TOKEN_SETTING
 from netpacapp.services.monitoring import get_ssl_info
 from netpacapp.services.netbox import count_netbox_hosts, disconnect_netbox, load_netbox_settings
@@ -34,8 +37,6 @@ from netpacapp.services.retention import HISTORY_RETENTION_SETTING, parse_retent
 from netpacapp.services.secret_backends import BACKEND_TYPES, VAULT_AUTH_METHODS
 from netpacapp.web.api_rules import TOKEN_DAYS, may_use_api
 from netpacapp.web.auth import audit, role_required
-from netpacapp.web.ldap_login import (LDAP_COLUMNS, LdapError, get_ldap_bind_password, ldap_authenticate, ldap_error_text,
-                                      load_ldap_config)
 from netpacapp.web.radius import (RADIUS_MA_MISSING_HINT, RADIUS_TIMEOUT_HINT, get_radius_secret, load_radius_config,
                                   make_radius_client, radius_reply_is_authentic)
 from netpacapp.web.templating import new_design
@@ -102,9 +103,9 @@ def index():
 
     users = []
     if is_admin:
-        cur.execute("SELECT name, method, role FROM user ORDER BY name = %s DESC, name", (PROTECTED_ADMIN,))
-        users = [{"name": r[0], "method": r[1] or "local", "role": "admin" if r[0] == PROTECTED_ADMIN else r[2]}
-                 for r in cur.fetchall()]
+        cur.execute("SELECT name, method, role, locked_reason FROM user ORDER BY name = %s DESC, name", (PROTECTED_ADMIN,))
+        users = [{"name": r[0], "method": r[1] or "local", "role": "admin" if r[0] == PROTECTED_ADMIN else r[2],
+                  "locked": r[3]} for r in cur.fetchall()]
 
     # API tokens: admins see all and create them for everyone allowed, operators manage their own
     can_use_api = may_use_api(current_user.id, current_user.role)
@@ -125,11 +126,9 @@ def index():
     cur.close()
     conn.close()
 
-    git_config = load_git_config() if is_admin else {}
-    if is_admin:
-        git_config = {**git_config, "auto_sync_minutes": auto_sync_minutes(git_config), "last_sync": last_git_sync()}
+    git_repos = load_git_repos_with_state() if is_admin else []
     radius_config = load_radius_config() if is_admin else {}
-    ldap_config = load_ldap_config() if is_admin else {}
+    ldap_config = {**load_ldap_config(), "last_check": last_ldap_check()} if is_admin else {}
     ssl_info_data = get_ssl_info() if is_admin else {}
     notification_config = load_notification_settings() if is_admin else {}
     notification_rules = load_notification_rules() if is_admin else []
@@ -160,7 +159,7 @@ def index():
     return render_template("settings.html", history_retention_days=history_retention_days,
                         secret_backends=secret_backends, edit_backend=edit_backend, backend_types=BACKEND_TYPES,
                         metrics_config=metrics_config,
-                        vault_auth_methods=VAULT_AUTH_METHODS, logs=log_files, git_config=git_config, auto_sync_choices=AUTO_SYNC_CHOICES,
+                        vault_auth_methods=VAULT_AUTH_METHODS, logs=log_files, git_repos=git_repos, auto_sync_labels=AUTO_SYNC_LABELS,
                         user_method=user_method, users=users, backups=backup_files,
                         active_tab=active_tab, radius_config=radius_config, ldap_config=ldap_config, ssl_info=ssl_info_data,
                         notification_config=notification_config, notification_rules=notification_rules,
@@ -173,81 +172,230 @@ def index():
                         netbox_host_count=count_netbox_hosts() if current_user.has_role("operator") else 0)
 
 
-@bp.route("/settings/git", methods=["POST"])
-@login_required
-@role_required("admin", tab="git")
-def save_git():
-    """Saves the Git repository settings."""
+AUTO_SYNC_LABELS = {0: "Off", 15: "Every 15 minutes", 30: "Every 30 minutes", 60: "Every hour", 360: "Every 6 hours",
+                    1440: "Once a day"}
 
-    repo_url     = request.form.get("repo_url", "").strip()
-    branch       = request.form.get("branch", "main").strip()
-    token_input  = request.form.get("access_token", "").strip()
+
+def load_git_repos_with_state():
+    """The repositories with their last sync and how many templates and schedules use them."""
+
+    repos = load_git_repos()
+    if not repos:
+        return repos
+    last = last_git_syncs()
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        for repo in repos:
+            repo["last_sync"] = last.get(repo["name"])
+            repo["usage"] = repo_usage(cur, repo["name"])
+            repo["auto_sync_minutes"] = auto_sync_minutes(repo)
+    finally:
+        cur.close()
+        conn.close()
+    return repos
+
+
+def git_tab():
+    return redirect(url_for("settings.index", tab="git"))
+
+
+def read_git_form(existing):
+    """Checks the repository form; returns (values, error message). existing: the repository being edited or None."""
+
+    repo_url = request.form.get("repo_url", "").strip()
+    branch = request.form.get("branch", "main").strip() or "main"
+    token_input = request.form.get("access_token", "").strip()
 
     if not repo_url:
-        flash("The repo URL cannot be empty", "danger")
-        return redirect(url_for("settings.index", tab="git"))
-
+        return None, "The repo URL cannot be empty"
     if not repo_url.startswith("https://"):
-        flash("The URL must begin with https://", "danger")
-        return redirect(url_for("settings.index", tab="git"))
-
+        return None, "The URL must begin with https://"
     if hide_url_login(repo_url) != repo_url:
-        flash("The URL must not contain login data — enter the access token in its own field", "danger")
-        return redirect(url_for("settings.index", tab="git"))
-
+        return None, "The URL must not contain login data — enter the access token in its own field"
     if not re.match(r'^[A-Za-z0-9][A-Za-z0-9_\-/.]*\Z', branch):
-        flash("Invalid branch name", "danger")
-        return redirect(url_for("settings.index", tab="git"))
-
+        return None, "Invalid branch name"
     try:
         auto_minutes = int(request.form.get("auto_sync_minutes", "0") or 0)
     except ValueError:
         auto_minutes = -1
     if auto_minutes not in AUTO_SYNC_CHOICES:
-        flash("Invalid interval for the automatic sync", "danger")
-        return redirect(url_for("settings.index", tab="git"))
+        return None, "Invalid interval for the automatic sync"
 
-    existing = load_git_config()
-
+    token_encrypted = existing["token_encrypted"] if existing else None
     if token_input:
-
         if not encryption.is_available():
-            flash("Encryption is not available – The token cannot be saved", "danger")
-            return redirect(url_for("settings.index", tab="git"))
+            return None, "Encryption is not available – The token cannot be saved"
         try:
             token_encrypted = encryption.encrypt(token_input)
         except Exception as e:
             logger.error(f"Error encrypting git token: {e}")
-            flash("Error encrypting git token", "danger")
-            return redirect(url_for("settings.index", tab="git"))
-    else:
-
-        token_encrypted = existing.get("token_encrypted", "")
+            return None, "Error encrypting git token"
 
     # A saved token is only for the server it was entered for
-    drop_token = bool(token_encrypted) and not token_input and not same_server(repo_url, existing.get("repo_url"))
+    drop_token = bool(token_encrypted) and not token_input and not same_server(repo_url, existing and existing["repo_url"])
     if drop_token:
-        token_encrypted = ""
+        token_encrypted = None
+    return {"repo_url": repo_url, "branch": branch, "token_encrypted": token_encrypted, "auto_sync_minutes": auto_minutes,
+            "install_requirements": request.form.get("install_requirements") == "on", "token_dropped": drop_token}, None
+
+
+def render_git_repo_page(repo, values=None):
+    """The page to add (repo None) or edit a repository; values: what the user entered when saving failed."""
+
+    form = dict(repo or {"name": "", "repo_url": "", "branch": "main", "token_encrypted": None, "auto_sync_minutes": 0,
+                         "install_requirements": False})
+    if values:
+        form.update(values)
+        form["install_requirements"] = values.get("install_requirements") in ("on", True)
+    return render_template("git_repo_edit.html", repo=repo, form=form, auto_sync_labels=AUTO_SYNC_LABELS)
+
+
+@bp.route("/settings/git/new", methods=["GET", "POST"])
+@login_required
+@role_required("admin", tab="git")
+def new_git_repo():
+    """Adds a repository; it is checked out to git-<name> by its first sync."""
+
+    if request.method == "GET":
+        return render_git_repo_page(None)
+
+    taken = {repo["name"] for repo in load_git_repos()}
+    name = request.form.get("name", "").strip() or suggest_repo_name(request.form.get("repo_url", ""), taken)
+    values, error = read_git_form(None)
+    error = error or check_repo_name(name, taken)
+    if error:
+        flash(error, "danger")
+        return render_git_repo_page(None, {**request.form.to_dict(), "name": name})
+
+    # nothing of an earlier repository with this name may stay (e.g. collections it installed)
+    remove_checkout(name)
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        conn.begin()
+        cur.execute("""
+            INSERT INTO git_repos (name, repo_url, branch, token_encrypted, auto_sync_minutes, install_requirements)
+            VALUES (%s, %s, %s, %s, %s, %s)
+        """, (name, values["repo_url"], values["branch"], values["token_encrypted"], values["auto_sync_minutes"],
+              values["install_requirements"]))
+        job_id, _ = queue_git_sync(cur, current_user.id, "manual", name)
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        logger.error(f"Git repository could not be added: {e}")
+        flash("The repository could not be added", "danger")
+        return render_git_repo_page(None, {**request.form.to_dict(), "name": name})
+    finally:
+        cur.close()
+        conn.close()
+
+    audit("git.repo_add", name, f"{values['repo_url']} @ {values['branch']}")
+    flash(f"Repository '{name}' added — the first sync runs as job #{job_id} and checks it out to git-{name}", "success")
+    return git_tab()
+
+
+@bp.route("/settings/git/<name>/edit", methods=["GET", "POST"])
+@login_required
+@role_required("admin", tab="git")
+def edit_git_repo(name):
+    """Changes URL, branch, token and automatic sync of a repository; the name stays."""
+
+    repo = get_git_repo(name)
+    if not repo:
+        flash("This repository no longer exists", "warning")
+        return git_tab()
+    if request.method == "GET":
+        return render_git_repo_page(repo)
+
+    values, error = read_git_form(repo)
+    if error:
+        flash(error, "danger")
+        return render_git_repo_page(repo, request.form.to_dict())
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            UPDATE git_repos SET repo_url = %s, branch = %s, token_encrypted = %s, auto_sync_minutes = %s,
+                   install_requirements = %s WHERE name = %s
+        """, (values["repo_url"], values["branch"], values["token_encrypted"], values["auto_sync_minutes"],
+              values["install_requirements"], name))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+    auto = f"{values['auto_sync_minutes']} min" if values["auto_sync_minutes"] else "off"
+    logger.info(f"Git repository '{name}' saved by {current_user.id}: {sanitize_log(values['repo_url'])} @ {sanitize_log(values['branch'])}")
+    audit("git.config_save", name, f"{values['repo_url']}, branch: {values['branch']}, automatic sync: {auto}, "
+          f"requirements: {'on' if values['install_requirements'] else 'off'}"
+          + (", token removed" if values["token_dropped"] else ""))
+    flash(f"Repository '{name}' saved", "success")
+    if values["token_dropped"]:
+        flash("The repository is on another server now, so the saved access token was removed — enter the token again", "warning")
+    return git_tab()
+
+
+@bp.route("/settings/git/<name>/delete", methods=["POST"])
+@login_required
+@role_required("admin", tab="git")
+def delete_git_repo(name):
+    """Removes a repository and its checkout; templates and schedules that use its files stop working."""
+
+    repo = get_git_repo(name)
+    if not repo:
+        flash("This repository no longer exists", "warning")
+        return git_tab()
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT COUNT(*) FROM history_jobs WHERE job_type = 'git' AND script_name = %s AND status IN ('planned', 'running')
+        """, (f"Git sync: {name}",))
+        if cur.fetchone()[0]:
+            flash(f"A sync of '{name}' is waiting or running — delete the repository when it has finished", "warning")
+            return git_tab()
+        usage = repo_usage(cur, name)
+        cur.execute("DELETE FROM git_repos WHERE name = %s", (name,))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
 
     try:
-        with open(GIT_CONFIG_FILE, "w") as f:
-            json.dump({
-                "repo_url":        repo_url,
-                "branch":          branch,
-                "token_encrypted": token_encrypted,
-                "auto_sync_minutes": auto_minutes
-            }, f)
-        logger.info(f"Git config saved by {current_user.id}: {sanitize_log(repo_url)} @ {sanitize_log(branch)}")
-        audit("git.config_save", repo_url, f"branch: {branch}, automatic sync: {auto_minutes or 'off'}"
-              + (" min" if auto_minutes else "") + (", token removed" if drop_token else ""))
-        flash("Git config saved!", "success")
-        if drop_token:
-            flash("The repository is on another server now, so the saved access token was removed — enter the token again", "warning")
-    except Exception as e:
-        logger.error(f"Error saving git config: {e}")
-        flash("Error saving git config", "danger")
+        remove_checkout(name)
+    except OSError as e:
+        logger.error(f"Checkout of Git repository '{name}' could not be removed: {e}")
+        flash(f"The repository was removed, but its folder git-{name} could not be deleted (details in netpac.log)", "warning")
+    audit("git.repo_delete", name, f"{usage['templates']} template(s), {usage['schedules']} schedule(s) used it")
+    flash(f"Repository '{name}' deleted", "success")
+    return git_tab()
 
-    return redirect(url_for("settings.index", tab="git"))
+
+@bp.route("/settings/git/<name>/sync", methods=["POST"])
+@login_required
+@role_required("admin", tab="git")
+def sync_git_repo(name):
+    """Queues the sync of one repository and opens its job."""
+
+    if not get_git_repo(name):
+        flash("This repository no longer exists", "warning")
+        return git_tab()
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        job_id, new = queue_git_sync(cur, current_user.id, "manual", name)
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+    if new:
+        audit("git.sync", f"job #{job_id}", f"manual, {name}")
+    else:
+        flash(f"A sync of '{name}' is already waiting or running — this is it", "info")
+    return redirect(url_for("history.detail", job_id=job_id))
 
 
 @bp.route("/settings/logs/<filename>")
@@ -503,6 +651,7 @@ def save_ldap():
             # no bind DN: the search is anonymous, an old password must not stay behind
             encrypted = None
         values = [config[key] or None if isinstance(config[key], str) else config[key] for key in LDAP_COLUMNS]
+        unlocked = [] if config["lock_disabled_users"] else unlock_ldap_users(cur)
         cur.execute(f"""
             INSERT INTO ldap (id, {', '.join(LDAP_COLUMNS)}, encrypted_bind_password)
             VALUES (1, {', '.join(['%s'] * len(LDAP_COLUMNS))}, %s)
@@ -520,8 +669,10 @@ def save_ldap():
         conn.close()
 
     logger.info(f"LDAP config updated by {current_user.id}")
-    audit("ldap.config_save", hide_url_login(config["server_url"]))
+    audit("ldap.config_save", hide_url_login(config["server_url"]), f"{len(unlocked)} user(s) unlocked" if unlocked else None)
     flash("LDAP configuration saved", "success")
+    if unlocked:
+        flash(f"The user check is off, so {len(unlocked)} locked user(s) were unlocked: {', '.join(unlocked)}", "info")
     if config["server_url"].lower().startswith("ldap://") and not config["start_tls"]:
         flash("Passwords go to the LDAP server unencrypted — use ldaps:// or StartTLS", "warning")
     return redirect(url_for("settings.index", tab="ldap"))
@@ -537,6 +688,7 @@ def delete_ldap():
     cur = conn.cursor()
     try:
         cur.execute("DELETE FROM ldap WHERE id = 1")
+        unlock_ldap_users(cur)
         conn.commit()
     finally:
         cur.close()
@@ -544,6 +696,25 @@ def delete_ldap():
     logger.info(f"LDAP config removed by {current_user.id}")
     audit("ldap.config_delete", "ldap")
     flash("LDAP login is switched off", "success")
+    return redirect(url_for("settings.index", tab="ldap"))
+
+
+@bp.route("/settings/ldap/check", methods=["POST"])
+@login_required
+@role_required("admin", tab="ldap")
+def check_ldap_now():
+    """Runs the LDAP user check right away instead of waiting for the scheduler (admin only)."""
+
+    result = check_ldap_users()
+    if result is None:
+        flash("The user check is off or LDAP is not configured", "warning")
+    elif result.get("error"):
+        flash(f"User check: {result['error']}", "danger")
+    else:
+        audit("ldap.user_check", f"{result['checked']} user(s)",
+              f"locked: {len(result['locked'])}, unlocked: {len(result['unlocked'])}")
+        flash(f"User check: {result['checked']} LDAP user(s) checked, {len(result['locked'])} locked, "
+              f"{len(result['unlocked'])} unlocked", "success")
     return redirect(url_for("settings.index", tab="ldap"))
 
 

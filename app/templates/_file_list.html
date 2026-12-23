@@ -1,5 +1,5 @@
 {% macro icon(entry, kind) %}
-{% if entry.path == 'git' %}
+{% if entry.repo %}
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><line x1="6" y1="8.5" x2="6" y2="15.5"/><path d="M18 10.5c0 4-6 3-11 5.5"/></svg>
 {% elif entry.is_dir %}
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
@@ -18,7 +18,7 @@
             <span class="file-name">{{ label or entry.name }}</span>
             <span class="file-meta">
                 {% if entry.is_dir %}
-                {{ 'Git repository' if entry.path == 'git' else 'Folder' }}{% if entry.count is not none %} · {{ entry.count }} {{ 'item' if entry.count == 1 else 'items' }}{% endif %}
+                {{ 'Git repository' if entry.repo else 'Folder' }}{% if entry.count is not none %} · {{ entry.count }} {{ 'item' if entry.count == 1 else 'items' }}{% endif %}
                 {% else %}
                 {{ kind }}{% if entry.size is not none %} · {{ entry.size|filesize }}{% endif %}
                 {% endif %}

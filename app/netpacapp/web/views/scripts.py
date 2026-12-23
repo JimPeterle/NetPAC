@@ -6,15 +6,15 @@ import os
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
-from netpacapp.core.config import GIT_DIR, PLAYBOOK_EXTENSIONS, PLAYBOOKS_DIR, SCRIPTS_DIR
+from netpacapp.core.config import PLAYBOOK_EXTENSIONS, PLAYBOOKS_DIR, SCRIPTS_DIR
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import exec_logger, logger, sanitize_log
 from netpacapp.core.paths import resolve_repo_path
 from netpacapp.core.validation import parse_var_count
-from netpacapp.services.git_jobs import queue_git_sync
-from netpacapp.services.git_sync import load_git_config
+from netpacapp.services.git_jobs import queue_all_syncs
+from netpacapp.services.git_repos import load_git_repos
 from netpacapp.services.job_queue import enqueue_job
-from netpacapp.services.repo_files import file_entry, list_dir_entries, repo_file_entries, sort_entries
+from netpacapp.services.repo_files import list_dir_entries, repo_file_entries, repo_folder_entries, sort_entries
 from netpacapp.web.auth import audit, role_required, safe_back_url
 from netpacapp.web.forms import load_secret_choices
 from netpacapp.web.templating import new_design
@@ -32,14 +32,13 @@ def index():
         flash(f"Script directory {SCRIPTS_DIR} does not exist — run maintenance/setup.sh again or create it", "warning")
 
     entries = list_dir_entries(SCRIPTS_DIR, "", SCRIPTS_DIR, ('.py',))
-    if os.path.exists(GIT_DIR):
-        entries = sort_entries(entries + [file_entry(GIT_DIR, "git", "git", ('.py',))])
+    entries = sort_entries(entries + repo_folder_entries(('.py',)))
 
     all_scripts = repo_file_entries(SCRIPTS_DIR, ('.py',))
     if new_design():
         return render_code_page(all_scripts)
 
-    return render_template("scripts.html", entries=entries, git_config=load_git_config(), current_path="", all_scripts=all_scripts)
+    return render_template("scripts.html", entries=entries, git_repos=load_git_repos(), current_path="", all_scripts=all_scripts)
 
 
 def render_code_page(all_scripts):
@@ -54,7 +53,7 @@ def render_code_page(all_scripts):
     kind = request.args.get("kind")
     return render_template("code_new.html", entries=entries, current_path=path,
                            files=sorted(files, key=lambda f: f["path"].lower()),
-                           kind=kind if kind in ("python", "ansible") else "all", git_config=load_git_config())
+                           kind=kind if kind in ("python", "ansible") else "all", git_repos=load_git_repos())
 
 
 def code_entries(path):
@@ -69,8 +68,8 @@ def code_entries(path):
             continue
         found = True
         entries = list_dir_entries(target, path, base_dir, extensions)
-        if path == "" and os.path.exists(GIT_DIR):
-            entries.append(file_entry(GIT_DIR, "git", "git", extensions))
+        if path == "":
+            entries += repo_folder_entries(extensions)
         for entry in entries:
             if not entry["is_dir"]:
                 files.append(dict(entry, kind=kind))
@@ -102,7 +101,7 @@ def view(subpath):
     if os.path.isdir(target):
         if new_design():
             return redirect(url_for("scripts.index", path=subpath))
-        return render_template("scripts.html", entries=list_dir_entries(target, subpath, base_dir, ('.py',)), current_path=subpath, git_config=load_git_config())
+        return render_template("scripts.html", entries=list_dir_entries(target, subpath, base_dir, ('.py',)), current_path=subpath, git_repos=load_git_repos())
 
     try:
         with open(target, "r", encoding="utf-8") as f:
@@ -167,16 +166,12 @@ def run(subpath):
 @login_required
 @role_required("operator")
 def sync():
-    """Queues a sync of the configured Git repository and shows it in the history; the executor runs it."""
-
-    if not load_git_config().get("repo_url", ""):
-        flash("No Git repository has been configured. Please set it up in the settings first.", "warning")
-        return redirect(safe_back_url("scripts.index"))
+    """Queues a sync of every Git repository and shows them in the history; the executor runs them."""
 
     conn = get_db()
     cur = conn.cursor()
     try:
-        job_id, new = queue_git_sync(cur, current_user.id, "manual")
+        jobs = queue_all_syncs(cur, current_user.id, "manual")
         conn.commit()
     except Exception as e:
         logger.error(f"Git sync could not be queued: {e}")
@@ -186,8 +181,15 @@ def sync():
         cur.close()
         conn.close()
 
-    if new:
-        audit("git.sync", f"job #{job_id}", "manual")
-    else:
-        flash("A Git sync is already waiting or running — this is it", "info")
-    return redirect(url_for("history.detail", job_id=job_id))
+    if not jobs:
+        flash("No Git repository has been configured. Please set it up in the settings first.", "warning")
+        return redirect(safe_back_url("scripts.index"))
+    for name, job_id, new in jobs:
+        if new:
+            audit("git.sync", f"job #{job_id}", f"manual, {name}")
+    if len(jobs) == 1:
+        if not jobs[0][2]:
+            flash("A Git sync is already waiting or running — this is it", "info")
+        return redirect(url_for("history.detail", job_id=jobs[0][1]))
+    flash(f"{len(jobs)} repositories are syncing — each one is a job of its own", "success")
+    return redirect(url_for("history.index", mode="git"))

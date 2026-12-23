@@ -247,6 +247,11 @@ fi
 sudo chown -R "$APP_USER":netpacscript /var/lib/netpac/git
 sudo chmod -R 770 /var/lib/netpac/git
 
+if [ ! -d "/var/lib/netpac/repos" ]; then
+    sudo install -d -o "$APP_USER" -g netpacscript -m 770 /var/lib/netpac/repos
+    print_status "Created folder for the Git repositories"
+fi
+
 print_status "Finish all for git directory"
 
 # ===================================

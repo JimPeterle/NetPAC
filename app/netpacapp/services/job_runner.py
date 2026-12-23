@@ -18,7 +18,8 @@ from netpacapp.core.config import APP_DIR, PLAYBOOKS_DIR, SCRIPTS_DIR, VENV_DIR
 from netpacapp.core.db import get_db
 from netpacapp.core.environment import job_env
 from netpacapp.core.logs import exec_logger
-from netpacapp.core.paths import resolve_repo_path
+from netpacapp.core.paths import repo_folder_of, requirements_dir, resolve_repo_path
+from netpacapp.core.requirements_rules import ansible_paths
 from netpacapp.services.job_queue import encode_payload
 from netpacapp.services.job_secrets import prepare_job_secrets, remove_temp_files, write_private_file
 from netpacapp.services.netbox import load_inventory_vars
@@ -361,6 +362,22 @@ def execute_script_background(job_id, filename, target, variables, use_venv, sec
         notify_job_finished(job_id)
 
 
+# Ansible's defaults, used after a repository's own folders
+DEFAULT_COLLECTIONS_PATH = "~/.ansible/collections:/usr/share/ansible/collections"
+DEFAULT_ROLES_PATH = "~/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles"
+
+
+def repo_ansible_paths(filename, env):
+    """For a playbook from a Git repository: the collections and roles of its requirements come first."""
+
+    folder = repo_folder_of(filename)
+    if not folder:
+        return {}
+    return ansible_paths(requirements_dir(folder),
+                         os.path.expanduser(env.get("ANSIBLE_COLLECTIONS_PATH") or DEFAULT_COLLECTIONS_PATH),
+                         os.path.expanduser(env.get("ANSIBLE_ROLES_PATH") or DEFAULT_ROLES_PATH))
+
+
 def execute_playbook_background(job_id, filename, target, extra_vars_str, secret_1, secret_2, secret_3, dry_run=False, forks=None,
                                 workflow_vars=None, untrusted_vars=None):
     """Runs a playbook and stores output and result in the job history (workflow_vars: see execute_script_background).
@@ -378,6 +395,7 @@ def execute_playbook_background(job_id, filename, target, extra_vars_str, secret
     temp_extra_vars = None
     temp_files = []
     env = job_env(PYTHONUNBUFFERED='1', ANSIBLE_FORCE_COLOR='1', ANSIBLE_STDOUT_CALLBACK='default')
+    env.update(repo_ansible_paths(filename, env))
 
     ansible = shutil.which("ansible-playbook") or "/usr/bin/ansible-playbook"
 
