@@ -89,3 +89,14 @@ def test_the_repository_of_a_path(repos):
     (root / ".requirements").mkdir()
     assert [name for name, _ in paths.repo_folders()] == ["git-roles", "git-team-b"]
 
+
+
+def test_repository_folders_stay_below_their_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "REPOS_ROOT", str(tmp_path))
+    assert paths.inside(str(tmp_path), "git-roles") == str(tmp_path / "git-roles")
+    assert paths.repo_dir("roles") == str(tmp_path / "git-roles")
+    for parts in (("..",), ("../etc",), ("a/../../b",), ("",), (".",)):
+        with pytest.raises(ValueError):
+            paths.inside(str(tmp_path), *parts)
+    with pytest.raises(ValueError):
+        paths.requirements_dir("../../etc")

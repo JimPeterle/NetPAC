@@ -326,8 +326,9 @@ def edit_git_repo(name):
         cur.close()
         conn.close()
 
+    name = repo["name"]
     auto = f"{values['auto_sync_minutes']} min" if values["auto_sync_minutes"] else "off"
-    logger.info(f"Git repository '{name}' saved by {current_user.id}: {sanitize_log(values['repo_url'])} @ {sanitize_log(values['branch'])}")
+    logger.info(f"Git repository '{sanitize_log(name)}' saved by {current_user.id}: {sanitize_log(values['repo_url'])} @ {sanitize_log(values['branch'])}")
     audit("git.config_save", name, f"{values['repo_url']}, branch: {values['branch']}, automatic sync: {auto}, "
           f"requirements: {'on' if values['install_requirements'] else 'off'}"
           + (", token removed" if values["token_dropped"] else ""))
@@ -347,6 +348,7 @@ def delete_git_repo(name):
     if not repo:
         flash("This repository no longer exists", "warning")
         return git_tab()
+    name = repo["name"]  # the checked name from the table, not the one from the URL
 
     conn = get_db()
     cur = conn.cursor()
@@ -367,7 +369,7 @@ def delete_git_repo(name):
     try:
         remove_checkout(name)
     except OSError as e:
-        logger.error(f"Checkout of Git repository '{name}' could not be removed: {e}")
+        logger.error(f"Checkout of Git repository '{sanitize_log(repo['name'])}' could not be removed: {sanitize_log(e)}")
         flash(f"The repository was removed, but its folder git-{name} could not be deleted (details in netpac.log)", "warning")
     audit("git.repo_delete", name, f"{usage['templates']} template(s), {usage['schedules']} schedule(s) used it")
     flash(f"Repository '{name}' deleted", "success")
