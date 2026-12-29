@@ -164,3 +164,10 @@ def test_group_variables_that_change_are_reported():
     text, warnings = group_vars_text({"port": "22", "motd": "a\nb"}, "g")
     assert text == "port=22"
     assert "read as int" in warnings[0] and "line breaks" in warnings[1]
+
+
+def test_yaml_can_not_create_python_objects():
+    for text in ("all:\n  hosts:\n    sw1:\n      x: !!python/object/apply:os.system ['id']\n",
+                 "all:\n  vars:\n    x: !!python/name:os.system\n"):
+        with pytest.raises(InventoryError):
+            read_inventory(text.encode(), "hosts.yml")
