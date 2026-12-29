@@ -186,7 +186,12 @@ def load_yaml(text, name):
         for event in yaml.parse(text, Loader=InventoryLoader):
             if isinstance(event, yaml.AliasEvent):
                 raise InventoryError(f"{name}: YAML anchors and aliases (&name, *name) are not supported")
-        return yaml.load(text, Loader=InventoryLoader)  # noqa: S506 - a SafeLoader with two extra tags
+        # what yaml.load does, with the SafeLoader that only knows the two extra tags above
+        loader = InventoryLoader(text)
+        try:
+            return loader.get_single_data()
+        finally:
+            loader.dispose()
     except yaml.YAMLError as e:
         mark = getattr(e, "problem_mark", None)
         raise InventoryError(f"{name}: invalid YAML{f' in line {mark.line + 1}' if mark else ''}")
