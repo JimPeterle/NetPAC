@@ -1151,8 +1151,9 @@ def test_new_design_settings_menu(preview):
     try:
         menus = {name: settings_menu(log_in(preview, name).get("/settings").data.decode()) for name in ("vera", "oskar", "admin")}
         assert menus["vera"] == ["My account"]
-        assert menus["oskar"] == ["My account", "API tokens", "NetBox"]
-        assert len(menus["admin"]) == 14 and "Audit" in menus["admin"] and "LDAP / AD" in menus["admin"]
+        assert menus["oskar"] == ["My account", "API tokens", "NetBox", "Inventory"]
+        assert len(menus["admin"]) == 15 and "Audit" in menus["admin"] and "LDAP / AD" in menus["admin"]
+        assert "Inventory" in menus["admin"]
         page = log_in(preview, "oskar").get("/settings?tab=users").data.decode()
         assert "Users and roles" not in page and "Change Password" in page, "operators get their account instead"
     finally:
