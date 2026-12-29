@@ -360,6 +360,7 @@ the repository with `ansible-galaxy`, like AWX does for projects.
 - Roles and collections from Git URLs on the repository's own server get its access token, limited to that server
   (`https://server/`). Galaxy, GitHub or any other server in the file never get it; private repositories there need
   access for the NetPAC user (e.g. an SSH key).
+- Git sources in the file may only use `https://` or SSH; local paths, `file://` and `ext::` are refused.
 - Everyone who can push to the repository decides what is installed and run. Switch it on only for repositories you
   trust as much as the playbooks in them.
 

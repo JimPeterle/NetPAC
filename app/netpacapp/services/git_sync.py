@@ -46,7 +46,9 @@ def build_galaxy_env(token, repo_url):
     the repository's https://server/, so Galaxy, GitHub or any other server in requirements.yml never sees it.
     """
 
-    env = tool_env(GIT_TERMINAL_PROMPT='0')
+    # requirements.yml is written by whoever can push: git may only fetch over https and ssh, never from local paths
+    # (file://, a checkout of another repository) or through helper programs (ext::)
+    env = tool_env(GIT_TERMINAL_PROMPT='0', GIT_ALLOW_PROTOCOL='https:ssh')
     parts = urlsplit(repo_url or "")
     if token and parts.scheme == "https" and parts.hostname:
         basic = base64.b64encode(f"oauth2:{token}".encode()).decode()
