@@ -165,6 +165,29 @@ def build_inventory(hostnames, group_hosts, host_variables, group_variables):
     return {"all": {"children": children}}
 
 
+def export_inventory(host_variables, groups):
+    """Returns the YAML inventory of all hosts and groups, as the import reads it again.
+
+    host_variables: {host: variables}; groups: {group: (variables, member hosts)}. Every host is listed once with its
+    variables under 'all', the groups only name their hosts, so variables are not repeated per group.
+    """
+
+    hosts = {name: host_variables[name] or None for name in sorted(host_variables)}
+    children = {}
+    for name in sorted(groups):
+        variables, members = groups[name]
+        entry = {}
+        if variables:
+            entry["vars"] = variables
+        if members:
+            entry["hosts"] = {host: None for host in sorted(members)}
+        children[name] = entry or None
+    inventory = {"hosts": hosts}
+    if children:
+        inventory["children"] = children
+    return {"all": inventory}
+
+
 def dump_inventory(inventory, stream):
     """Writes an inventory as YAML."""
 

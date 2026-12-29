@@ -12,6 +12,9 @@
     </button>
     {% endif %}
     {% endfor %}
+    {% if can('operator') %}
+    <a href="{{ url_for('hosts.import_hosts') }}" class="action-button {{ 'action-button-primary' if active == 'inventory' else 'action-button-secondary' }}" style="border-radius: 8px 8px 0 0; border-bottom: none; opacity: {{ '1' if active == 'inventory' else '0.6' }};">Inventory</a>
+    {% endif %}
     {% if can('admin') %}
     <a href="{{ url_for('audit_log.index') }}" class="action-button {{ 'action-button-primary' if active == 'audit' else 'action-button-secondary' }}" style="border-radius: 8px 8px 0 0; border-bottom: none; opacity: {{ '1' if active == 'audit' else '0.6' }};">Audit</a>
     {% endif %}
@@ -23,12 +26,13 @@
 {% macro settings_nav(active) %}
 {% set menu = [('Access', [('user', 'My account', 'viewer'), ('users', 'Users', 'admin'), ('tokens', 'API tokens', 'operator'), ('radius', 'RADIUS', 'admin'), ('ldap', 'LDAP / AD', 'admin')]),
                ('Integrations', [('netbox', 'NetBox', 'operator'), ('git', 'Git', 'admin'), ('backends', 'Secret backends', 'admin'), ('notifications', 'Notifications', 'admin'), ('metrics', 'Metrics', 'admin')]),
-               ('System', [('ssl', 'SSL/TLS', 'admin'), ('backup', 'Backup', 'admin'), ('logs', 'Logs', 'admin'), ('audit', 'Audit', 'admin')])] %}
+               ('System', [('inventory', 'Inventory', 'operator'), ('ssl', 'SSL/TLS', 'admin'), ('backup', 'Backup', 'admin'), ('logs', 'Logs', 'admin'), ('audit', 'Audit', 'admin')])] %}
 <nav class="settings-nav" aria-label="Settings">
     {% for title, pages in menu %}
     {% for key, label, role in pages if can(role) %}
     {% if loop.first %}<div class="settings-nav-title">{{ title }}</div>{% endif %}
-    <a href="{{ url_for('audit_log.index') if key == 'audit' else url_for('settings.index', tab=key) }}" class="settings-nav-link{{ ' active' if key == active else '' }}"{% if key == active %} aria-current="page"{% endif %}>{{ label }}</a>
+    {% set pages = {'audit': url_for('audit_log.index'), 'inventory': url_for('hosts.import_hosts')} %}
+    <a href="{{ pages[key] if key in pages else url_for('settings.index', tab=key) }}" class="settings-nav-link{{ ' active' if key == active else '' }}"{% if key == active %} aria-current="page"{% endif %}>{{ label }}</a>
     {% endfor %}
     {% endfor %}
 </nav>

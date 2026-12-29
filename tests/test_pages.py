@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 
 import ldap_fake
 
@@ -1150,8 +1151,9 @@ def test_new_design_settings_menu(preview):
     try:
         menus = {name: settings_menu(log_in(preview, name).get("/settings").data.decode()) for name in ("vera", "oskar", "admin")}
         assert menus["vera"] == ["My account"]
-        assert menus["oskar"] == ["My account", "API tokens", "NetBox"]
-        assert len(menus["admin"]) == 14 and "Audit" in menus["admin"] and "LDAP / AD" in menus["admin"]
+        assert menus["oskar"] == ["My account", "API tokens", "NetBox", "Inventory"]
+        assert len(menus["admin"]) == 15 and "Audit" in menus["admin"] and "LDAP / AD" in menus["admin"]
+        assert "Inventory" in menus["admin"]
         page = log_in(preview, "oskar").get("/settings?tab=users").data.decode()
         assert "Users and roles" not in page and "Change Password" in page, "operators get their account instead"
     finally:
@@ -1420,13 +1422,13 @@ def test_inventory_import_shows_a_preview_and_then_imports(client):
            b"[core:children]\nios\n")
     execute("INSERT INTO hosts (hostname, type, host_vars) VALUES ('imp-sw1', 'netpac', 'keep: 1\n')")
     try:
-        assert "Inventory file" in log_in(client, "admin").get("/hosts/import").data.decode()
-        page = post(client, "/hosts/import", {"inventory": (io.BytesIO(ini), "hosts.ini"), "action": "preview"}).data.decode()
+        assert "Download inventory" in log_in(client, "admin").get("/settings/inventory").data.decode()
+        page = post(client, "/settings/inventory", {"inventory": (io.BytesIO(ini), "hosts.ini"), "action": "preview"}).data.decode()
         assert "Preview" in page and "imp-sw2" in page and "Import now" in page
         assert not execute_rows("SELECT hostname FROM hosts WHERE hostname = 'imp-sw2'")
 
         data = re.search(r'name="data" value="([^"]+)"', page).group(1)
-        page = post(client, "/hosts/import", {"filename": "hosts.ini", "data": data, "action": "import",
+        page = post(client, "/settings/inventory", {"filename": "hosts.ini", "data": data, "action": "import",
                                               "update_existing": "on"}).data.decode()
         assert "Imported" in page
         assert [row[0] for row in execute_rows("SELECT hostname FROM hosts WHERE hostname LIKE 'imp-sw%%' ORDER BY 1")] == \
@@ -1439,8 +1441,22 @@ def test_inventory_import_shows_a_preview_and_then_imports(client):
             JOIN host_groups g ON g.group_id = m.group_id WHERE h.hostname LIKE 'imp-sw%%'""")) == \
             [("core", "imp-sw1"), ("core", "imp-sw2"), ("ios", "imp-sw1"), ("ios", "imp-sw2")]
 
+        # the export lists every host once with its variables and the groups with their hosts; the import reads it again
+        response = client.get("/settings/inventory/export")
+        assert response.status_code == 200 and "attachment" in response.headers["Content-Disposition"]
+        exported = yaml.safe_load(response.data)
+        assert exported["all"]["hosts"]["imp-sw1"] == {"keep": 1, "ansible_host": "10.0.0.1"}
+        assert exported["all"]["children"]["ios"] == {"vars": {"ansible_network_os": "cisco.ios"},
+                                                      "hosts": {"imp-sw1": None, "imp-sw2": None}}
+        page = post(client, "/settings/inventory", {"inventory": (io.BytesIO(response.data), "netpac.yml"),
+                                                    "action": "preview", "update_existing": "on"}).data.decode()
+        assert "Preview" in page and "Can&#39;t be imported" not in page
+        assert "hosts.export" in [row[0] for row in execute_rows("SELECT action FROM audit_log ORDER BY id DESC LIMIT 3")]
+        assert log_in(client, "vera").get("/settings/inventory/export").status_code in (302, 403), "viewers can't export"
+        log_in(client, "admin")
+
         # a host may not get the name of a group
-        page = post(client, "/hosts/import", {"inventory": (io.BytesIO(b"core\n"), "hosts.ini"), "action": "import"}).data.decode()
+        page = post(client, "/settings/inventory", {"inventory": (io.BytesIO(b"core\n"), "hosts.ini"), "action": "import"}).data.decode()
         assert "Can&#39;t be imported" in page or "Can't be imported" in page
         assert not execute_rows("SELECT hostname FROM hosts WHERE hostname = 'core'")
     finally:

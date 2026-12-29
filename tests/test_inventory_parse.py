@@ -5,7 +5,7 @@ import zipfile
 
 import pytest
 
-from netpacapp.services.host_vars import group_vars
+from netpacapp.services.host_vars import dump_inventory, export_inventory, group_vars
 from netpacapp.services.inventory_parse import ALL_VARS_GROUP, InventoryError, expand_range, group_vars_text, read_inventory
 
 INI = b"""
@@ -171,3 +171,19 @@ def test_yaml_can_not_create_python_objects():
                  "all:\n  vars:\n    x: !!python/name:os.system\n"):
         with pytest.raises(InventoryError):
             read_inventory(text.encode(), "hosts.yml")
+
+
+def test_the_export_is_read_again_by_the_import():
+    hosts = {"sw1": {"ansible_host": "10.0.0.1", "ports": [1, 2]}, "sw2": {}, "lonely": {"x": "a b"}}
+    groups = {"ios": ({"ansible_network_os": "cisco.ios", "retries": 3}, {"sw1", "sw2"}),
+              "core": ({}, {"sw1"}), "empty": ({"a": 1}, set())}
+    exported = export_inventory(hosts, groups)
+    assert exported["all"]["hosts"]["sw2"] is None
+    assert exported["all"]["children"]["core"] == {"hosts": {"sw1": None}}
+
+    stream = io.StringIO()
+    dump_inventory(exported, stream)
+    inventory = read_inventory(stream.getvalue().encode(), "netpac-inventory.yml")
+    assert inventory.hosts == {"sw1": {"ansible_host": "10.0.0.1", "ports": [1, 2]}, "sw2": {}, "lonely": {"x": "a b"}}
+    assert inventory.members["ios"] == {"sw1", "sw2"} and inventory.members["core"] == {"sw1"}
+    assert inventory.groups["ios"] == {"ansible_network_os": "cisco.ios", "retries": 3}

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% from "_settings_tabs.html" import settings_tabs with context %}
 
-{% block title %}Import inventory - NetPAC{% endblock %}
+{% block title %}Inventory - NetPAC{% endblock %}
 
 {% macro names(title, items) %}
 {% if items %}
@@ -14,16 +15,16 @@
 {% block content %}
 <div class="page-header">
     <div class="page-header-content">
-        <h1 class="page-title">Import inventory</h1>
-        <p class="page-subtitle">Hosts, groups and variables from an Ansible inventory</p>
-    </div>
-    <div class="page-header-actions">
-        <a href="{{ url_for('hosts.index') }}" class="action-button action-button-secondary">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
-            <span>Back</span>
-        </a>
+        <h1 class="page-title">Settings</h1>
+        <p class="page-subtitle">Inventory — import and export hosts, groups and variables as an Ansible inventory</p>
     </div>
 </div>
+
+{% if new_design %}<div class="settings-split">{% endif %}
+
+{{ settings_tabs('inventory', links=True) }}
+
+{% if new_design %}<div class="settings-content">{% endif %}
 
 {% if report %}
 <div class="content-card mt-0">
@@ -70,7 +71,7 @@
 
 <div class="content-card{{ ' mt-0' if not report }}">
     <div class="card-header">
-        <h3 class="card-title">{{ 'Another file' if report else 'Inventory file' }}</h3>
+        <h3 class="card-title">{{ 'Import another file' if report else 'Import' }}</h3>
     </div>
     <div class="card-body p-30">
         <form method="POST" action="{{ url_for('hosts.import_hosts') }}" enctype="multipart/form-data">
@@ -100,4 +101,24 @@
         </div>
     </div>
 </div>
+
+<div class="content-card">
+    <div class="card-header">
+        <h3 class="card-title">Export</h3>
+        <a href="{{ url_for('hosts.export_hosts') }}" class="action-button action-button-secondary">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Download inventory</span>
+        </a>
+    </div>
+    <div class="card-body p-30">
+        <div class="form-hint m-0">
+            All hosts and groups with their variables as one YAML inventory (netpac-inventory-&lt;date&gt;.yml). Hosts from
+            NetBox include the variables NetBox provides, as a job gets them. Ansible reads the file as it is, and the
+            import above reads it again, e.g. on another NetPAC server. Secrets are not part of it, but the variables
+            are in plain text.
+        </div>
+    </div>
+</div>
+
+{% if new_design %}</div></div>{% endif %}
 {% endblock %}

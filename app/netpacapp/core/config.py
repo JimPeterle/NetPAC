@@ -23,7 +23,7 @@ def config_path(name, folder=CONFIG_DIR):
     return legacy if not os.path.exists(path) and os.path.exists(legacy) else path
 
 
-APP_VERSION = "9.7.0"
+APP_VERSION = "10.0.0"
 
 DEFAULT_PASSWORD = "admin"
 db_database = "netpac_db"
