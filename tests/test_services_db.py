@@ -208,6 +208,7 @@ def test_the_token_only_goes_to_the_repositorys_server():
     assert env["GIT_CONFIG_VALUE_0"].startswith("Authorization: Basic ")
     assert "GIT_CONFIG_KEY_0" not in git_sync.build_galaxy_env("", "https://gitlab.example.com/net/roles.git")
     assert "GIT_CONFIG_KEY_0" not in git_sync.build_galaxy_env("secret", "http://gitlab.example.com/net/roles.git")
+    assert git_sync.build_galaxy_env("", "")["GIT_ALLOW_PROTOCOL"] == "https:ssh", "no file:// or ext:: from requirements.yml"
 
 
 def test_two_repositories_sync_side_by_side(repos_root, repo):
