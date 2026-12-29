@@ -105,9 +105,11 @@ for config templates), and a table of the **effective variables**: what Ansible 
 host and where each value comes from. Variables of a host override those of its groups. The host list can be searched and filtered by status; several hosts can
 be edited at once. A label shows where a host comes from: **NetPAC** (created here) or **NetBox**.
 
-### Importing an Ansible inventory
+### Importing and exporting an Ansible inventory
 
-**Hosts → Import** reads an existing Ansible inventory: an INI or YAML file (`hosts.ini`, `inventory.yml`), or a
+**Settings → Inventory** (operators and admins) imports and exports hosts and groups.
+
+**Import** reads an existing Ansible inventory: an INI or YAML file (`hosts.ini`, `inventory.yml`), or a
 ZIP of the inventory folder with `group_vars/` and `host_vars/` (files or folders per group or host). Operators see
 a **preview** first: new and existing hosts and groups and everything to check. Nothing is saved before
 **Import now**.
@@ -124,6 +126,15 @@ a **preview** first: new and existing hosts and groups and everything to check. 
   already** is ticked; then imported values win and the others stay. Hosts from NetBox keep theirs. Group
   memberships are only added; nothing is deleted.
 - A host can't get the name of a group (or the other way round); the import then stops without saving.
+
+**Export** (**Download inventory**) gives all hosts and groups with their variables as one YAML inventory,
+`netpac-inventory-<date>.yml`:
+
+- Every host is listed once under `all` with its variables; the groups carry their variables and name their hosts.
+- Hosts from NetBox include the variables NetBox provides, as a job gets them.
+- Ansible reads the file as it is (`ansible-inventory -i netpac-inventory-<date>.yml --list`), and the import reads
+  it again, e.g. to move hosts to another NetPAC server. Each export is written to the audit log.
+- Secrets are not part of it, but the variables are in plain text: keep the file as safe as the server.
 
 ## NetBox inventory
 

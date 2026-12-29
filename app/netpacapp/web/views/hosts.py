@@ -2,19 +2,22 @@
 
 import base64
 import binascii
+import io
+from datetime import date
 
 import pymysql
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from werkzeug.exceptions import HTTPException
 
 from netpacapp.core.db import get_db
 from netpacapp.core.logs import logger, sanitize_log
 from netpacapp.core.validation import validate_hostname
-from netpacapp.services.host_vars import group_vars, host_vars_text, load_host_vars, merge_vars, parse_host_vars, show_value
+from netpacapp.services.host_vars import (dump_inventory, export_inventory, group_vars, host_vars_text, load_host_vars,
+                                         merge_vars, parse_host_vars, show_value)
 from netpacapp.services.inventory_import import import_inventory
 from netpacapp.services.inventory_parse import MAX_UPLOAD_BYTES, InventoryError, read_inventory
-from netpacapp.services.netbox import NETBOX_SYNC_LOCK, NetBoxSaveError, load_netbox_settings, sync_netbox
+from netpacapp.services.netbox import NETBOX_SYNC_LOCK, NetBoxSaveError, load_inventory_vars, load_netbox_settings, sync_netbox
 from netpacapp.services.netbox_sync import NetBoxError, load_data, netbox_vars, parse_platform_map
 from netpacapp.services.scheduling import register_schedules_again
 from netpacapp.services.targets import load_target_usage, name_clash, rename_in_targets
@@ -379,7 +382,44 @@ def index():
                            usage=usage, **host_page_netbox(all_hosts))
 
 
-@bp.route("/hosts/import", methods=["GET", "POST"])
+@bp.route("/settings/inventory/export")
+@login_required
+@role_required("operator")
+def export_hosts():
+    """Downloads all hosts and groups with their variables as a YAML inventory that the import reads again."""
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT hostname FROM hosts ORDER BY hostname")
+        names = [row[0] for row in cur.fetchall()]
+        # the variables a job gets: from NetBox first, the host's own ones win
+        host_variables = {name: {} for name in names}
+        host_variables.update(load_inventory_vars(cur, names))
+        cur.execute("SELECT name, ansible_vars FROM host_groups ORDER BY name")
+        groups = {name: (group_vars(text or ""), set()) for name, text in cur.fetchall()}
+        cur.execute("""
+            SELECT g.name, h.hostname FROM host_group_membership m
+            JOIN host_groups g ON g.group_id = m.group_id JOIN hosts h ON h.host_id = m.host_id
+        """)
+        for group, host in cur.fetchall():
+            groups[group][1].add(host)
+    finally:
+        cur.close()
+        conn.close()
+
+    filename = f"netpac-inventory-{date.today().isoformat()}.yml"
+    stream = io.StringIO()
+    stream.write(f"# NetPAC inventory, {date.today().isoformat()}: {len(names)} host(s), {len(groups)} group(s)\n")
+    stream.write("# Import it again under Settings → Inventory. It holds the variables in plain text, keep it safe.\n")
+    dump_inventory(export_inventory(host_variables, groups), stream)
+    audit("hosts.export", filename, f"{len(names)} host(s), {len(groups)} group(s)")
+    logger.info(f"Inventory exported by {current_user.id}: {len(names)} host(s), {len(groups)} group(s)")
+    return Response(stream.getvalue(), mimetype="application/x-yaml",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@bp.route("/settings/inventory", methods=["GET", "POST"])
 @login_required
 @role_required("operator")
 def import_hosts():
